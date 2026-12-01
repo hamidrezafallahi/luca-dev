@@ -193,7 +193,7 @@ export default function StorefrontPreview({ palette, device = 'desktop', focusKe
 
           <span
             data-c="primaryColor"
-            className="place-items-center grid bg-[var(--t-primary)] mt-1 h-8 font-medium text-[10.5px] text-white"
+            className="place-items-center grid bg-[var(--t-primary)] mt-1 h-8 font-medium text-[10.5px] text-[var(--t-surface)]"
           >
             {t('addToCart')}
           </span>

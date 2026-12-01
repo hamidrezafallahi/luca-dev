@@ -39,10 +39,10 @@ const buttonVariants = cva(
       variant: {
         // Exactly three button models across the storefront (see globals.css):
         // filled main colour · outline · text link. Other names alias these.
-        default: "bg-primary text-white border border-primary hover:brightness-110",
+        default: "bg-primary text-primary-foreground border border-primary hover:brightness-110",
         destructive: "bg-error text-white border border-error hover:brightness-110",
-        outline: "border border-primary bg-store-surface text-primary hover:bg-primary hover:text-white",
-        secondary: "border border-primary bg-store-surface text-primary hover:bg-primary hover:text-white",
+        outline: "border border-primary bg-store-surface text-primary hover:bg-primary hover:text-primary-foreground",
+        secondary: "border border-primary bg-store-surface text-primary hover:bg-primary hover:text-primary-foreground",
         ghost: "text-ink hover:text-primary",
         link: "text-ink underline underline-offset-[7px] hover:text-primary",
       },

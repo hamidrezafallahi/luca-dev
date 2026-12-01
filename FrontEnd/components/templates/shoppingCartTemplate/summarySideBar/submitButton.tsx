@@ -97,7 +97,7 @@ function SubmitButton(_: IProps) {
   return (
     <>
       <Button
-        className="flex justify-center items-center gap-2 bg-primary w-full h-14 font-medium text-[15px] text-white"
+        className="flex justify-center items-center gap-2 bg-primary w-full h-14 font-medium text-[15px] text-primary-foreground"
         onClick={handleSetOrder}
         disabled={!canPlaceOrder || isLoading}
       >

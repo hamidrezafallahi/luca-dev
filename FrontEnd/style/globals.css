@@ -304,12 +304,13 @@ html {
   .admin-btn-primary {
     background: var(--primary-color);
     border-color: var(--primary-color);
-    color: #fff;
+    color: var(--admin-surface-elevated);
   }
 
   .admin-btn-primary:hover {
     filter: brightness(1.05);
     background: var(--primary-color);
+    color: var(--admin-surface-elevated);
   }
 
   .admin-btn-ghost {
@@ -587,7 +588,7 @@ html {
   .store-btn-primary {
     background: var(--primary-color);
     border-color: var(--primary-color);
-    color: #fff;
+    color: var(--store-surface-solid);
   }
 
   .store-btn-primary:hover {
@@ -865,9 +866,9 @@ html {
     @apply h-14 text-[15px];
     background: var(--primary-color);
     border-color: var(--primary-color);
-    color: #ffffff;
+    color: var(--store-surface-solid);
   }
-  .store-btn-primary:hover { background: var(--primary-color); color: #ffffff; filter: brightness(1.12); }
+  .store-btn-primary:hover { background: var(--primary-color); color: var(--store-surface-solid); filter: brightness(1.12); }
   .store-btn-ghost { background: transparent; border-color: currentColor; color: inherit; }
   .store-btn-ghost:hover { background: transparent; color: inherit; opacity: 0.8; }
   .store-btn:disabled, .store-btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
@@ -952,8 +953,8 @@ html {
     border: 1px solid var(--admin-text);
   }
   .admin-btn:hover { background: var(--admin-text); color: var(--admin-surface-elevated); }
-  .admin-btn-primary { border-color: var(--primary-color); }
-  .admin-btn-primary:hover { background: var(--primary-color); color: #ffffff; filter: brightness(1.12); }
+  .admin-btn-primary { border-color: var(--primary-color); color: var(--admin-surface-elevated); }
+  .admin-btn-primary:hover { background: var(--primary-color); color: var(--admin-surface-elevated); filter: brightness(1.12); }
   .admin-btn-ghost:hover { background: var(--admin-hover); color: var(--admin-text); }
   .admin-icon-btn { @apply w-11 h-11; border: 0; border-radius: 0; background: transparent; color: var(--admin-text); }
   .admin-search input { @apply py-0 h-[44px]; border-radius: 0; background: var(--admin-surface-elevated); border-color: var(--admin-border); }
@@ -1417,7 +1418,7 @@ html {
 @layer components {
   :root {
     --brand-main: var(--primary-color);
-    --brand-main-contrast: #ffffff;
+    --brand-main-contrast: var(--store-surface-solid);
     --brand-second: var(--highlight-color);
   }
 

@@ -181,13 +181,13 @@ export const inkOf = (palette: Palette, ink: Ink) => (ink === 'white' ? '#ffffff
 
 /**
  * Pairs the storefront and admin actually render; `min` is the WCAG AA threshold.
- * Primary and ink buttons always carry white labels (luca-badge-accent, admin-btn-primary).
+ * Primary buttons use surface (soft background) labels; ink badges stay white.
  */
 export const CONTRAST_CHECKS: { id: string; fg: Ink; bg: ColorKey; min: number }[] = [
   { id: 'body', fg: 'textColor', bg: 'surfaceColor', min: 4.5 },
   { id: 'muted', fg: 'textMutedColor', bg: 'surfaceColor', min: 4.5 },
   { id: 'paper', fg: 'textColor', bg: 'surfaceMutedColor', min: 4.5 },
-  { id: 'button', fg: 'white', bg: 'primaryColor', min: 4.5 },
+  { id: 'button', fg: 'surfaceColor', bg: 'primaryColor', min: 4.5 },
   { id: 'ink', fg: 'white', bg: 'secondaryColor', min: 4.5 },
   { id: 'link', fg: 'primaryColor', bg: 'surfaceColor', min: 4.5 },
   { id: 'error', fg: 'errorColor', bg: 'surfaceColor', min: 4.5 },
