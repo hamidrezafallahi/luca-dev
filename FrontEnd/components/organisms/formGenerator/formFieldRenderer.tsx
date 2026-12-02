@@ -15,6 +15,8 @@ import Uploader from '@components/atoms/defaultElements/uploader';
 import VideoUploader from '@components/atoms/defaultElements/videoUploader';
 import ImagesInput from '@components/molecules/imagesInput';
 
+import HeroStudioField from '@components/templates/admin/landing/heroStudioField';
+
 import { FormFieldRendererProps } from './type';
 
 const FieldShell = ({
@@ -193,6 +195,43 @@ const FormFieldRenderer = ({
         </FieldShell>
       );
     }
+    case 'heroStudio':
+      return (
+        <HeroStudioField
+          value={watch('heroDisplayType')}
+          itemIds={watch('heroItemSlideIds')}
+          draft={{
+            id: Number(watch('id') || defaultValues?.id) || undefined,
+            bannerUrl:
+              typeof watch('bannerUrl') === 'string'
+                ? watch('bannerUrl')
+                : defaultValues?.bannerUrl,
+            videoUrl:
+              typeof watch('videoUrl') === 'string'
+                ? watch('videoUrl')
+                : defaultValues?.videoUrl,
+            mobileBannerUrl:
+              typeof watch('mobileBannerUrl') === 'string'
+                ? watch('mobileBannerUrl')
+                : defaultValues?.mobileBannerUrl,
+            mobileVideoUrl:
+              typeof watch('mobileVideoUrl') === 'string'
+                ? watch('mobileVideoUrl')
+                : defaultValues?.mobileVideoUrl,
+            firstUrl: watch('firstUrl') || defaultValues?.firstUrl,
+            secondUrl: watch('secondUrl') || defaultValues?.secondUrl,
+            secondUrlTextFa: watch('secondUrlTextFa') || defaultValues?.secondUrlTextFa,
+            secondUrlTextEn: watch('secondUrlTextEn') || defaultValues?.secondUrlTextEn,
+            titleOpacity: watch('titleOpacity') ?? defaultValues?.titleOpacity,
+            bannerTitle: watch('bannerTitle') || defaultValues?.bannerTitle,
+            bannerDescription: watch('bannerDescription') || defaultValues?.bannerDescription,
+            heroDisplayType: watch('heroDisplayType'),
+            heroItemSlideIds: watch('heroItemSlideIds'),
+          }}
+          onTypeChange={(type) => setValue('heroDisplayType', type)}
+          onItemsChange={(ids) => setValue('heroItemSlideIds', ids.join(','))}
+        />
+      );
     case 'fileArray':
       return (
         <FieldShell

@@ -53,6 +53,11 @@ async function proxyToBackend(req: NextRequest, pathParts: string[]) {
       revalidateTag('landingFeatures');
       revalidatePath('/fa');
       revalidatePath('/en');
+    } else if (entity === 'landing') {
+      revalidateTag('landing');
+      revalidateTag('Landing/slide');
+      revalidatePath('/fa');
+      revalidatePath('/en');
     } else if (entity === 'landingexperiences' || entity === 'landingpagecomponents') {
       revalidateTag(entity === 'landingexperiences' ? 'landingExperience' : 'landingPageComponents');
       revalidatePath('/fa');

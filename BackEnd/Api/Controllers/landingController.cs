@@ -17,7 +17,7 @@ public class LandingController : BaseController
         _mediator = mediator;
     }
     [HttpGet]
-    public async Task<ActionResult<ListDto<LandingSliderDto>>> GetBlogs([FromQuery] GetAllLandingSlidesQuery query)
+    public async Task<ActionResult<ListDto<LandingSliderDto>>> GetLandings([FromQuery] GetAllLandingSlidesQuery query)
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized)

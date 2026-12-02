@@ -31,6 +31,8 @@ export type LandingSlide = {
   bannerDescription?: string;
   isHero?: boolean;
   isActive?: boolean;
+  heroDisplayType?: string;
+  heroItemSlideIds?: number[];
 };
 
 /** A slide of the mid-page home slider (HomeSlides table; separate from the hero banner). */

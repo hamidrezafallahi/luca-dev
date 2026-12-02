@@ -81,7 +81,7 @@ export default async function Home({ params }: Props) {
   const { categories, error: categoriesError } = await getLandingCategories();
   // Database keys select from this server-owned allowlist; they never become import paths.
   const sections: Record<LandingKey, React.ReactNode> = {
-    hero: <LandingHero slide={hero} />,
+    hero: <LandingHero slide={hero} slides={heroSlides} />,
     products: <TheMostProducts />,
     homeSlider: <LandingSlider slides={homeSlides} />,
     categories: <LandingCategory categories={categories} error={categoriesError} />,

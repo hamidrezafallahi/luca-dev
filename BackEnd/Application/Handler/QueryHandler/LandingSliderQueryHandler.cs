@@ -1,53 +1,37 @@
+using Application.Common;
 using Application.Dtos;
 using Application.Queries;
 using Common;
 using Domain.Interfaces;
 using MediatR;
-using Microsoft.AspNetCore.Http;
+using OnlineShop.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
-using OnlineShop.Domain.Interfaces;
-using System.Drawing;
-public class GetLandingSlideQueryHandler(ISlideRepository _repo,IEntityConfigRepository _configRepo) 
+
+public class GetLandingSlideQueryHandler(ISlideRepository _repo, IHeroSlideItemRepository _items, IEntityConfigRepository _configRepo)
     : IRequestHandler<GetAllLandingSlidesQuery, ServiceResult<ListDto<LandingSliderDto>>>,
     IRequestHandler<GetLandingSlideByIdQuery, ServiceResult<LandingSliderDto>>,
     IRequestHandler<GetLandingSlideQuery, ServiceResult<IEnumerable<LandingSliderDto>>>
 {
     public async Task<ServiceResult<ListDto<LandingSliderDto>>> Handle(GetAllLandingSlidesQuery request, CancellationToken cancellationToken)
-        {
+    {
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
-        IQueryable<Slide> query ;
-       
-            if (!request.OnlyActives.HasValue || request.OnlyActives == false)
-            {
-                query = _repo.Query();
-            }
-            else
-            {
-                query = _repo.Query(b => b.IsActive);
-            }
+        IQueryable<Slide> query;
+
+        if (!request.OnlyActives.HasValue || request.OnlyActives == false)
+        {
+            query = _repo.Query();
+        }
+        else
+        {
+            query = _repo.Query(b => b.IsActive);
+        }
         int totalCount = await query.CountAsync(cancellationToken);
         var pagedEntity = await query
-    .Skip((pageNumber - 1) * pageSize).Take(pageSize)
+            .Skip((pageNumber - 1) * pageSize).Take(pageSize)
             .ToListAsync(cancellationToken);
-            var Dtos = pagedEntity.Select(entity => new LandingSliderDto
-            {
-                BannerUrl = entity.BannerUrl,
-                Id = entity.Id,
-                FirstUrl = entity.FirstUrl,
-                SecondUrl = entity.SecondUrl,
-            SecondUrlTextFa = entity.SecondUrlTextFa,
-            SecondUrlTextEn = entity.SecondUrlTextEn, TitleOpacity = entity.TitleOpacity,
-                VideoUrl = entity.VideoUrl,
-                MobileBannerUrl = entity.MobileBannerUrl,
-                MobileVideoUrl = entity.MobileVideoUrl,
-                BannerTitle = entity.BannerTitle,
-                BannerDescription = entity.BannerDescription,
-                IsActive= entity.IsActive,
-                IsHero = entity.IsHero
-
-            }).ToList();
+        var dtos = await MapSlides(pagedEntity, cancellationToken);
         dynamic? config = null;
 
         if (request.ByConfig == true)
@@ -57,7 +41,7 @@ public class GetLandingSlideQueryHandler(ISlideRepository _repo,IEntityConfigRep
 
         var resultDto = new ListDto<LandingSliderDto>
         {
-            Records = Dtos,
+            Records = dtos,
             ColumnsJson = config?.ColumnsJson,
             ActionsJson = config?.ActionsJson,
             TotalCount = totalCount,
@@ -66,39 +50,23 @@ public class GetLandingSlideQueryHandler(ISlideRepository _repo,IEntityConfigRep
         };
 
         return ServiceResult<ListDto<LandingSliderDto>>.Ok(resultDto);
-        }
+    }
+
     public async Task<ServiceResult<LandingSliderDto>> Handle(GetLandingSlideByIdQuery request, CancellationToken cancellationToken)
     {
         var entity = await _repo.GetByIdAsync(request.Id);
         if (entity == null)
             return ServiceResult<LandingSliderDto?>.Failed("اسلاید موردنظر پیدا نشد.");
-        var Dto = new LandingSliderDto
-        {
-            Id = entity.Id,
-            BannerUrl = entity.BannerUrl,
-            FirstUrl = entity.FirstUrl,
-            SecondUrl = entity.SecondUrl,
-            SecondUrlTextFa = entity.SecondUrlTextFa,
-            SecondUrlTextEn = entity.SecondUrlTextEn, TitleOpacity = entity.TitleOpacity,
-                VideoUrl = entity.VideoUrl,
-                MobileBannerUrl = entity.MobileBannerUrl,
-                MobileVideoUrl = entity.MobileVideoUrl,
-            BannerTitle = entity.BannerTitle,
-            BannerDescription = entity.BannerDescription,
-            IsActive = entity.IsActive,
-            IsHero = entity.IsHero
-        };
-        return ServiceResult<LandingSliderDto?>.Ok(Dto);
-        
+        var dtos = await MapSlides([entity], cancellationToken);
+        return ServiceResult<LandingSliderDto?>.Ok(dtos[0]);
     }
+
     public async Task<ServiceResult<IEnumerable<LandingSliderDto>>> Handle(GetLandingSlideQuery request, CancellationToken cancellationToken)
     {
-
         IQueryable<Slide> query;
 
         if (!request.OnlyActives.HasValue || request.OnlyActives == false)
         {
-
             query = _repo.Query();
         }
         else
@@ -106,30 +74,41 @@ public class GetLandingSlideQueryHandler(ISlideRepository _repo,IEntityConfigRep
             query = _repo.Query(b => b.IsActive);
         }
 
+        var slides = await query.ToListAsync(cancellationToken);
+        var dtos = await MapSlides(slides, cancellationToken);
+        return ServiceResult<IEnumerable<LandingSliderDto>>.Ok(dtos);
+    }
 
+    private async Task<List<LandingSliderDto>> MapSlides(IReadOnlyList<Slide> slides, CancellationToken cancellationToken)
+    {
+        var ids = slides.Select(s => s.Id).ToList();
+        var items = ids.Count == 0
+            ? []
+            : await _items.Query(i => ids.Contains(i.HeroSlideId))
+                .OrderBy(i => i.DisplayOrder)
+                .ToListAsync(cancellationToken);
+        var grouped = items
+            .GroupBy(i => i.HeroSlideId)
+            .ToDictionary(g => g.Key, g => g.Select(i => i.ItemSlideId).ToArray());
 
-
-         
-        var slidesDto = query.Select(entity => new LandingSliderDto
+        return slides.Select(entity => new LandingSliderDto
         {
+            Id = entity.Id,
             BannerUrl = entity.BannerUrl,
             FirstUrl = entity.FirstUrl,
             SecondUrl = entity.SecondUrl,
             SecondUrlTextFa = entity.SecondUrlTextFa,
-            SecondUrlTextEn = entity.SecondUrlTextEn, TitleOpacity = entity.TitleOpacity,
-                VideoUrl = entity.VideoUrl,
-                MobileBannerUrl = entity.MobileBannerUrl,
-                MobileVideoUrl = entity.MobileVideoUrl,
+            SecondUrlTextEn = entity.SecondUrlTextEn,
+            TitleOpacity = entity.TitleOpacity,
+            VideoUrl = entity.VideoUrl,
+            MobileBannerUrl = entity.MobileBannerUrl,
+            MobileVideoUrl = entity.MobileVideoUrl,
             BannerTitle = entity.BannerTitle,
             BannerDescription = entity.BannerDescription,
             IsActive = entity.IsActive,
-            IsHero = entity.IsHero
+            IsHero = entity.IsHero,
+            HeroDisplayType = HeroDisplayTypeCodec.ToApi(entity.HeroDisplayType),
+            HeroItemSlideIds = grouped.TryGetValue(entity.Id, out var companionIds) ? companionIds : [],
         }).ToList();
-
-
-
-        return ServiceResult<IEnumerable<LandingSliderDto>>.Ok(slidesDto);
     }
-
-
 }

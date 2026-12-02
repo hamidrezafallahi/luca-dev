@@ -64,6 +64,7 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<IEntityConfigRepository, EntityConfigRepository>();
             services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
             services.AddScoped<ISlideRepository, SlideRepository>();
+            services.AddScoped<IHeroSlideItemRepository, HeroSlideItemRepository>();
             services.AddScoped<ISpecialOfferRepository, SpecialOfferRepository>();
             services.AddScoped<IDiscountCodeRepository, DiscountCodeRepository>();
             services.AddScoped<IShippingMethodRepository, ShippingMethodRepository>();

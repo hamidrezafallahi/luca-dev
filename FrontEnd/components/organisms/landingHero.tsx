@@ -1,118 +1,44 @@
 import { getLocale, getTranslations } from 'next-intl/server';
-import Link from 'next/link';
 
 import type { LandingSlide } from '@lib/landing';
-import { toMediaUrl } from '@utils/toMediaUrl';
+import { resolveHeroView } from '@lib/heroContract';
 
-import HeroMedia from './heroMedia';
-
-/** Used until an admin uploads a hero slide (image, optionally with a video). Replace with the Luca campaign visual. */
-const DEFAULT_IMAGE = '/images/landingPage/11.jpg';
+import HeroRenderer from './hero/heroRenderer';
+import LegacyHero from './hero/legacyHero';
+import { DEFAULT_HERO_IMAGE } from './hero/heroShared';
 
 type Props = {
-  /** Slide flagged as hero in the admin (Slides table). Falls back to the bundled media. */
   slide?: LandingSlide | null;
+  slides?: LandingSlide[];
 };
 
-/** Internal paths get the locale prefix; full http(s) URLs are used as they are. */
-const toHref = (locale: string, url?: string) => {
-  const raw = url?.trim();
-  if (!raw) return null;
-  if (/^https?:\/\//i.test(raw)) return raw;
-  const clean = raw.replace(/^\/+/, '');
-  return clean ? `/${locale}/${clean}` : null;
-};
-
-export default async function LandingHero({ slide }: Props) {
+export default async function LandingHero({ slide, slides = [] }: Props) {
   const locale = await getLocale();
   const t = await getTranslations('homePage');
-
-  const hasSlide = Boolean(slide?.bannerUrl);
-  const desktop = {
-    image: hasSlide ? toMediaUrl(slide?.bannerUrl) : DEFAULT_IMAGE,
-    video: slide?.videoUrl ? toMediaUrl(slide.videoUrl) : undefined,
-  };
-  // Phone assets are optional; HeroMedia falls back to the desktop ones per part.
-  const mobile = {
-    image: slide?.mobileBannerUrl ? toMediaUrl(slide.mobileBannerUrl) : undefined,
-    video: slide?.mobileVideoUrl ? toMediaUrl(slide.mobileVideoUrl) : undefined,
+  const labels = {
+    fallbackTitle: t('title'),
+    heroLinkAria: t('heroLinkAria'),
+    heroImageAlt: t('heroImageAlt'),
+    play: t('videoPlay'),
+    pause: t('videoPause'),
+    previous: t('heroPrevious'),
+    next: t('heroNext'),
   };
 
-  // Title and description are optional in the admin: empty means not shown at all.
-  const title = slide?.bannerTitle?.trim() ?? '';
-  const description = slide?.bannerDescription?.trim() ?? '';
+  const view = resolveHeroView(slide, slides);
+  if (!view) {
+    const fallback = resolveHeroView(
+      {
+        bannerUrl: DEFAULT_HERO_IMAGE,
+        firstUrl: 'products',
+        heroDisplayType: 'legacy',
+      },
+      [],
+    );
+    return fallback ? (
+      <LegacyHero view={fallback} locale={locale} labels={labels} />
+    ) : null;
+  }
 
-  // The banner itself (image or video) links to the first URL.
-  const bannerHref = toHref(locale, slide?.firstUrl) ?? (hasSlide ? null : `/${locale}/products`);
-  // The optional second URL shows as a text link, in the visitor's language.
-  const secondHref = toHref(locale, slide?.secondUrl);
-  const secondText = (
-    locale === 'en'
-      ? slide?.secondUrlTextEn || slide?.secondUrlTextFa
-      : slide?.secondUrlTextFa || slide?.secondUrlTextEn
-  )?.trim();
-  const showSecond = Boolean(secondHref && secondText);
-  const hasText = Boolean(title || description || showSecond);
-  // Admin «شفافیت عنوان» (0..100). At 0 the title and description stay in the HTML
-  // (H1 and text for search engines and screen readers) but are not visible.
-  const opacity = Math.min(100, Math.max(0, slide?.titleOpacity ?? 100)) / 100;
-  const textVisible = Boolean((title || description) && opacity > 0) || showSecond;
-
-  return (
-    <section
-      className="relative flex flex-col justify-end items-center px-5 md:px-10 pb-10 md:pb-14 h-[520px] xl:h-[640px] overflow-hidden text-center luca-dark"
-      aria-labelledby="home-hero-title"
-    >
-      <HeroMedia
-        desktop={desktop}
-        mobile={mobile}
-        alt={title || t('heroImageAlt')}
-        playLabel={t('videoPlay')}
-        pauseLabel={t('videoPause')}
-        noScrim={!textVisible}
-        dim={textVisible}
-      />
-
-      {bannerHref ? (
-        // Covers the whole banner; the play/pause button and the second link sit above it.
-        <Link
-          href={bannerHref}
-          aria-label={title || t('heroLinkAria')}
-          className="z-[5] absolute inset-0"
-        />
-      ) : null}
-
-      {/* The page keeps one H1 for search engines even when the banner has no title. */}
-      {!title ? (
-        <h1 id="home-hero-title" className="sr-only">
-          {t('title')}
-        </h1>
-      ) : null}
-
-      {hasText ? (
-        <div className="z-10 relative flex flex-col items-center gap-2.5 pointer-events-none">
-          {title || description ? (
-            <div className="flex flex-col items-center gap-2.5" style={opacity < 1 ? { opacity } : undefined}>
-              {title ? (
-                <h1 id="home-hero-title" className="text-white luca-h1">
-                  {title}
-                </h1>
-              ) : null}
-              {description ? (
-                <p className="max-w-[520px] text-[#d8d8d3] leading-loose">{description}</p>
-              ) : null}
-            </div>
-          ) : null}
-          {showSecond ? (
-            <Link
-              href={secondHref!}
-              className="text-white hover:text-white pointer-events-auto luca-link"
-            >
-              {secondText}
-            </Link>
-          ) : null}
-        </div>
-      ) : null}
-    </section>
-  );
+  return <HeroRenderer view={view} locale={locale} labels={labels} />;
 }

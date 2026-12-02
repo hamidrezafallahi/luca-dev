@@ -24,6 +24,10 @@ namespace Application.Commands
         public string? SecondUrlTextEn { get; set; }
         /// <summary>0..100: opacity of the banner title and description; null = unchanged (100 on create).</summary>
         public int? TitleOpacity { get; set; }
+        /// <summary>Lowercase preset; omitted or empty = legacy on create.</summary>
+        public string? HeroDisplayType { get; set; }
+        /// <summary>Comma-separated companion slide ids. Omitted = none on create. Empty = none.</summary>
+        public string? HeroItemSlideIds { get; set; }
     }
 
     public class UpdateSlideCommand : IRequest<ServiceResult<IdDto>>
@@ -44,6 +48,10 @@ namespace Application.Commands
         public string? SecondUrlTextEn { get; set; }
         /// <summary>0..100: opacity of the banner title and description; null = unchanged (100 on create).</summary>
         public int? TitleOpacity { get; set; }
+        /// <summary>Lowercase preset; omitted or empty = preserve.</summary>
+        public string? HeroDisplayType { get; set; }
+        /// <summary>Comma-separated companion ids. Omitted = preserve. Empty = clear.</summary>
+        public string? HeroItemSlideIds { get; set; }
     }
 
     public class DeleteSlideCommand : IRequest<ServiceResult<IdDto>>

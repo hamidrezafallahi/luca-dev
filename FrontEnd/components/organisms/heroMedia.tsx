@@ -24,6 +24,12 @@ type Props = {
   noScrim?: boolean;
   /** Soften the media over a dark section background (poster and video at 60% opacity). */
   dim?: boolean;
+  /** Skip video entirely (fullscreen / image-only presets). Stored files stay unused. */
+  imageOnly?: boolean;
+  /** Admin preview: pin the art-direction breakpoint instead of reading the window. */
+  forceViewport?: 'desktop' | 'mobile';
+  /** Pause when the hero leaves the viewport; never overrides a manual pause. */
+  pauseWhenHidden?: boolean;
 };
 
 type NetworkInformation = { saveData?: boolean; effectiveType?: string };
@@ -45,10 +51,14 @@ export default function HeroMedia({
   pauseLabel,
   noScrim = false,
   dim = false,
+  imageOnly = false,
+  forceViewport,
+  pauseWhenHidden = false,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const userPaused = useRef(false);
   const [allowVideo, setAllowVideo] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(forceViewport === 'mobile');
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(true);
 
@@ -58,15 +68,19 @@ export default function HeroMedia({
   const mobileVideo = mobile?.video || desktop.video;
   const desktopVideo = desktop.video || mobile?.video;
   const hasMobileArt = mobileImage !== desktop.image;
-  const anyVideo = Boolean(desktopVideo || mobileVideo);
+  const anyVideo = !imageOnly && Boolean(desktopVideo || mobileVideo);
 
   useEffect(() => {
+    if (forceViewport) {
+      setIsMobile(forceViewport === 'mobile');
+      return;
+    }
     const mq = window.matchMedia(MOBILE_QUERY);
     const sync = () => setIsMobile(mq.matches);
     sync();
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
-  }, []);
+  }, [forceViewport]);
 
   useEffect(() => {
     if (!anyVideo) return;
@@ -84,12 +98,30 @@ export default function HeroMedia({
     setReady(false);
   }, [videoSrc]);
 
+  useEffect(() => {
+    if (!pauseWhenHidden || !anyVideo) return;
+    const el = videoRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      if (!visible) {
+        el.pause();
+        return;
+      }
+      if (!userPaused.current) void el.play().catch(() => undefined);
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [pauseWhenHidden, anyVideo, videoSrc]);
+
   const toggle = () => {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
-      void el.play();
+      userPaused.current = false;
+      void el.play().catch(() => undefined);
     } else {
+      userPaused.current = true;
       el.pause();
     }
   };
@@ -157,6 +189,10 @@ export default function HeroMedia({
             setPlaying(true);
           }}
           onPause={() => setPlaying(false)}
+          onError={() => {
+            setAllowVideo(false);
+            setReady(false);
+          }}
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
             ready ? (dim ? 'opacity-60' : 'opacity-100') : 'opacity-0'
           }`}

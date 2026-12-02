@@ -22,7 +22,8 @@ namespace Application.Dtos
         public string MobileVideoUrl { get; set; } = string.Empty;
         public string BannerTitle { get; set; } = string.Empty;
         public string BannerDescription { get; set; } = string.Empty;
-
-
+        /// <summary>Lowercase preset name. Unknown stored values serialize as legacy.</summary>
+        public string HeroDisplayType { get; set; } = "legacy";
+        public int[] HeroItemSlideIds { get; set; } = [];
     }
 }

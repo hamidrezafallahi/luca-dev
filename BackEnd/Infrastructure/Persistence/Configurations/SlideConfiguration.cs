@@ -37,6 +37,10 @@ namespace OnlineShop.Infrastructure.Configurations
             builder.Property(ua => ua.IsHero)
                     .IsRequired()
                     .HasDefaultValue(false);
+            builder.Property(b => b.HeroDisplayType)
+                    .HasConversion<int>()
+                    .IsRequired()
+                    .HasDefaultValue(OnlineShop.Domain.Enums.HeroDisplayType.Legacy);
         }
     }
 }

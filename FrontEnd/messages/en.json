@@ -182,7 +182,9 @@
     "eyebrow": "New collection",
     "videoPause": "Pause background video",
     "videoPlay": "Play background video",
-    "heroLinkAria": "See the banner details"
+    "heroLinkAria": "See the banner details",
+    "heroPrevious": "Previous banner",
+    "heroNext": "Next banner"
   },
   "usp": {
     "sectionTitle": "Why Luca?",
@@ -328,6 +330,29 @@
       "recentPages": "Image list pages",
       "prevPage": "Previous page",
       "nextPage": "Next page"
+    },
+    "heroStudio": {
+      "displayType": "Hero display model",
+      "preview": "Preview",
+      "previewDesktop": "Desktop",
+      "previewMobile": "Mobile",
+      "previewEmpty": "Choose a banner image to preview.",
+      "items": "Companion banners",
+      "addItem": "Add a companion banner",
+      "moveUp": "Up",
+      "moveDown": "Down",
+      "remove": "Remove",
+      "inactive": "inactive",
+      "videoKept": "On image-only models the stored video is kept but not played.",
+      "hint": {
+        "legacy": "Current fixed-height hero",
+        "fullscreen": "Full-viewport image under the header",
+        "video": "Video background with poster",
+        "parallax": "Gentle image movement on scroll",
+        "marquee": "Continuous image strip",
+        "carousel": "Multi-banner slider",
+        "split": "Copy and image in two columns"
+      }
     },
     "themeSettings": {
       "title": "Site theme",

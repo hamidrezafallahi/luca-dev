@@ -32,5 +32,10 @@ export async function fetchDefault(entity:string,formData:FormData) {
   }
   revalidatePath(`admin/${entity}`);
   revalidateTag(entity);
+  if (entity.toLowerCase() === 'landing') {
+    revalidateTag('Landing/slide');
+    revalidatePath('/fa');
+    revalidatePath('/en');
+  }
   return { ok: true };
 }

@@ -529,7 +529,12 @@ public class UploadFailureTests
         new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table);
 
     private static SlideCommandHandler Slides(Table<Slide> table, FakeUploader uploader) =>
-        new(table.Repository<ISlideRepository>(), SignedIn(), uploader, table);
+        new(
+            table.Repository<ISlideRepository>(),
+            new Table<HeroSlideItem>().Repository<IHeroSlideItemRepository>(),
+            SignedIn(),
+            uploader,
+            table);
 
     private static AnnouncementBarCommandHandler Bars(Table<AnnouncementBar> table, FakeUploader uploader) =>
         new(table.Repository<IAnnouncementBarRepository>(), SignedIn(), uploader, table);

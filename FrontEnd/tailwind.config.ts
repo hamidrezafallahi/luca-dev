@@ -85,7 +85,14 @@ export default {
 				}
 			},
 			keyframes: {
-
+				heroMarquee: {
+					from: { transform: 'translateX(0)' },
+					to: { transform: 'translateX(-50%)' },
+				},
+				heroMarqueeRtl: {
+					from: { transform: 'translateX(0)' },
+					to: { transform: 'translateX(50%)' },
+				},
 				formIn: {
 					'0%': { opacity: '0', transform: 'translateY(14px)' },
 					'100%': { opacity: '1', transform: 'translateY(0)' }
@@ -102,7 +109,8 @@ export default {
 				}
 			},
 			animation: {
-
+				'hero-marquee': 'heroMarquee 40s linear infinite',
+				'hero-marquee-rtl': 'heroMarqueeRtl 40s linear infinite',
 				formIn: 'formIn 600ms cubic-bezier(0.22, 1, 0.36, 1) both',
 				popUpDisappear: 'popUpDisappear 300ms forwards'
 			}

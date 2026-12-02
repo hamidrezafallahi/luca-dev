@@ -1719,6 +1719,7 @@ namespace OnlineShop.Infrastructure.Configurations
                     new JsonDefinition {Header="آدرس دوم",Accessor="secondUrl",Type ="text",Sortable =false,Filterable =false,Options =null},
                     new JsonDefinition {Header="متن لینک دوم",Accessor="secondUrlTextFa",Type ="text",Sortable =false,Filterable =false,Options =null},
                     new JsonDefinition {Header="نمایش بنر",Accessor="isHero",Type ="bool",Sortable =false,Filterable =false,Options =null},
+                    new JsonDefinition {Header="مدل نمایش",Accessor="heroDisplayType",Type ="text",Sortable =false,Filterable =false,Options =null},
 
                 }),
                 FormFieldsJson = JsonSerializer.Serialize(new List<FormFieldDefinition>
@@ -1858,6 +1859,28 @@ namespace OnlineShop.Infrastructure.Configurations
                         Type = "checkbox",
                         PlaceHolder ="",
                         Help = "در ویرایش: برای حذف ویدیوی ثبت‌شده فعال کنید.",
+                        Rules = new List<ValidationRule>()
+                    },
+                    new FormFieldDefinition
+                    {
+                        Name = "heroDisplayType",
+                        Caption = "مدل نمایش Hero",
+                        Type = "heroStudio",
+                        PlaceHolder = "",
+                        Help = "یک مدل را انتخاب کنید. ذخیره تا ثبت نهایی روی سایت اثر نمی‌گذارد. ویدیو و بنرهای همراه با تغییر مدل پاک نمی‌شوند.",
+                        Order = 100,
+                        GroupFa = "مدل نمایش Hero",
+                        GroupEn = "Hero display",
+                        Rules = new List<ValidationRule>()
+                    },
+                    new FormFieldDefinition
+                    {
+                        Name = "heroItemSlideIds",
+                        Caption = "بنرهای همراه",
+                        Type = "hidden",
+                        PlaceHolder = "",
+                        Help = "",
+                        Order = 101,
                         Rules = new List<ValidationRule>()
                     }
                    

@@ -133,6 +133,11 @@ export default function FormGenerator({
       const n = typeof raw === "number" ? raw : Number(raw);
       return Number.isFinite(n) ? n : undefined;
     }
+    if (field.Name === 'heroItemSlideIds' || field.Name === 'heroDisplayType') {
+      if (raw === null || raw === undefined) return undefined;
+      if (Array.isArray(raw)) return raw.join(',');
+      return String(raw);
+    }
     if (typeof raw === "string" && raw.length === 0) return undefined;
     return raw;
   };

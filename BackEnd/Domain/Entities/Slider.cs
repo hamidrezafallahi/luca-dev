@@ -1,4 +1,5 @@
 using OnlineShop.Domain.Common;
+using OnlineShop.Domain.Enums;
 
 namespace OnlineShop.Domain.Entities
 {
@@ -37,6 +38,7 @@ namespace OnlineShop.Domain.Entities
         /// می‌ماند تا H1 و توضیح برای موتور جستجو و صفحه‌خوان از دست نروند.
         /// </summary>
         public int TitleOpacity { get; private set; } = MaxTitleOpacity;
+        public HeroDisplayType HeroDisplayType { get; private set; } = HeroDisplayType.Legacy;
 
 
         // ===== Factory =====
@@ -160,6 +162,14 @@ namespace OnlineShop.Domain.Entities
         public void SetHero(bool isHero, int currentUserId)
         {
             IsHero = isHero;
+            MarkUpdated(currentUserId);
+        }
+
+        public void SetHeroDisplayType(HeroDisplayType type, int currentUserId)
+        {
+            if (!Enum.IsDefined(type))
+                throw new DomainException("نوع نمایش هیرو نامعتبر است");
+            HeroDisplayType = type;
             MarkUpdated(currentUserId);
         }
 

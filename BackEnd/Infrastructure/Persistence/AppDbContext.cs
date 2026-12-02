@@ -31,6 +31,7 @@ namespace OnlineShop.Infrastructure.Persistence
         public DbSet<ProductOfferTag> ProductOfferTags => Set<ProductOfferTag>();
         public DbSet<EntityConfig> EntityConfigs => Set<EntityConfig>();
         public DbSet<Slide> Slides => Set<Slide>();
+        public DbSet<HeroSlideItem> HeroSlideItems => Set<HeroSlideItem>();
         public DbSet<SpecialOffer> SpecialOffers => Set<SpecialOffer>();
         public DbSet<DiscountCode> DiscountCode => Set<DiscountCode>();
         public DbSet<ShippingMethod> ShippingMethods => Set<ShippingMethod>();
