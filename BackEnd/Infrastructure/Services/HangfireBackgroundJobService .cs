@@ -4,11 +4,14 @@ using System.Linq.Expressions;
 
 namespace OnlineShop.Infrastructure.Services
 {
-    public class HangfireBackgroundJobService : IBackgroundJobService
+    public class HangfireBackgroundJobService(IBackgroundJobClient? client = null) : IBackgroundJobService
     {
         public string Schedule<T>(Expression<Func<T, Task>> methodCall, TimeSpan delay)
         {
-            return BackgroundJob.Schedule(methodCall, delay);
+            if (client is null)
+                throw new InvalidOperationException("Background jobs require a configured PostgreSQL connection.");
+
+            return client.Schedule(methodCall, delay);
         }
     }
 }

@@ -118,6 +118,12 @@ namespace OnlineShop.Infrastructure.Repositories
                 .FirstOrDefaultAsync(o => o.Id == orderId && !o.IsDeleted);
         }
 
+        public Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default)
+        {
+            return _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Orders\" WHERE \"Id\" = {orderId} FOR UPDATE", cancellationToken);
+        }
+
 
 
         public async Task<OrderReadModel?> AddItemToOrderAsync(
@@ -149,6 +155,8 @@ namespace OnlineShop.Infrastructure.Repositories
 
         public async Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId)
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+            await LockForUpdateAsync(orderId);
             var order = await _context.Orders
                 .FirstOrDefaultAsync(o =>
                     o.Id == orderId &&
@@ -169,6 +177,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 item.Delete(userId);
             }
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
             return true;
         }
 

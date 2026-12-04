@@ -1,5 +1,6 @@
 ﻿using Application.Commands;
 using Application.Common;
+using Application.Common.Interfaces;
 using Application.Dtos;
 using Application.Interfaces;
 using Common;
@@ -18,7 +19,8 @@ using OnlineShop.Domain.Interfaces;
             IBackgroundJobService _jobService,
             IHttpContextAccessor _accessor,
             IDiscountCodeRepository _dcRepo,
-            ICartRepository _cartRepo) :
+            ICartRepository _cartRepo,
+            IUnitOfWork _unitOfWork) :
         IRequestHandler<CheckoutCartCommand, ServiceResult<OrderIdDto>>,
         IRequestHandler<DeleteOrderCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteOrderItemCommand, ServiceResult<IdDto>>,
@@ -60,9 +62,12 @@ using OnlineShop.Domain.Interfaces;
             totalAmount += (item.ProductOffer.BasePrice * item.Quantity) - (discountValue * item.Quantity);
         } 
         if (discountCode != null) { decimal codeDiscount = discountCode.IsPercent ? totalAmount * discountCode.Amount / 100m : discountCode.Amount; DiscountAmount += codeDiscount; } 
+        await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
         var orderId = await _repo.CreateOrderFromCartAsync( userId.Value, request.ShippingAddressId, request.ShippingMethodId, request.PaymentMethodId, request.ShippingCost ?? 0, DiscountAmount, discountCode?.Id );
         if (orderId == 0) return ServiceResult<OrderIdDto>.Failed("سفارش ثبت نشد؛ کالایی برای ثبت سفارش در سبد خرید شما پیدا نشد.");
+        // Roll back checkout if scheduling fails. The job ignores orders whose commit fails.
         _jobService.Schedule<IOrderJobService>( job => job.DeleteOrderAfter15Min(orderId, userId.Value), TimeSpan.FromMinutes(15));
+        await transaction.CommitAsync(cancellationToken);
         return ServiceResult<OrderIdDto>.Ok(new OrderIdDto { OrderId = orderId });
     }
  
@@ -160,6 +165,8 @@ using OnlineShop.Domain.Interfaces;
             var userId = _accessor.HttpContext.GetUserId();
             if (userId == null)
                 return ServiceResult<IdDto>.Unauthorized();
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+            await _repo.LockForUpdateAsync(request.OrderId, cancellationToken);
             var order = await _repo.GetByIdAsync(request.OrderId);
             if (order == null) return ServiceResult<IdDto>.Failed("سفارش موردنظر پیدا نشد.");
 
@@ -168,6 +175,7 @@ using OnlineShop.Domain.Interfaces;
             await _cartRepo.ClearCartAsync(userId.Value);
 
             await _repo.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = order.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(CancelOrderCommand request, CancellationToken cancellationToken)

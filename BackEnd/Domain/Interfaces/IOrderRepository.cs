@@ -8,6 +8,7 @@ public interface IOrderRepository : IRepository<Order>
     Task<IEnumerable<OrderReadModel>> GetOrdersByUserIdAsync(int userId);
     Task<OrderReadModel?> GetOrderWithItemsReadModelAsync(int orderId);
     Task<Order?> GetOrderWithItemsAsync(int orderId);
+    Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default);
     Task<UserAddress?> GetUserAddressByIdAsync(int addressId);
 
     Task<OrderReadModel?> AddItemToOrderAsync(int orderId, int productOfferId, int quantity, int currentUserId);

@@ -29,15 +29,20 @@ namespace OnlineShop.Infrastructure
         public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
         {
             AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
             services.AddDbContext<AppDbContext>(options =>
             {
-                options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"));
+                options.UseNpgsql(connectionString);
                 // EntityConfig HasData uses JsonSerializer.Serialize; output can differ across OS/runtime
                 // vs the Windows-generated snapshot and falsely trip PendingModelChangesWarning.
                 options.ConfigureWarnings(w =>
                     w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning));
             });
-            // Hangfire is skipped when database is unavailable; can be added back when PostgreSQL is configured
+            if (!string.IsNullOrWhiteSpace(connectionString))
+            {
+                services.AddHangfire(options => options.UsePostgreSqlStorage(connectionString));
+                services.AddHangfireServer();
+            }
             services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
             services.AddScoped<IJwtService, JwtService>();
             services.AddScoped<IBlogRepository, BlogRepository>();

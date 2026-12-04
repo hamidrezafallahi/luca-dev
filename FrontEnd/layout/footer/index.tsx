@@ -14,12 +14,13 @@ import {
   TelegramIcon,
   WhatsAppIcon,
 } from '@components/atoms/iconComponents';
+import { storeContact } from '@lib/storeContact';
 
 // TODO(luca): replace with the brand's real social profiles.
 const SOCIAL = [
   { icon: <InstagramIcon />, href: 'https://instagram.com/lucaloupe.ir', labelKey: 'instagram' as const },
-  { icon: <TelegramIcon />, href: 'https://t.me/Raha_aku', labelKey: 'telegram' as const },
-  { icon: <WhatsAppIcon />, href: 'https://wa.me/989355716386', labelKey: 'whatsapp' as const },
+  { icon: <TelegramIcon />, href: storeContact.telegram, labelKey: 'telegram' as const },
+  { icon: <WhatsAppIcon />, href: storeContact.whatsapp, labelKey: 'whatsapp' as const },
 ] as const;
 
 /**

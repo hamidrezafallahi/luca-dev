@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 
+import SupplierContactCard from '@components/molecules/supplierContactCard';
 import ShoppingCartTemplate from '@components/templates/shoppingCartTemplate';
 import Footer from '@layout/footer';
 import Header from '@layout/header';
@@ -30,7 +31,7 @@ export default async function ShoppingCartPage({ params }: Props) {
   return (
     <>
       <Header />
-      <ShoppingCartTemplate locale={locale} />
+      <ShoppingCartTemplate locale={locale} supplierContact={<SupplierContactCard />} />
       <Footer />
     </>
   );

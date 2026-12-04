@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -11,8 +11,10 @@ import ShoppingCartComponent from './shoppingCartComponent';
 import SummarySideBar from './summarySideBar';
 import { IProps } from './type';
 
-export default function ShoppingCartTemplate({ ...props }: IProps) {
-  const { locale } = props;
+export default function ShoppingCartTemplate({
+  locale,
+  supplierContact,
+}: IProps & { supplierContact: ReactNode }) {
   const route=useRouter()
   const isAuthenticated = Boolean(getCookie("lucaloupeSession"));
 
@@ -35,7 +37,10 @@ export default function ShoppingCartTemplate({ ...props }: IProps) {
           </div>
 
           {/* Order summary */}
-          <SummarySideBar locale={locale} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <SummarySideBar locale={locale} />
+            {supplierContact}
+          </div>
         </div>
       </main>
     </>

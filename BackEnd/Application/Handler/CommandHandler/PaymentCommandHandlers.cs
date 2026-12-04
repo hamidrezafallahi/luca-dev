@@ -6,6 +6,7 @@ using Common;
 using Domain.Enums.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Enums;
@@ -174,7 +175,8 @@ namespace Application.Handler.CommandHandler
             IPaymentRepository _paymentRepo,
             ICartRepository _cartRepo,
             IHttpContextAccessor _accessor,
-            IPaymentGateway _gateway) :
+            IPaymentGateway _gateway,
+            IUnitOfWork _unitOfWork) :
         IRequestHandler<VerifyPaymentCommand, ServiceResult<PaymentVerifyResponseDto>>
     {
         public async Task<ServiceResult<PaymentVerifyResponseDto>> Handle(
@@ -205,20 +207,29 @@ namespace Application.Handler.CommandHandler
             if (payment == null)
                 return ServiceResult<PaymentVerifyResponseDto>.Failed("پرداخت موردنظر پیدا نشد.");
 
+            // Keep expiry from deleting the order while the gateway verifies this payment.
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+            await _orderRepo.LockForUpdateAsync(payment.OrderId, cancellationToken);
             var order = await _orderRepo.GetOrderWithItemsAsync(payment.OrderId);
             if (order == null || order.UserId != userId)
                 return ServiceResult<PaymentVerifyResponseDto>.Failed("سفارش موردنظر پیدا نشد.");
 
-            // Idempotent: already paid
-            if (payment.Status == PaymentStatus.Success && order.Status == OrderStatus.Paid)
+            if (order.Status == OrderStatus.Paid)
             {
-                return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
+                // A concurrent callback may have settled this payment while we waited for the lock.
+                var settledPayment = await _paymentRepo.Query(p => p.Id == payment.Id && p.Status == PaymentStatus.Success)
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (settledPayment != null)
                 {
-                    IsSuccess = true,
-                    OrderId = order.Id,
-                    TransactionId = payment.TransactionId ?? request.Authority,
-                    Amount = payment.Amount
-                });
+                    return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
+                    {
+                        IsSuccess = true,
+                        OrderId = order.Id,
+                        TransactionId = settledPayment.TransactionId ?? request.Authority,
+                        Amount = settledPayment.Amount
+                    });
+                }
             }
 
             if (order.Status != OrderStatus.Pending)
@@ -229,6 +240,7 @@ namespace Application.Handler.CommandHandler
             {
                 payment.MarkAsFailed(request.Authority, userId.Value);
                 await _paymentRepo.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
 
                 return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
                 {
@@ -245,6 +257,7 @@ namespace Application.Handler.CommandHandler
             {
                 payment.MarkAsFailed(request.Authority, userId.Value);
                 await _paymentRepo.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
 
                 return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
                 {
@@ -261,8 +274,8 @@ namespace Application.Handler.CommandHandler
             order.Pay(userId.Value);
             await _cartRepo.ClearCartAsync(userId.Value);
 
-            await _paymentRepo.SaveChangesAsync(cancellationToken);
-            await _orderRepo.SaveChangesAsync(cancellationToken);
+            await _paymentRepo.SaveChangesAsync(CancellationToken.None);
+            await transaction.CommitAsync(CancellationToken.None);
 
             return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
             {

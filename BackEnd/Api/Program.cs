@@ -224,7 +224,8 @@ public class Program
         }
         app.UseAuthentication();
         app.UseAuthorization();
-        try
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("DefaultConnection")) &&
+            (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Hangfire:DashboardEnabled")))
         {
             app.UseHangfireDashboard("/hangfire", new DashboardOptions
             {
@@ -233,10 +234,6 @@ public class Program
                     new HangfireDashboardAuthFilter(app.Environment, app.Configuration)
                 }
             });
-        }
-        catch
-        {
-            // Hangfire dashboard unavailable if database not configured
         }
         app.MapHealthChecks("/health");
         app.MapControllers();

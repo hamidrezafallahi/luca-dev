@@ -115,7 +115,7 @@ export default function ClientAddress() {
         </h2>
         {/* Address List */}
         {data && data.data?.length > 0 && (
-          <div className="gap-4 grid grid-cols-1 md:grid-cols-2">
+          <div className="flex flex-col gap-4">
             {data?.data.map((addr) => (
               <AddressCart 
               setNewAddress={setNewAddress}

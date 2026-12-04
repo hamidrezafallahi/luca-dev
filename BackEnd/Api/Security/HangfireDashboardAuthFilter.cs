@@ -3,17 +3,19 @@ using Hangfire.Dashboard;
 namespace Api.Security;
 
 /// <summary>
-/// Hangfire dashboard: open in Development; in Production require Hangfire:DashboardEnabled=true.
-/// Production access should also stay IP-restricted at nginx.
+/// Allow local Development access and require an administrator for remote access.
 /// </summary>
 public sealed class HangfireDashboardAuthFilter(IHostEnvironment environment, IConfiguration configuration)
     : IDashboardAuthorizationFilter
 {
     public bool Authorize(DashboardContext context)
     {
-        if (environment.IsDevelopment())
+        if (environment.IsDevelopment() && new LocalRequestsOnlyAuthorizationFilter().Authorize(context))
             return true;
 
-        return configuration.GetValue("Hangfire:DashboardEnabled", false);
+        var user = context.GetHttpContext().User;
+        return configuration.GetValue<bool>("Hangfire:DashboardEnabled") &&
+            user.Identity?.IsAuthenticated == true &&
+            (user.IsInRole("SuperAdmin") || user.IsInRole("Admin"));
     }
 }
