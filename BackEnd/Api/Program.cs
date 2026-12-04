@@ -6,6 +6,7 @@ using Hangfire;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using OnlineShop.Infrastructure;
@@ -94,6 +95,12 @@ public class Program
         var internalPermitLimit = builder.Configuration.GetValue("RateLimiting:InternalPermitLimit", 1000);
         builder.Services.AddRateLimiter(options =>
         {
+            options.AddFixedWindowLimiter(Controllers.AnalyticsController.IngestionLimit, limiter =>
+            {
+                limiter.PermitLimit = builder.Configuration.GetValue("RateLimiting:AnalyticsPermitLimit", 600);
+                limiter.Window = TimeSpan.FromMinutes(1);
+                limiter.QueueLimit = 0;
+            });
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.OnRejected = (context, _) =>
             {

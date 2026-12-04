@@ -17,6 +17,7 @@ import { useGetConditionallyMutation } from '@services/base';
 import { IBaseQueryResponse } from '@services/base/type';
 import { showErrorToast } from '@utils/core';
 import { describeThrown } from '@lib/apiError';
+import { storefrontAnalyticsHeaders } from '@lib/storefrontAnalytics';
 
 export interface IOrderSummarySnapshot {
   addressName: string;
@@ -48,6 +49,7 @@ export default function FinalizeOrder({
       const res: IBaseQueryResponse<{ paymentUrl: string }> = await itemMutate({
         url: '/Payments/request',
         method: 'POST',
+        headers: storefrontAnalyticsHeaders(),
         body: { orderId },
       }).unwrap();
 

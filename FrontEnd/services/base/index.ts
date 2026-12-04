@@ -76,23 +76,25 @@ export const apiService = createApi({
 
     getConditionally: builder.mutation<
       IBaseQueryResponse<any>,
-      { url: string; body?: IBaseRequest<any>; id?: number | string; method?: "GET"|"POST"|"DELETE"|"PUT" }
+      { url: string; body?: IBaseRequest<any>; id?: number | string; method?: "GET"|"POST"|"DELETE"|"PUT"; headers?: Record<string, string> }
     >({
-      query: ({ url, body, method = "POST" }) => ({
+      query: ({ url, body, method = "POST", headers }) => ({
         url,
         method,
         body,
+        headers,
       }),
     }),
 
     CUDData: builder.mutation<
       IBaseQueryResponse<any>,
-      { url: string; body?: any; id?: number | string ;method?: "GET"|"POST"|"DELETE"|"PUT"}
+      { url: string; body?: any; id?: number | string ;method?: "GET"|"POST"|"DELETE"|"PUT"; headers?: Record<string, string> }
     >({
-      query: ({ url, body,method="POST", id }) => ({
+      query: ({ url, body,method="POST", id, headers }) => ({
         url,
         method,
         body,
+        headers,
         id: id ? id : "All",
       }),
 

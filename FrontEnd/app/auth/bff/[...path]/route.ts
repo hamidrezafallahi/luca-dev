@@ -46,6 +46,15 @@ async function proxyToBackend(req: NextRequest, pathParts: string[]) {
   }
 
   const method = req.method.toUpperCase();
+  const analyticsVisit = req.headers.get('x-analytics-visit');
+  if (
+    method === 'POST' &&
+    ['payments/request', 'contactrequests'].includes(path.toLowerCase()) &&
+    analyticsVisit &&
+    /^[\da-f-]{36}:[\da-f-]{36}$/i.test(analyticsVisit)
+  ) {
+    headers.set('x-analytics-visit', analyticsVisit);
+  }
   const refreshContent = (response: Response) => {
     if (!response.ok || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return;
     const entity = pathParts[0]?.toLowerCase();
@@ -115,7 +124,7 @@ async function proxyToBackend(req: NextRequest, pathParts: string[]) {
         cache: 'no-store',
       });
 
-      const res = toClientResponse(upstream);
+      const res = toClientResponse(upstream, path);
       refreshContent(upstream);
       writeSessionCookies(res.cookies, refreshed);
       return res;
@@ -123,24 +132,27 @@ async function proxyToBackend(req: NextRequest, pathParts: string[]) {
     if (refreshed.kind === 'invalid') {
       // Dead session: drop its cookies. The client then gets 401 from /auth/refresh
       // too and goes to the login page.
-      const res = toClientResponse(upstream);
+      const res = toClientResponse(upstream, path);
       clearSessionCookies(res.cookies);
       return res;
     }
   }
 
-  const res = toClientResponse(upstream);
+  const res = toClientResponse(upstream, path);
   refreshContent(upstream);
   return res;
 }
 
-function toClientResponse(upstream: Response) {
+function toClientResponse(upstream: Response, path: string) {
   const responseHeaders = new Headers();
   const upstreamType = upstream.headers.get('content-type');
   if (upstreamType) {
     responseHeaders.set('content-type', upstreamType);
   }
   copyDownloadHeaders(upstream, responseHeaders);
+  if (path.toLowerCase().startsWith('analytics/')) {
+    responseHeaders.set('cache-control', 'private, no-store');
+  }
 
   return new NextResponse(upstream.body, {
     status: upstream.status,

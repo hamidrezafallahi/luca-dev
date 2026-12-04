@@ -127,6 +127,14 @@ export default function Sidebar({
             <span>{t('admin.landingLayoutNav')}</span>
           </Link>
           <Link
+            href={`/${locale}/admin/analytics`}
+            onClick={onClose}
+            aria-current={activeEndpoint === 'analytics' ? 'page' : undefined}
+            className={cn('admin-nav-item', activeEndpoint === 'analytics' && 'admin-nav-item-active')}
+          >
+            <span className="truncate">{t('analytics.title')}</span>
+          </Link>
+          <Link
             href={`/${locale}/admin/backup`}
             title={t('admin.backupNav')}
             onClick={onClose}

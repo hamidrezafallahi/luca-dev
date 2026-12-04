@@ -1,4 +1,5 @@
 ﻿using Application.Commands;
+using Application.Analytics;
 using Application.Common;
 using Application.Common.Interfaces;
 using Application.Dtos;
@@ -120,7 +121,8 @@ namespace Application.Handler.CommandHandler
             IPaymentRepository _paymentRepo,
             IHttpContextAccessor _accessor,
             IPaymentGateway _gateway,
-            IConfiguration _configuration) :
+            IConfiguration _configuration,
+            IAnalyticsConversions _analytics) :
         IRequestHandler<RequestPaymentCommand, ServiceResult<PaymentStartDto>>
     {
         public async Task<ServiceResult<PaymentStartDto>> Handle(RequestPaymentCommand request, CancellationToken cancellationToken)
@@ -161,6 +163,8 @@ namespace Application.Handler.CommandHandler
 
             payment.SetTransactionId(gatewayResult.Authority, userId.Value);
             await _paymentRepo.SaveChangesAsync(cancellationToken);
+            await _analytics.CapturePaymentAsync(payment.Id,
+                _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), cancellationToken);
 
             return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
             {
@@ -176,7 +180,8 @@ namespace Application.Handler.CommandHandler
             ICartRepository _cartRepo,
             IHttpContextAccessor _accessor,
             IPaymentGateway _gateway,
-            IUnitOfWork _unitOfWork) :
+            IUnitOfWork _unitOfWork,
+            IAnalyticsConversions _analytics) :
         IRequestHandler<VerifyPaymentCommand, ServiceResult<PaymentVerifyResponseDto>>
     {
         public async Task<ServiceResult<PaymentVerifyResponseDto>> Handle(
@@ -276,6 +281,7 @@ namespace Application.Handler.CommandHandler
 
             await _paymentRepo.SaveChangesAsync(CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
+            await _analytics.ConfirmPaymentAsync(payment.Id, CancellationToken.None);
 
             return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
             {

@@ -2,6 +2,8 @@ import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 import path from 'path';
 
+import { serverApiBaseUrl } from './lib/api';
+
 const withNextIntl = createNextIntlPlugin();
 
 /** Drop Next's always-on modern-API polyfills (Lighthouse "Legacy JavaScript"). */
@@ -193,6 +195,10 @@ const nextConfig: NextConfig = {
       {
         source: '/uploads/:path*',
         destination: `${uploadsOrigin}/uploads/:path*`,
+      },
+      {
+        source: '/api/Analytics/:action(config|events)',
+        destination: `${serverApiBaseUrl}/Analytics/:action`,
       },
     ];
   },

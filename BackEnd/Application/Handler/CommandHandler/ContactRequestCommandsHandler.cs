@@ -1,4 +1,5 @@
 ﻿using Application.Commands;
+using Application.Analytics;
 using Application.Common;
 using Common;
 using MediatR;
@@ -10,7 +11,8 @@ using System.Text.RegularExpressions;
 
 namespace Application.Handler.CommandHandler
 {
-    public class ContactRequestCommandHandler(IContactRequestRepository _repo, IHttpContextAccessor _accessor) :
+    public class ContactRequestCommandHandler(IContactRequestRepository _repo, IHttpContextAccessor _accessor,
+        IAnalyticsConversions _analytics) :
         IRequestHandler<CreateContactRequestCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateContactRequestCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteContactRequestCommand, ServiceResult<IdDto>>
@@ -69,6 +71,8 @@ namespace Application.Handler.CommandHandler
 
             await _repo.AddAsync(entity);
             await _repo.SaveChangesAsync(cancellationToken);
+            await _analytics.RecordLeadAsync(entity.Id,
+                _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = entity.Id });
         }

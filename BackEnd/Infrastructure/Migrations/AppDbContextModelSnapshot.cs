@@ -505,6 +505,278 @@ namespace Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsConversion", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Campaign")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Channel")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime?>("ConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Locale")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("Medium")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Path")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.HasKey("Kind", "BusinessId");
+
+                    b.HasIndex("ConfirmedAtUtc");
+
+                    b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("SessionId");
+
+                    b.ToTable("AnalyticsConversions", (string)null);
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FirstCampaign")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("FirstChannel")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("FirstMedium")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("FirstSource")
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<DateTime>("LastActivityAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastCampaign")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("LastChannel")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("LastMedium")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("LastSource")
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("VisitCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("VisitorId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LastActivityAtUtc");
+
+                    b.HasIndex("StartedAtUtc");
+
+                    b.HasIndex("VisitorId", "LastActivityAtUtc");
+
+                    b.ToTable("AnalyticsSessions", (string)null);
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<string[]>("AllowedUtmParameters")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<int>("DefaultRangeDays")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.PrimitiveCollection<string[]>("ExcludedNetworks")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<string[]>("ExcludedPaths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.PrimitiveCollection<string[]>("ExcludedReferrers")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<bool>("FilterBots")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ReportingTimeZone")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("RequireConsent")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("RetentionDays")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SessionTimeoutMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("TrackEngagement")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("TrackPageViews")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AnalyticsSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AnalyticsSettings_Singleton", "\"Id\" = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AllowedUtmParameters = new[] { "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content" },
+                            DefaultRangeDays = 30,
+                            Enabled = false,
+                            ExcludedNetworks = new string[0],
+                            ExcludedPaths = new string[0],
+                            ExcludedReferrers = new string[0],
+                            FilterBots = true,
+                            ReportingTimeZone = "Asia/Tehran",
+                            RequireConsent = true,
+                            RetentionDays = 90,
+                            SessionTimeoutMinutes = 30,
+                            TrackEngagement = true,
+                            TrackPageViews = true
+                        });
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsVisit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Campaign")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Content")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<long>("EngagementMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExitedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastSeenAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Locale")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<string>("Medium")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("ReferrerHost")
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<long>("ReportedEngagementMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SessionPosition")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<string>("Term")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnteredAtUtc");
+
+                    b.HasIndex("Path", "EnteredAtUtc");
+
+                    b.HasIndex("SessionId", "SessionPosition")
+                        .IsUnique();
+
+                    b.ToTable("AnalyticsVisits", (string)null);
+                });
+
             modelBuilder.Entity("OnlineShop.Domain.Entities.AnnouncementBar", b =>
                 {
                     b.Property<int>("Id")
@@ -4248,6 +4520,17 @@ namespace Infrastructure.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsVisit", b =>
+                {
+                    b.HasOne("OnlineShop.Domain.Entities.AnalyticsSession", "Session")
+                        .WithMany("Visits")
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+                });
+
             modelBuilder.Entity("OnlineShop.Domain.Entities.Blog", b =>
                 {
                     b.HasOne("OnlineShop.Domain.Entities.User", "Author")
@@ -4614,6 +4897,11 @@ namespace Infrastructure.Migrations
                     b.Navigation("Product");
 
                     b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.AnalyticsSession", b =>
+                {
+                    b.Navigation("Visits");
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.Blog", b =>

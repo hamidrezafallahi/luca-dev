@@ -18,6 +18,7 @@ import {
   ContactRequestFormValues,
 } from './type';
 import { describeThrown } from '@lib/apiError';
+import { storefrontAnalyticsHeaders } from '@lib/storefrontAnalytics';
 
 const EMPTY_VALUES: ContactRequestFormValues = {
   firstName: '',
@@ -72,6 +73,7 @@ export default function ContactRequestForm({
       const res = await submitRequest({
         url: '/contactRequests',
         method: 'POST',
+        headers: storefrontAnalyticsHeaders(),
         // "LIST" skips RTK tag invalidation — nothing on the storefront caches this entity.
         id: 'LIST',
         body: {

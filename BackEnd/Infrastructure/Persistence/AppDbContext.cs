@@ -52,6 +52,9 @@ namespace OnlineShop.Infrastructure.Persistence
         public DbSet<LandingExperienceCard> LandingExperienceCards => Set<LandingExperienceCard>();
         public DbSet<LandingPageComponent> LandingPageComponents => Set<LandingPageComponent>();
         public DbSet<CustomFont> CustomFonts => Set<CustomFont>();
+        public DbSet<AnalyticsSettings> AnalyticsSettings => Set<AnalyticsSettings>();
+        public DbSet<AnalyticsSession> AnalyticsSessions => Set<AnalyticsSession>();
+        public DbSet<AnalyticsVisit> AnalyticsVisits => Set<AnalyticsVisit>();
 
 
 

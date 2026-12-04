@@ -1,5 +1,6 @@
 ﻿using Application.Common.Interfaces;
 using Application.Interfaces;
+using Application.Analytics;
 using Domain.Entities;
 using Domain.Interfaces;
 using Hangfire;
@@ -15,6 +16,7 @@ using OnlineShop.Application.Interfaces;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 using OnlineShop.Infrastructure.Jobs;
+using OnlineShop.Infrastructure.Analytics;
 using OnlineShop.Infrastructure.Persistence;
 using OnlineShop.Infrastructure.Persistence.Repositories;
 using OnlineShop.Infrastructure.Repositories;
@@ -42,6 +44,7 @@ namespace OnlineShop.Infrastructure
             {
                 services.AddHangfire(options => options.UsePostgreSqlStorage(connectionString));
                 services.AddHangfireServer();
+                services.AddScoped<IDataInitializer, AnalyticsRetentionInitializer>();
             }
             services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
             services.AddScoped<IJwtService, JwtService>();
@@ -101,6 +104,10 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<ILandingPageComponentRepository, LandingPageComponentRepository>();
             services.AddScoped<ICustomFontRepository, CustomFontRepository>();
             services.AddScoped<IContactRequestRepository, ContactRequestRepository>();
+            services.AddScoped<IAnalyticsRepository, AnalyticsRepository>();
+            services.AddScoped<IAnalyticsConversions, AnalyticsConversions>();
+            services.AddScoped<IAnalyticsReportRepository, AnalyticsReportRepository>();
+            services.AddScoped<AnalyticsRetentionJob>();
             services.AddScoped<IBlogContentQualityService, BlogContentQualityService>();
             services.AddHttpClient("SeoOpsProbe", client =>
             {

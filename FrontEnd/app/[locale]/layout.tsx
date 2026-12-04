@@ -1,14 +1,14 @@
-import { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import { NextIntlClientProvider } from 'next-intl';
 import { getMessages, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
+import StorefrontAnalytics from '@components/organisms/storefrontAnalytics';
 import CustomLayout from '@layout/index';
 import { getCustomFonts } from '@lib/customFonts';
 import { fontVariables } from '@lib/fonts';
 import { getActiveTheme, themeToCss } from '@lib/theme';
-import type { TLang } from '@slice/config/type';
 
 interface IProps {
   children: ReactNode;
@@ -57,6 +57,9 @@ export default async function BaseLayout({ children, params }: IProps) {
       <body className="bg-store-surface min-h-screen text-store-text antialiased">
         <NextIntlClientProvider locale={locale} messages={messages}>
           <CustomLayout>{children}</CustomLayout>
+          <Suspense fallback={null}>
+            <StorefrontAnalytics locale={locale} />
+          </Suspense>
         </NextIntlClientProvider>
       </body>
     </html>
