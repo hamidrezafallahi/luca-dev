@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const options = { trackEngagement: true, consentGranted: true };
+const options = { trackEngagement: true };
 const productPath = '/en/products/item';
 const waitForDelivery = () => new Promise(resolve => setImmediate(resolve));
 
@@ -97,6 +97,8 @@ test('reuses a visit for repeated setup and query changes, then opens new locali
   assert.ok(second);
   assert.notEqual(second.visitId, first.visitId);
   assert.equal(second.referrerHost, undefined);
+  assert.equal(requests.length, 2, 'route navigation sends exit and page view in one batch');
+  assert.deepEqual(requests[1].payload.events.map(event => event.kind), ['exit', 'page_view']);
 
   tracker.closeAnalyticsVisit(true);
   tracker.openAnalyticsVisit(location.pathname, 'fa', options);
@@ -208,24 +210,19 @@ test('retries a failed request and uses keepalive fetch when the beacon queue re
   assert.equal(requests[2].payload.events[0].kind, 'exit');
 });
 
-test('includes conversion attribution only after explicit consent and removes the identifier on withdrawal', async t => {
+test('includes conversion attribution while enabled and clears the identifier when tracking stops', async t => {
   const { tracker, requests, storage } = await createBrowser(t);
-  tracker.openAnalyticsVisit(productPath, 'en', { ...options, consentGranted: false });
-  await waitForDelivery();
-  assert.deepEqual(tracker.storefrontAnalyticsHeaders(), {});
-  assert.equal(requests[0].payload.consentGranted, false);
-
-  tracker.saveAnalyticsConsent('granted');
   tracker.openAnalyticsVisit(productPath, 'en', options);
+  await waitForDelivery();
+  assert.equal(requests[0].payload.consentGranted, false);
   const { visitorId, events } = requests[0].payload;
   assert.deepEqual(tracker.storefrontAnalyticsHeaders(), { 'X-Analytics-Visit': `${visitorId}:${events[0].visitId}` });
-  tracker.saveAnalyticsConsent('denied');
+  tracker.clearAnalytics();
   assert.deepEqual(tracker.storefrontAnalyticsHeaders(), {});
-  assert.equal(tracker.readAnalyticsConsent(), 'denied');
   assert.ok(!Array.from(storage.values()).includes(visitorId));
 });
 
-test('honors global privacy control even with explicit consent', async t => {
+test('honors global privacy control when analytics is enabled', async t => {
   const { tracker, requests, navigator, storage } = await createBrowser(t);
   navigator.globalPrivacyControl = true;
   tracker.openAnalyticsVisit(productPath, 'en', options);

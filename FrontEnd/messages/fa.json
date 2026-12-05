@@ -683,6 +683,7 @@
     "quickAccessHint": "از منوی کناری یک موجودیت را انتخاب کنید یا از میان‌برهای زیر استفاده کنید.",
     "openStore": "مشاهده فروشگاه",
     "entities": "موجودیت‌ها",
+    "dashboardSections": "بخش‌های داشبورد",
     "listTitle": "فهرست {entity}",
     "listSubtitle": "مدیریت، جستجو و ویرایش رکوردها",
     "totalRecords": "{count} رکورد",

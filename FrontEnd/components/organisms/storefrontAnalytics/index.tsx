@@ -1,7 +1,6 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 
 import {
@@ -11,11 +10,8 @@ import {
   clearAnalytics,
   closeAnalyticsVisit,
   openAnalyticsVisit,
-  readAnalyticsConsent,
-  saveAnalyticsConsent,
   stopAnalytics,
   storefrontAnalyticsPath,
-  type AnalyticsConsent,
 } from '@lib/storefrontAnalytics';
 
 type TrackingConfig = {
@@ -57,25 +53,19 @@ function isExcluded(path: string, excluded: string[]): boolean {
 }
 
 export default function StorefrontAnalytics({ locale }: { locale: string }) {
-  const t = useTranslations('analyticsPreferences');
   const pathname = usePathname();
   const path = pathname ? storefrontAnalyticsPath(pathname) : null;
   const eligible = path !== null;
   const [config, setConfig] = useState<TrackingConfig | null>();
-  const [consent, setConsent] = useState<AnalyticsConsent>(null);
   const [privacyBlocked, setPrivacyBlocked] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const syncConsent = () => {
+    const syncPrivacy = () => {
       const blocked = analyticsPrivacySignal();
-      const choice = readAnalyticsConsent();
-      if (blocked || choice === 'denied') clearAnalytics();
+      if (blocked) clearAnalytics();
       setPrivacyBlocked(blocked);
-      setConsent(choice);
     };
-    syncConsent();
-    window.addEventListener('storage', syncConsent);
-    return () => window.removeEventListener('storage', syncConsent);
+    syncPrivacy();
   }, []);
 
   useEffect(() => {
@@ -120,26 +110,26 @@ export default function StorefrontAnalytics({ locale }: { locale: string }) {
   }, [eligible, privacyBlocked]);
 
   const available = privacyBlocked === false && config?.enabled === true && config.trackPageViews;
-  const tracking = available && consent !== 'denied' && (!config.requireConsent || consent === 'granted');
+  const tracking = available;
   const allowedPath = tracking && path && !isExcluded(path, config.excludedPaths) ? path : null;
   const trackEngagement = config?.trackEngagement === true;
   const allowedUtmParameters = config?.allowedUtmParameters;
 
   useEffect(() => {
     if (!tracking) {
-      if (privacyBlocked || consent === 'denied' || config) clearAnalytics();
+      if (privacyBlocked || config) clearAnalytics();
       else if (config === null) stopAnalytics();
       return;
     }
-    openAnalyticsVisit(allowedPath, locale, { trackEngagement, consentGranted: consent === 'granted', allowedUtmParameters });
-  }, [allowedPath, allowedUtmParameters, config, consent, locale, privacyBlocked, trackEngagement, tracking]);
+    openAnalyticsVisit(allowedPath, locale, { trackEngagement, allowedUtmParameters });
+  }, [allowedPath, allowedUtmParameters, config, locale, privacyBlocked, trackEngagement, tracking]);
 
   useEffect(() => {
     if (!tracking) return;
     const pageHide = () => closeAnalyticsVisit(true);
     const pageShow = (event: PageTransitionEvent) => {
-      if (event.persisted && !analyticsPrivacySignal() && readAnalyticsConsent() !== 'denied') {
-        openAnalyticsVisit(allowedPath, locale, { trackEngagement, consentGranted: consent === 'granted', allowedUtmParameters });
+      if (event.persisted && !analyticsPrivacySignal()) {
+        openAnalyticsVisit(allowedPath, locale, { trackEngagement, allowedUtmParameters });
       }
     };
     const timer = window.setInterval(analyticsHeartbeat, heartbeatMs);
@@ -154,32 +144,7 @@ export default function StorefrontAnalytics({ locale }: { locale: string }) {
       window.removeEventListener('pageshow', pageShow);
       window.removeEventListener('online', analyticsHeartbeat);
     };
-  }, [allowedPath, allowedUtmParameters, consent, locale, trackEngagement, tracking]);
+  }, [allowedPath, allowedUtmParameters, locale, trackEngagement, tracking]);
 
-  if (!available || !path || isExcluded(path, config.excludedPaths)) return null;
-
-  const updateConsent = (value: Exclude<AnalyticsConsent, null>) => {
-    saveAnalyticsConsent(value);
-    setConsent(value);
-  };
-
-  return (
-    <details className="fixed bottom-2 end-2 z-40 max-w-[calc(100vw-1rem)] border border-store-border bg-store-surface px-3 py-2 text-sm text-store-text">
-      <summary className="cursor-pointer focus-visible:outline-primary">{t('privacy')}</summary>
-      <div className="mt-2 max-w-xs space-y-2">
-        <p>{t('purpose')}</p>
-        <p aria-live="polite" className="text-store-subtle">
-          {consent === 'granted' ? t('allowed') : consent === 'denied' ? t('declined') : ''}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => updateConsent('granted')} className="border border-primary px-2 py-1">
-            {t('allow')}
-          </button>
-          <button type="button" onClick={() => updateConsent('denied')} className="border border-store-border px-2 py-1">
-            {t('decline')}
-          </button>
-        </div>
-      </div>
-    </details>
-  );
+  return null;
 }

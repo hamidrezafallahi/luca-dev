@@ -683,6 +683,7 @@
     "quickAccessHint": "Pick an entity from the sidebar or use the shortcuts below.",
     "openStore": "View storefront",
     "entities": "Entities",
+    "dashboardSections": "Dashboard sections",
     "listTitle": "{entity} list",
     "listSubtitle": "Search, manage, and edit records",
     "totalRecords": "{count} records",

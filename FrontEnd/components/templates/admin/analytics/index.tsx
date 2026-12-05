@@ -69,7 +69,7 @@ const tabs = ['page', 'source', 'campaign', 'conversion', 'settings'] as const;
 type Tab = typeof tabs[number];
 
 const settingsToggles = [
-  'enabled', 'trackPageViews', 'trackEngagement', 'requireConsent', 'filterBots',
+  'enabled', 'trackPageViews', 'trackEngagement', 'filterBots',
 ] as const;
 
 const settingsNumbers = [
@@ -168,6 +168,7 @@ export default function AnalyticsDashboard() {
     const lines = (key: string) => String(form.get(key)).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
     const payload = {
       ...Object.fromEntries(settingsToggles.map(key => [key, form.has(key)])),
+      requireConsent: false,
       ...Object.fromEntries(settingsNumbers.map(({ key }) => [key, Number(form.get(key))])),
       reportingTimeZone: String(form.get('reportingTimeZone')).trim(),
       excludedPaths: lines('excludedPaths'),

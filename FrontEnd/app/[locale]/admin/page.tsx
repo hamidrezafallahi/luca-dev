@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 
 import { getMenu } from '@lib/config';
+import { AdminNavigationIcon, adminNavigationHref, getAdminNavigationItems, type AdminNavigationItem } from '@lib/adminNavigation';
 import ApiErrorNotice from '@components/molecules/apiErrorNotice';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,14 @@ export default async function AdminPage() {
   const t = await getTranslations();
   const locale = await getLocale();
   const menu = await getMenu();
-  const items = [...new Map((menu?.data ?? []).map((item) => [item.endPoint.toLowerCase(), item])).values()];
+  const items = getAdminNavigationItems(menu);
+  const label = (item: AdminNavigationItem) => item.specialPage === 'landingPageLayout'
+    ? t('admin.landingLayoutNav')
+    : item.specialPage === 'analytics'
+      ? t('analytics.title')
+      : item.specialPage === 'backup'
+        ? t('admin.backupNav')
+        : locale === 'fa' ? item.persianDisplayName : item.englishDisplayName;
 
   return (
     <div className="admin-page">
@@ -31,7 +39,7 @@ export default async function AdminPage() {
       <section className="gap-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
         <div className="admin-stat-card">
           <span className="text-[var(--admin-text-muted)] text-xs uppercase tracking-wide">
-            {t('admin.entities')}
+            {t('admin.dashboardSections')}
           </span>
           <strong className="text-3xl text-[var(--admin-text)]">{items.length}</strong>
           <p className="text-[var(--admin-text-muted)] text-sm">
@@ -59,27 +67,19 @@ export default async function AdminPage() {
         </div>
 
         <div className="gap-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {items.length === 0 && (
-              <div className="admin-panel admin-empty sm:col-span-2 lg:col-span-3 xl:col-span-3">
-                <p className="admin-empty-title">{t('admin.menuEmpty')}</p>
-              </div>
-            )}
-            {items.map((item, idx) => (
+            {items.map((item) => (
               <Link
-                key={`${item.endPoint}-${idx}`}
-                href={`/${locale}/admin/${item.endPoint}?ByConfig=true`}
+                key={item.endPoint.toLowerCase()}
+                href={adminNavigationHref(locale, item)}
                 className="admin-stat-card group"
               >
                 <div className="flex items-center gap-3">
-                  <span
-                    className="flex justify-center items-center border border-[var(--admin-border)] w-11 h-11 text-[var(--admin-text)] [&>svg]:w-5 [&>svg]:h-5"
-                    dangerouslySetInnerHTML={{ __html: item.entityIconBase64 }}
-                  />
+                  <span className="flex justify-center items-center border border-[var(--admin-border)] w-11 h-11 text-[var(--admin-text)] [&_svg]:w-5 [&_svg]:h-5">
+                    <AdminNavigationIcon item={item} />
+                  </span>
                   <div className="min-w-0">
                     <p className="font-medium text-[var(--admin-text)] group-hover:underline truncate transition-colors">
-                      {locale === 'fa'
-                        ? item.persianDisplayName
-                        : item.englishDisplayName}
+                      {label(item)}
                     </p>
                     <p className="text-[var(--admin-text-muted)] text-xs truncate">
                       /admin/{item.endPoint}
@@ -88,33 +88,6 @@ export default async function AdminPage() {
                 </div>
               </Link>
             ))}
-            <Link href={`/${locale}/admin/landingPageLayout`} className="admin-stat-card group">
-              <div className="flex items-center gap-3">
-                <span aria-hidden="true" className="flex justify-center items-center border border-[var(--admin-border)] w-11 h-11 text-[var(--admin-text)] text-lg">↕</span>
-                <div className="min-w-0">
-                  <p className="font-medium text-[var(--admin-text)] group-hover:underline truncate transition-colors">{t('admin.landingLayoutNav')}</p>
-                  <p className="text-[var(--admin-text-muted)] text-xs truncate">/admin/landingPageLayout</p>
-                </div>
-              </div>
-            </Link>
-            <Link
-              href={`/${locale}/admin/backup`}
-              className="admin-stat-card group"
-            >
-              <div className="flex items-center gap-3">
-                <span className="flex justify-center items-center border border-[var(--admin-border)] w-11 h-11 text-[var(--admin-text)] text-sm font-semibold">
-                  BK
-                </span>
-                <div className="min-w-0">
-                  <p className="font-medium text-[var(--admin-text)] group-hover:underline truncate transition-colors">
-                    {t('admin.backupNav')}
-                  </p>
-                  <p className="text-[var(--admin-text-muted)] text-xs truncate">
-                    /admin/backup
-                  </p>
-                </div>
-              </div>
-            </Link>
         </div>
       </section>
     </div>

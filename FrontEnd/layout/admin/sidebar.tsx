@@ -12,8 +12,8 @@ import { usePathname } from 'next/navigation';
 
 import {
   CloseIcon,
-  FolderIcon,
 } from '@components/atoms/iconComponents';
+import { AdminNavigationIcon, adminNavigationHref, getAdminNavigationItems, type AdminNavigationItem } from '@lib/adminNavigation';
 import { cn } from '@lib/utils';
 import { menuResponse } from '@models/config';
 
@@ -32,7 +32,14 @@ export default function Sidebar({
   const locale = useLocale();
   const pathname = usePathname()!;
 
-  const items = menu?.data ?? [];
+  const items = getAdminNavigationItems(menu);
+  const label = (item: AdminNavigationItem) => item.specialPage === 'landingPageLayout'
+    ? t('admin.landingLayoutNav')
+    : item.specialPage === 'analytics'
+      ? t('analytics.title')
+      : item.specialPage === 'backup'
+        ? t('admin.backupNav')
+        : locale === 'fa' ? item.persianDisplayName : item.englishDisplayName;
 
   const activeEndpoint = useMemo(() => {
     const parts = pathname?.split('/') ?? [];
@@ -81,73 +88,24 @@ export default function Sidebar({
         </div>
 
         <nav className="flex flex-col flex-1 gap-0.5 px-4 pb-4 min-h-0 overflow-y-auto">
-          {items.length === 0 ? (
-            <div className="px-2 py-6 text-[var(--admin-text-muted)] text-xs text-center">
-              {t('admin.menuEmpty')}
-            </div>
-          ) : (
-            items.map((item, idx) => {
-              const isActive =
-                activeEndpoint.toLowerCase() === item.endPoint?.toLowerCase();
-              return (
-                <Link
-                  key={`${item.endPoint}-${idx}`}
-                  href={`/${locale}/admin/${item.endPoint}?ByConfig=true`}
-                  title={
-                    locale === 'fa'
-                      ? item.persianDisplayName
-                      : item.englishDisplayName
-                  }
-                  onClick={onClose}
-                  className={cn(
-                    'admin-nav-item',
-                    isActive && 'admin-nav-item-active',
-                  )}
-                >
-                  <span
-                    className="flex justify-center items-center w-6 h-6 shrink-0 [&>svg]:w-5 [&>svg]:h-5"
-                    dangerouslySetInnerHTML={{ __html: item.entityIconBase64 }}
-                  />
-                  <span className="truncate">
-                    {locale === 'fa'
-                      ? item.persianDisplayName
-                      : item.englishDisplayName}
-                  </span>
-                </Link>
-              );
-            })
-          )}
-          <Link
-            href={`/${locale}/admin/landingPageLayout`}
-            title={t('admin.landingLayoutNav')}
-            onClick={onClose}
-            className={cn('admin-nav-item', activeEndpoint === 'landingPageLayout' && 'admin-nav-item-active')}
-          >
-            <span className="flex justify-center items-center w-6 h-6 shrink-0">↕</span>
-            <span>{t('admin.landingLayoutNav')}</span>
-          </Link>
-          <Link
-            href={`/${locale}/admin/analytics`}
-            onClick={onClose}
-            aria-current={activeEndpoint === 'analytics' ? 'page' : undefined}
-            className={cn('admin-nav-item', activeEndpoint === 'analytics' && 'admin-nav-item-active')}
-          >
-            <span className="truncate">{t('analytics.title')}</span>
-          </Link>
-          <Link
-            href={`/${locale}/admin/backup`}
-            title={t('admin.backupNav')}
-            onClick={onClose}
-            className={cn(
-              'admin-nav-item mt-1',
-              activeEndpoint.toLowerCase() === 'backup' && 'admin-nav-item-active',
-            )}
-          >
-            <span className="flex justify-center items-center w-6 h-6 shrink-0 [&>svg]:w-5 [&>svg]:h-5">
-              <FolderIcon />
-            </span>
-            <span className="truncate">{t('admin.backupNav')}</span>
-          </Link>
+          {items.map((item) => {
+            const isActive = activeEndpoint.toLowerCase() === item.endPoint.toLowerCase();
+            return (
+              <Link
+                key={item.endPoint.toLowerCase()}
+                href={adminNavigationHref(locale, item)}
+                title={label(item)}
+                onClick={onClose}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn('admin-nav-item', isActive && 'admin-nav-item-active')}
+              >
+                <span className="flex justify-center items-center w-6 h-6 shrink-0 [&_svg]:w-5 [&_svg]:h-5">
+                  <AdminNavigationIcon item={item} />
+                </span>
+                <span className="truncate">{label(item)}</span>
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="flex justify-center items-center gap-2 px-3 border-[var(--admin-border)] border-t min-h-16">

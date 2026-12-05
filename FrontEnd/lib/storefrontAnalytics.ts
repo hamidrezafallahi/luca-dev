@@ -1,12 +1,9 @@
 const visitorKey = 'luca.analytics.visitor.v1';
-const consentKey = 'luca.analytics.consent.v1';
 const ingestUrl = '/api/Analytics/events';
 const batchSize = 6;
 const queueSize = 30;
 const maxEngagementMs = 24 * 60 * 60 * 1000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export type AnalyticsConsent = 'granted' | 'denied' | null;
 
 type EventKind = 'page_view' | 'engagement' | 'exit';
 type Snapshot = {
@@ -42,7 +39,6 @@ type Visit = {
 let visitorId: string | null = null;
 let visit: Visit | null = null;
 let engagementEnabled = false;
-let consentGranted = false;
 let requestPending = false;
 let firstTrackedVisit = true;
 const pending = new Map<string, Snapshot>();
@@ -80,24 +76,6 @@ export function analyticsPrivacySignal(): boolean {
   const browser = navigator as Navigator & { globalPrivacyControl?: boolean };
   return browser.globalPrivacyControl === true || browser.doNotTrack === '1' ||
     browser.doNotTrack === 'yes';
-}
-
-export function readAnalyticsConsent(): AnalyticsConsent {
-  try {
-    const value = localStorage.getItem(consentKey);
-    return value === 'granted' || value === 'denied' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveAnalyticsConsent(value: Exclude<AnalyticsConsent, null>) {
-  try {
-    localStorage.setItem(consentKey, value);
-  } catch {
-    // The explicit choice still applies in the current document.
-  }
-  if (value === 'denied') clearAnalytics();
 }
 
 export function clearAnalytics() {
@@ -181,7 +159,7 @@ async function flush(keepalive = false) {
   const id = visitorId;
   if (!id || !pending.size || (!keepalive && requestPending) || !navigator.onLine) return;
   const batch = Array.from(pending.values()).slice(0, batchSize);
-  const body = JSON.stringify({ visitorId: id, consentGranted, events: batch });
+  const body = JSON.stringify({ visitorId: id, consentGranted: false, events: batch });
   if (keepalive && !location.search && storefrontAnalyticsPath(location.pathname)) {
     try {
       if (navigator.sendBeacon?.(ingestUrl, new Blob([body], { type: 'application/json' }))) {
@@ -224,10 +202,9 @@ async function flush(keepalive = false) {
 export function openAnalyticsVisit(
   path: string | null,
   locale: string,
-  options: { trackEngagement: boolean; consentGranted: boolean; allowedUtmParameters?: readonly string[] },
+  options: { trackEngagement: boolean; allowedUtmParameters?: readonly string[] },
 ) {
   if (analyticsPrivacySignal()) return;
-  consentGranted = options.consentGranted;
   const { allowedUtmParameters } = options;
   if (allowedUtmParameters) {
     for (const [parameter, field] of campaignFields) {
@@ -269,7 +246,19 @@ export function openAnalyticsVisit(
   };
   firstTrackedVisit = false;
   queueSnapshot('page_view');
-  void flush();
+  scheduleFlush();
+}
+
+// Route changes close one visit and open the next in the same turn. Send both
+// snapshots as a single bounded batch instead of two sequential requests.
+let flushScheduled = false;
+function scheduleFlush() {
+  if (flushScheduled) return;
+  flushScheduled = true;
+  queueMicrotask(() => {
+    flushScheduled = false;
+    void flush();
+  });
 }
 
 export function closeAnalyticsVisit(keepalive: boolean) {
@@ -277,7 +266,8 @@ export function closeAnalyticsVisit(keepalive: boolean) {
   accrueEngagement(false);
   queueSnapshot('exit');
   visit = null;
-  void flush(keepalive);
+  if (keepalive) void flush(true);
+  else scheduleFlush();
 }
 
 export function analyticsHeartbeat() {
@@ -299,7 +289,7 @@ export function analyticsVisibilityChanged() {
 }
 
 export function storefrontAnalyticsHeaders(): Record<string, string> {
-  if (!consentGranted || !visitorId || !visit || analyticsPrivacySignal() ||
+  if (!visitorId || !visit || analyticsPrivacySignal() ||
       visit.snapshot.path !== storefrontAnalyticsPath(location.pathname)) return {};
   return { 'X-Analytics-Visit': `${visitorId}:${visit.snapshot.visitId}` };
 }

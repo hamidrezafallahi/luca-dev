@@ -36,14 +36,14 @@ public sealed class AnalyticsTests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var data = body.RootElement.GetProperty("data");
         Assert.True(data.GetProperty("enabled").GetBoolean());
-        Assert.True(data.GetProperty("requireConsent").GetBoolean());
+        Assert.False(data.GetProperty("requireConsent").GetBoolean());
         Assert.Equal(JsonValueKind.Array, data.GetProperty("excludedPaths").ValueKind);
         Assert.False(data.TryGetProperty("retentionDays", out _));
         Assert.False(data.TryGetProperty("reportingTimeZone", out _));
     }
 
     [Fact]
-    public async Task Anonymous_ingestion_requires_consent_when_configured()
+    public async Task Anonymous_ingestion_follows_admin_policy_without_visitor_consent()
     {
         var repository = new FakeRepository();
         await using var app = await StartApiAsync(repository);
@@ -51,14 +51,9 @@ public sealed class AnalyticsTests
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
         var visit = Visit() with { Kind = "engagement", EngagementMs = 1000 };
 
-        using var denied = await client.PostAsJsonAsync("/api/Analytics/events",
+        using var acceptedWithoutConsent = await client.PostAsJsonAsync("/api/Analytics/events",
             new AnalyticsBatch(VisitorId, false, [visit]));
-        Assert.Equal(HttpStatusCode.NoContent, denied.StatusCode);
-        Assert.Empty(repository.Stored);
-
-        using var accepted = await client.PostAsJsonAsync("/api/Analytics/events",
-            new AnalyticsBatch(VisitorId, true, [visit]));
-        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, acceptedWithoutConsent.StatusCode);
         var snapshot = Assert.Single(repository.Stored);
         Assert.Equal(visit.VisitId, snapshot.VisitId);
         Assert.Equal(1000L, snapshot.EngagementMs);

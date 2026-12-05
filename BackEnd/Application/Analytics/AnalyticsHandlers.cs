@@ -19,7 +19,6 @@ public sealed class AnalyticsHandlers(IAnalyticsRepository repository) :
 
         var settings = await repository.GetSettingsAsync(cancellationToken);
         if (!settings.Enabled || !settings.TrackPageViews ||
-            (settings.RequireConsent && !batch.ConsentGranted) ||
             AnalyticsTrackingPolicy.IsInternalAddress(request.RemoteIpAddress, settings.ExcludedNetworks) ||
             (settings.FilterBots && AnalyticsTrackingPolicy.IsAutomation(request.UserAgent)))
             return ServiceResponse.Ok();
@@ -43,7 +42,7 @@ public sealed class AnalyticsHandlers(IAnalyticsRepository repository) :
     {
         var settings = await repository.GetSettingsAsync(cancellationToken);
         return ServiceResult<AnalyticsPublicConfig>.Ok(new(settings.Enabled, settings.TrackPageViews,
-            settings.TrackEngagement, settings.RequireConsent, settings.ExcludedPaths, settings.AllowedUtmParameters));
+            settings.TrackEngagement, false, settings.ExcludedPaths, settings.AllowedUtmParameters));
     }
 
     public async Task<ServiceResult<AnalyticsSettingsDto>> Handle(GetAnalyticsSettingsQuery request, CancellationToken cancellationToken) =>
@@ -78,7 +77,7 @@ public sealed class AnalyticsHandlers(IAnalyticsRepository repository) :
             return ServiceResult<AnalyticsSettingsDto>.Failed("Invalid excluded referrer or network.");
 
         var persisted = await repository.UpdateSettingsAsync(entity => entity.Configure(
-            settings.Enabled, settings.TrackPageViews, settings.TrackEngagement, settings.RequireConsent,
+            settings.Enabled, settings.TrackPageViews, settings.TrackEngagement, false,
             settings.FilterBots, settings.SessionTimeoutMinutes, settings.RetentionDays, settings.DefaultRangeDays,
             ianaTimeZone, [.. decodedPaths], settings.AllowedUtmParameters?.Distinct().ToArray(), referrers,
             networks), cancellationToken);
@@ -86,7 +85,7 @@ public sealed class AnalyticsHandlers(IAnalyticsRepository repository) :
     }
 
     private static AnalyticsSettingsDto ToDto(AnalyticsSettings settings) =>
-        new(settings.Enabled, settings.TrackPageViews, settings.TrackEngagement, settings.RequireConsent,
+        new(settings.Enabled, settings.TrackPageViews, settings.TrackEngagement, false,
             settings.FilterBots, settings.SessionTimeoutMinutes, settings.RetentionDays, settings.DefaultRangeDays,
             settings.ReportingTimeZone, settings.ExcludedPaths, settings.AllowedUtmParameters,
             settings.ExcludedReferrers, settings.ExcludedNetworks);
