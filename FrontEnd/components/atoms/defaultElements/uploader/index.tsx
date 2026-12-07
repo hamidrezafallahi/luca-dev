@@ -18,6 +18,8 @@ interface UploaderProps {
   onChange?: (file: File) => void;
   placeHolder?: string | boolean;
   className?: string;
+  accept?: string;
+  inputLabel?: string;
 }
 
 const resolvePreviewUrl = (src: string | null | undefined): string | null => {
@@ -33,6 +35,8 @@ const Uploader = ({ ...props }: UploaderProps) => {
     onChange,
     placeHolder,
     className = '',
+    accept = 'image/*',
+    inputLabel,
   } = props;
   const resolvedPlaceholder =
     placeHolder === undefined ? t('uploader.placeholder') : placeHolder;
@@ -41,6 +45,7 @@ const Uploader = ({ ...props }: UploaderProps) => {
     resolvePreviewUrl(defaultValue),
   );
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [uncontrolledFile, setUncontrolledFile] = useState<File>();
 
   const setPreview = (src: string | null) => {
     setPreviewFailed(false);
@@ -48,8 +53,7 @@ const Uploader = ({ ...props }: UploaderProps) => {
   };
 
   const handleFile = (file: File) => {
-    const url = URL.createObjectURL(file);
-    setPreview(url);
+    if (value === undefined) setUncontrolledFile(file);
     onChange?.(file);
   };
 
@@ -72,16 +76,16 @@ const Uploader = ({ ...props }: UploaderProps) => {
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => e.preventDefault();
 
   useEffect(() => {
-    if (typeof value === 'string') {
-      setPreview(resolvePreviewUrl(value));
-    } else if (value instanceof File) {
-      const url = URL.createObjectURL(value);
+    const source = value === undefined ? uncontrolledFile ?? defaultValue : value;
+    if (typeof source === 'string') {
+      setPreview(resolvePreviewUrl(source));
+    } else if (source instanceof File) {
+      const url = URL.createObjectURL(source);
       setPreview(url);
       return () => URL.revokeObjectURL(url);
-    } else if (value == null && defaultValue) {
-      setPreview(resolvePreviewUrl(defaultValue));
     }
-  }, [value, defaultValue]);
+    setPreview(resolvePreviewUrl(defaultValue));
+  }, [value, defaultValue, uncontrolledFile]);
 
   const showPreview = Boolean(backgroundImage) && !previewFailed;
 
@@ -91,6 +95,7 @@ const Uploader = ({ ...props }: UploaderProps) => {
         'relative flex flex-col justify-center items-center w-full min-h-36 h-36',
         'border border-dashed border-gray-300 bg-store-surface rounded-lg',
         'text-gray-400 text-sm overflow-hidden cursor-pointer',
+        'focus-within:outline focus-within:outline-2 focus-within:outline-primary',
         className,
       )}
       style={{
@@ -117,8 +122,9 @@ const Uploader = ({ ...props }: UploaderProps) => {
         type="file"
         ref={fileInputRef}
         onChange={handleFileChange}
-        className="hidden"
-        accept="image/*"
+        className="sr-only"
+        accept={accept}
+        aria-label={inputLabel || t('uploader.placeholder')}
       />
 
       <div

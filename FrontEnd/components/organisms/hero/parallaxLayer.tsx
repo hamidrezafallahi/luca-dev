@@ -1,62 +1,65 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
-type Props = {
-  children: React.ReactNode;
-  disabled?: boolean;
-};
+type Props = { children: ReactNode; strengths: number[]; disabled?: boolean };
 
-export default function ParallaxLayer({ children, disabled }: Props) {
-  const layerRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef(0);
-
+export default function ParallaxLayer({ children, strengths, disabled }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (disabled) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const mobile = window.matchMedia('(max-width: 767px)').matches;
-    if (reduce || mobile) return;
+    const layers = ref.current;
+    const region = layers?.closest('.hero-depth');
+    if (!layers || !region || disabled) return;
+    const mobile = matchMedia('(max-width: 767.98px)');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const elements = Array.from(layers.children) as HTMLElement[];
+    let active = false;
+    let frame = 0;
 
-    const layer = layerRef.current;
-    if (!layer) return;
-    const parent = layer.parentElement;
-    if (!parent) return;
+    function draw() {
+      frame = 0;
+      const rect = region!.getBoundingClientRect();
+      const progress = Math.min(1, Math.max(-1, -rect.top / Math.max(1, rect.height)));
+      const amplitude = Math.min(240, rect.height * 0.29);
+      elements.forEach((element, index) => {
+        const strength = strengths[index];
+        const offset = progress * amplitude * Math.min(100, Math.max(-100, strength)) / 100;
+        element.style.setProperty('--hero-layer-y', `${offset}px`);
+      });
+    }
 
-    const onFrame = () => {
-      const rect = parent.getBoundingClientRect();
-      const view = window.innerHeight || 1;
-      if (rect.bottom < 0 || rect.top > view) {
-        frameRef.current = 0;
-        return;
+    function request() {
+      if (active && !mobile.matches && !motion.matches && !frame) frame = requestAnimationFrame(draw);
+    }
+
+    function sync() {
+      if (mobile.matches || motion.matches) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        elements.forEach((element) => element.style.removeProperty('--hero-layer-y'));
+      } else {
+        request();
       }
-      const progress = (view - rect.top) / (view + rect.height);
-      const shift = Math.max(-48, Math.min(48, (progress - 0.5) * 96));
-      layer.style.transform = `translate3d(0, ${shift}px, 0)`;
-    };
+    }
 
-    const tick = () => {
-      onFrame();
-      frameRef.current = window.requestAnimationFrame(tick);
-    };
-
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        if (!frameRef.current) frameRef.current = window.requestAnimationFrame(tick);
-      } else if (frameRef.current) {
-        window.cancelAnimationFrame(frameRef.current);
-        frameRef.current = 0;
-      }
+    const observer = new IntersectionObserver(([entry]) => {
+      active = entry.isIntersecting;
+      request();
     });
-    io.observe(parent);
+    observer.observe(region);
+    addEventListener('scroll', request, { passive: true });
+    addEventListener('resize', request, { passive: true });
+    mobile.addEventListener('change', sync);
+    motion.addEventListener('change', sync);
     return () => {
-      io.disconnect();
-      if (frameRef.current) window.cancelAnimationFrame(frameRef.current);
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      removeEventListener('scroll', request);
+      removeEventListener('resize', request);
+      mobile.removeEventListener('change', sync);
+      motion.removeEventListener('change', sync);
     };
-  }, [disabled]);
+  }, [disabled, strengths]);
 
-  return (
-    <div ref={layerRef} className="absolute inset-x-0 -inset-y-[12%] will-change-transform">
-      {children}
-    </div>
-  );
+  return <div ref={ref} className="hero-depth-layers">{children}</div>;
 }

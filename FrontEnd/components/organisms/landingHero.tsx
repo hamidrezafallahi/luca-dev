@@ -1,23 +1,23 @@
 import { getLocale, getTranslations } from 'next-intl/server';
 
-import type { LandingSlide } from '@lib/landing';
-import { resolveHeroView } from '@lib/heroContract';
+import { resolveHeroView, type HeroViewModel } from '@lib/heroContract';
 
 import HeroRenderer from './hero/heroRenderer';
-import LegacyHero from './hero/legacyHero';
 import { DEFAULT_HERO_IMAGE } from './hero/heroShared';
+import { ParallaxBackground } from './hero/parallaxHero';
 
 type Props = {
-  slide?: LandingSlide | null;
-  slides?: LandingSlide[];
+  view?: HeroViewModel | null;
+  extendedSections?: React.ReactNode;
 };
 
-export default async function LandingHero({ slide, slides = [] }: Props) {
+export default async function LandingHero({ view, extendedSections }: Props) {
   const locale = await getLocale();
   const t = await getTranslations('homePage');
   const labels = {
     fallbackTitle: t('title'),
     heroLinkAria: t('heroLinkAria'),
+    shop: t('ctaProducts'),
     heroImageAlt: t('heroImageAlt'),
     play: t('videoPlay'),
     pause: t('videoPause'),
@@ -25,20 +25,22 @@ export default async function LandingHero({ slide, slides = [] }: Props) {
     next: t('heroNext'),
   };
 
-  const view = resolveHeroView(slide, slides);
-  if (!view) {
-    const fallback = resolveHeroView(
-      {
-        bannerUrl: DEFAULT_HERO_IMAGE,
-        firstUrl: 'products',
-        heroDisplayType: 'legacy',
-      },
-      [],
-    );
-    return fallback ? (
-      <LegacyHero view={fallback} locale={locale} labels={labels} />
-    ) : null;
-  }
+  const resolved = view ?? resolveHeroView({
+    bannerUrl: DEFAULT_HERO_IMAGE,
+    firstUrl: 'products',
+    heroDisplayType: 'legacy',
+  });
+  if (!resolved) return null;
+  const props = { view: resolved, locale, labels };
+  if (resolved.renderType !== 'parallax') return <HeroRenderer {...props} />;
 
-  return <HeroRenderer view={view} locale={locale} labels={labels} />;
+  return (
+    <div className="hero-depth-region" data-hero-depth-region>
+      <ParallaxBackground {...props} />
+      <div className="hero-depth-content">
+        <HeroRenderer {...props} />
+        {extendedSections}
+      </div>
+    </div>
+  );
 }

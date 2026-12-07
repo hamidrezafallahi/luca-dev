@@ -1,123 +1,51 @@
-'use client';
-
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
-import type { HeroResolvedSlide } from '@lib/heroContract';
-import { toHeroHref } from '@lib/heroContract';
-
+import EditorialCopy from './editorialCopy';
 import HeroImage from './heroImage';
-import { HeroCopy } from './heroCopy';
-import { copyOf, mediaOf } from './heroShared';
+import MarqueeMotion from './marqueeMotion';
+import { copyOf, imageOf, localizedMedia } from './heroShared';
 import type { HeroPresetProps } from './heroTypes';
 
-function Card({
-  slide,
-  locale,
-  alt,
-  href,
-  priority,
-  inert,
-}: {
-  slide: HeroResolvedSlide;
-  locale: string;
-  alt: string;
-  href: string | null;
-  priority?: boolean;
-  inert?: boolean;
-}) {
-  const media = mediaOf(slide);
-  const inner = (
-    <div className="relative w-[min(280px,72vw)] md:w-[min(320px,36vw)] xl:w-[280px] aspect-[4/5] overflow-hidden">
-      <HeroImage
-        desktopSrc={media.desktop.image}
-        mobileSrc={media.mobile.image}
-        alt={alt}
-        priority={priority}
-        sizes="(max-width: 768px) 72vw, 280px"
-      />
-    </div>
-  );
-  if (inert || !href) return inner;
-  return (
-    <Link href={toHeroHref(locale, slide.firstUrl) ?? href} className="block">
-      {inner}
-    </Link>
-  );
-}
-
 export default function MarqueeHero({ view, locale, labels, preview }: HeroPresetProps) {
-  const [paused, setPaused] = useState(false);
-  const [reduce, setReduce] = useState(false);
-  const copy = copyOf(view.primary, locale, labels);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setReduce(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-
-  const frames = view.frames;
-  return (
-    <section className="bg-store-surface px-5 md:px-10 py-10 md:py-14" aria-labelledby="home-hero-title">
-      <div
-        className="overflow-hidden"
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
-        onFocus={() => setPaused(true)}
-        onBlur={() => setPaused(false)}
-      >
-        <div
-          className={`flex w-max gap-3.5 ${
-            reduce
-              ? 'animate-none'
-              : 'ltr:animate-hero-marquee rtl:animate-hero-marquee-rtl motion-reduce:animate-none'
-          } ${paused ? '[animation-play-state:paused]' : ''}`}
-        >
-          {frames.map((slide, index) => (
-            <Card
-              key={`live-${slide.id ?? index}`}
-              slide={slide}
-              locale={locale}
-              alt={slide.bannerTitle || labels.heroImageAlt}
-              href={preview ? null : copy.overlayHref}
-              priority={index === 0}
-            />
-          ))}
-          {frames.map((slide, index) => (
-            <div key={`clone-${slide.id ?? index}`} aria-hidden inert>
-              <Card
-                slide={slide}
-                locale={locale}
-                alt=""
-                href={null}
-                inert
-              />
-            </div>
-          ))}
+  const fa = locale === 'fa';
+  const primary = copyOf(view.primary, locale, labels);
+  const cards = (clone: boolean) => view.frames.map((frame, i) => {
+    const copy = copyOf(frame, locale, labels);
+    const caption = localizedMedia(frame.artwork, locale).caption;
+    const image = imageOf(frame, locale, copy.alt);
+    const art = (
+      <figure className="hero-gallery-frame">
+        <div className="hero-gallery-art">
+          <HeroImage {...image} alt={clone ? '' : image.alt} priority={!preview && !clone && i === 0} preview={preview} sizes="(max-width: 767px) 68vw, (max-width: 1500px) 37vw, 540px" />
         </div>
+        {caption && <figcaption>{caption}</figcaption>}
+      </figure>
+    );
+    return (
+      <li key={frame.id ?? i} className="hero-gallery-card">
+        {!preview && copy.overlayHref
+          ? <Link href={copy.overlayHref} prefetch={clone ? false : undefined} tabIndex={clone ? -1 : undefined} data-gallery-repeat-link={clone || undefined}>{art}</Link>
+          : art}
+      </li>
+    );
+  });
+
+  return (
+    <section className="hero-v2 hero-gallery" data-preview={preview?.viewport} aria-labelledby="home-hero-title">
+      <div className="hero-gallery-foreword">
+        <EditorialCopy slide={view.primary} copy={primary} preview={Boolean(preview)} />
       </div>
-      <div className="flex flex-col items-center mt-8">
-        <HeroCopy
-          slide={view.primary}
-          secondHref={preview ? null : copy.secondHref}
-          secondText={copy.secondText}
-          overlayHref={null}
-          overlayLabel={copy.overlayLabel}
-          fallbackTitle={copy.fallbackTitle}
-          variant="onSurface"
-        />
-        <button
-          type="button"
-          className="mt-4 store-btn"
-          onClick={() => setPaused((value) => !value)}
-          aria-pressed={paused || reduce}
-        >
-          {paused || reduce ? labels.play : labels.pause}
-        </button>
-      </div>
+      <MarqueeMotion
+        play={fa ? 'حرکت گالری' : 'Play gallery'}
+        pause={fa ? 'توقف حرکت گالری' : 'Pause gallery'}
+        preview={Boolean(preview)}
+        galleryLabel={fa ? 'گالری بنرها' : 'Banner gallery'}
+      >
+        <ul className="hero-gallery-group">{cards(false)}</ul>
+        {!preview && [1, 2].map((repeat) => (
+          <ul key={repeat} className="hero-gallery-group hero-gallery-repeat" aria-hidden>{cards(true)}</ul>
+        ))}
+      </MarqueeMotion>
     </section>
   );
 }

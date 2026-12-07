@@ -14,23 +14,25 @@ type Props = {
   value?: string | File | null;
   placeHolder?: string;
   onChange: (file: File | undefined) => void;
+  showPreview?: boolean;
 };
 
 /** Admin picker for a short hero video (mp4/webm, ≤ 30 MB) with a live preview. */
-export default function VideoUploader({ value, placeHolder, onChange }: Props) {
+export default function VideoUploader({ value, placeHolder, onChange, showPreview = true }: Props) {
   const t = useTranslations('uploader');
   const inputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [error, setError] = useState<string>('');
 
   useEffect(() => {
+    if (!showPreview) return;
     if (value instanceof File) {
       const url = URL.createObjectURL(value);
       setPreviewUrl(url);
       return () => URL.revokeObjectURL(url);
     }
     setPreviewUrl(typeof value === 'string' ? toMediaUrl(value) : '');
-  }, [value]);
+  }, [value, showPreview]);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -66,7 +68,7 @@ export default function VideoUploader({ value, placeHolder, onChange }: Props) {
         {value instanceof File ? value.name : placeHolder || t('videoPlaceholder')}
       </button>
       {error ? <p className="text-[var(--error-color)] text-xs">{error}</p> : null}
-      {previewUrl ? (
+      {showPreview && previewUrl ? (
         <video
           src={previewUrl}
           controls

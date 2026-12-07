@@ -25,5 +25,7 @@ namespace Application.Dtos
         /// <summary>Lowercase preset name. Unknown stored values serialize as legacy.</summary>
         public string HeroDisplayType { get; set; } = "legacy";
         public int[] HeroItemSlideIds { get; set; } = [];
+        /// <summary>Owned V2 configuration. Storefront reads contain the selected preset only.</summary>
+        public HeroMediaItemDto[] HeroMedia { get; set; } = [];
     }
 }

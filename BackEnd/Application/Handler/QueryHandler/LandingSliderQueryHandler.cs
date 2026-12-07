@@ -8,90 +8,94 @@ using OnlineShop.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
 
-public class GetLandingSlideQueryHandler(ISlideRepository _repo, IHeroSlideItemRepository _items, IEntityConfigRepository _configRepo)
+public class GetLandingSlideQueryHandler(
+    ISlideRepository slides,
+    IHeroSlideItemRepository companions,
+    IHeroPresetMediaRepository media,
+    IEntityConfigRepository configs)
     : IRequestHandler<GetAllLandingSlidesQuery, ServiceResult<ListDto<LandingSliderDto>>>,
     IRequestHandler<GetLandingSlideByIdQuery, ServiceResult<LandingSliderDto>>,
     IRequestHandler<GetLandingSlideQuery, ServiceResult<IEnumerable<LandingSliderDto>>>
 {
-    public async Task<ServiceResult<ListDto<LandingSliderDto>>> Handle(GetAllLandingSlidesQuery request, CancellationToken cancellationToken)
+    public async Task<ServiceResult<ListDto<LandingSliderDto>>> Handle(
+        GetAllLandingSlidesQuery request, CancellationToken cancellationToken)
     {
-        int pageNumber = request.page ?? 1;
-        int pageSize = request.pageSize ?? 10;
-        IQueryable<Slide> query;
+        var pageNumber = request.page ?? 1;
+        var pageSize = request.pageSize ?? 10;
+        var query = (request.OnlyActives == true ? slides.Query(s => s.IsActive) : slides.Query()).AsNoTracking();
 
-        if (!request.OnlyActives.HasValue || request.OnlyActives == false)
-        {
-            query = _repo.Query();
-        }
-        else
-        {
-            query = _repo.Query(b => b.IsActive);
-        }
-        int totalCount = await query.CountAsync(cancellationToken);
-        var pagedEntity = await query
+        var totalCount = await query.CountAsync(cancellationToken);
+        var paged = await query.OrderBy(s => s.Id)
             .Skip((pageNumber - 1) * pageSize).Take(pageSize)
             .ToListAsync(cancellationToken);
-        var dtos = await MapSlides(pagedEntity, cancellationToken);
-        dynamic? config = null;
+        var items = await MapSlides(paged, includeMedia: false, publicOnly: false, cancellationToken);
+        var config = request.ByConfig == true ? await configs.GetByEntityNameAsync("landing") : null;
 
-        if (request.ByConfig == true)
+        return ServiceResult<ListDto<LandingSliderDto>>.Ok(new ListDto<LandingSliderDto>
         {
-            config = await _configRepo.GetByEntityNameAsync("landing");
-        }
-
-        var resultDto = new ListDto<LandingSliderDto>
-        {
-            Records = dtos,
+            Records = items,
             ColumnsJson = config?.ColumnsJson,
             ActionsJson = config?.ActionsJson,
             TotalCount = totalCount,
             PageNumber = pageNumber,
             PageSize = pageSize,
-        };
-
-        return ServiceResult<ListDto<LandingSliderDto>>.Ok(resultDto);
+        });
     }
 
-    public async Task<ServiceResult<LandingSliderDto>> Handle(GetLandingSlideByIdQuery request, CancellationToken cancellationToken)
+    public async Task<ServiceResult<LandingSliderDto>> Handle(
+        GetLandingSlideByIdQuery request, CancellationToken cancellationToken)
     {
-        var entity = await _repo.GetByIdAsync(request.Id);
-        if (entity == null)
-            return ServiceResult<LandingSliderDto?>.Failed("اسلاید موردنظر پیدا نشد.");
-        var dtos = await MapSlides([entity], cancellationToken);
-        return ServiceResult<LandingSliderDto?>.Ok(dtos[0]);
+        var entity = await slides.Query(s => s.Id == request.Id).AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        if (entity is null)
+            return ServiceResult<LandingSliderDto>.Failed("اسلاید موردنظر پیدا نشد.");
+
+        var items = await MapSlides([entity], includeMedia: true, publicOnly: false, cancellationToken);
+        return ServiceResult<LandingSliderDto>.Ok(items[0]);
     }
 
-    public async Task<ServiceResult<IEnumerable<LandingSliderDto>>> Handle(GetLandingSlideQuery request, CancellationToken cancellationToken)
+    public async Task<ServiceResult<IEnumerable<LandingSliderDto>>> Handle(
+        GetLandingSlideQuery request, CancellationToken cancellationToken)
     {
-        IQueryable<Slide> query;
+        var entities = await slides.Query(s => s.IsActive).AsNoTracking()
+            .OrderBy(s => s.Id)
+            .ToListAsync(cancellationToken);
+        var items = await MapSlides(entities, includeMedia: true, publicOnly: true, cancellationToken);
+        return ServiceResult<IEnumerable<LandingSliderDto>>.Ok(items);
+    }
 
-        if (!request.OnlyActives.HasValue || request.OnlyActives == false)
+    private async Task<List<LandingSliderDto>> MapSlides(
+        IReadOnlyList<Slide> entities, bool includeMedia, bool publicOnly, CancellationToken cancellationToken)
+    {
+        if (entities.Count == 0) return [];
+
+        var ids = entities.Select(s => s.Id).ToArray();
+        var companionQuery = companions.Query(i => ids.Contains(i.HeroSlideId)).AsNoTracking();
+        if (publicOnly)
+            companionQuery = companionQuery.Where(i => ids.Contains(i.ItemSlideId));
+
+        var companionRows = await companionQuery.OrderBy(i => i.DisplayOrder)
+            .Select(i => new { i.HeroSlideId, i.ItemSlideId })
+            .ToListAsync(cancellationToken);
+        var companionIds = companionRows.ToLookup(i => i.HeroSlideId, i => i.ItemSlideId);
+
+        List<HeroPresetMedia> rows = [];
+        if (includeMedia)
         {
-            query = _repo.Query();
-        }
-        else
-        {
-            query = _repo.Query(b => b.IsActive);
-        }
+            var mediaQuery = media.Query(i => ids.Contains(i.SlideId)).AsNoTracking();
+            if (publicOnly)
+            {
+                mediaQuery = from item in mediaQuery
+                    join slide in slides.Query(s => s.IsActive).AsNoTracking() on item.SlideId equals slide.Id
+                    where item.Preset == slide.HeroDisplayType
+                    select item;
+            }
 
-        var slides = await query.ToListAsync(cancellationToken);
-        var dtos = await MapSlides(slides, cancellationToken);
-        return ServiceResult<IEnumerable<LandingSliderDto>>.Ok(dtos);
-    }
-
-    private async Task<List<LandingSliderDto>> MapSlides(IReadOnlyList<Slide> slides, CancellationToken cancellationToken)
-    {
-        var ids = slides.Select(s => s.Id).ToList();
-        var items = ids.Count == 0
-            ? []
-            : await _items.Query(i => ids.Contains(i.HeroSlideId))
-                .OrderBy(i => i.DisplayOrder)
+            rows = await mediaQuery.OrderBy(i => i.Preset).ThenBy(i => i.Role).ThenBy(i => i.DisplayOrder)
                 .ToListAsync(cancellationToken);
-        var grouped = items
-            .GroupBy(i => i.HeroSlideId)
-            .ToDictionary(g => g.Key, g => g.Select(i => i.ItemSlideId).ToArray());
+        }
+        var presetMedia = rows.ToLookup(i => i.SlideId, HeroMediaItemDto.FromEntity);
 
-        return slides.Select(entity => new LandingSliderDto
+        return entities.Select(entity => new LandingSliderDto
         {
             Id = entity.Id,
             BannerUrl = entity.BannerUrl,
@@ -108,7 +112,8 @@ public class GetLandingSlideQueryHandler(ISlideRepository _repo, IHeroSlideItemR
             IsActive = entity.IsActive,
             IsHero = entity.IsHero,
             HeroDisplayType = HeroDisplayTypeCodec.ToApi(entity.HeroDisplayType),
-            HeroItemSlideIds = grouped.TryGetValue(entity.Id, out var companionIds) ? companionIds : [],
+            HeroItemSlideIds = companionIds[entity.Id].ToArray(),
+            HeroMedia = presetMedia[entity.Id].ToArray(),
         }).ToList();
     }
 }

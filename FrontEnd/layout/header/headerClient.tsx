@@ -39,17 +39,33 @@ export type HeaderAnnouncement = {
 type HeaderProps = {
   /** Admin-managed bar above the header; null = nothing scheduled right now. */
   announcement?: HeaderAnnouncement | null;
+  overlay?: boolean;
 };
 
 const HEADER_TOP_THRESHOLD = 8;
 const HEADER_SCROLL_THRESHOLD = 4;
 type HeaderScrollState = 'top' | 'visible' | 'hidden';
 
-export default function HeaderClient({ announcement = null }: HeaderProps) {
+export default function HeaderClient({ announcement = null, overlay = false }: HeaderProps) {
   const locale = useLocale();
   const t = useTranslations('header');
   const tBrand = useTranslations('brand');
   const [scrollState, setScrollState] = React.useState<HeaderScrollState>('top');
+  const headerRef = React.useRef<HTMLElement>(null);
+
+  React.useEffect(() => {
+    const header = headerRef.current;
+    const home = header?.closest<HTMLElement>('.hero-home-overlay');
+    if (!overlay || !header || !home) return;
+    const sync = () => home.style.setProperty('--hero-header-inset', `${header.offsetHeight}px`);
+    const observer = new ResizeObserver(sync);
+    observer.observe(header);
+    sync();
+    return () => {
+      observer.disconnect();
+      home.style.removeProperty('--hero-header-inset');
+    };
+  }, [overlay]);
 
   React.useEffect(() => {
     let previousY = Math.max(0, window.scrollY);
@@ -78,14 +94,14 @@ export default function HeaderClient({ announcement = null }: HeaderProps) {
   }, []);
 
   return (
-    <header className="store-nav" data-scroll-state={scrollState} role="banner">
+    <header ref={headerRef} className="store-nav" data-scroll-state={scrollState} data-hero-overlay={overlay || undefined} role="banner">
       {announcement ? <AnnouncementStrip bar={announcement} /> : null}
 
       {/* Main row: utilities · wordmark · actions.
           Mobile: the menu button always sits on the physical RIGHT edge (thumb side for
           right-handers) in both languages, and the account + cart pair sits tight against
           the left edge as its counterweight. */}
-      <div className="items-center grid grid-cols-[1fr_auto_1fr] px-1 md:px-10 xl:px-16 border-b md:border-b-0 h-16 md:h-[72px] xl:h-[88px] store-nav-bar luca-line">
+      <div className="items-center grid grid-cols-[1fr_auto_1fr] px-1 md:px-10 xl:px-16 border-b md:border-b-0 h-[var(--store-nav-row-h)] store-nav-bar luca-line">
         <div className="flex max-md:ltr:justify-end items-center gap-6 max-md:ltr:order-3 text-[13px]">
           <div className="md:hidden flex">
             <MobileMenu />
@@ -108,6 +124,7 @@ export default function HeaderClient({ announcement = null }: HeaderProps) {
         <Link
           href={`/${locale}`}
           aria-label={tBrand('homeLink')}
+          data-store-wordmark
           className="inline-flex items-center max-md:ltr:order-2"
         >
           {/* 640×166 artwork; the height drives the size so the ratio is kept. */}
@@ -146,7 +163,7 @@ export default function HeaderClient({ announcement = null }: HeaderProps) {
 
       {/* Navigation row */}
       <nav
-        className="hidden md:flex justify-center items-center gap-[18px] lg:gap-9 border-b h-[52px] text-[13px] lg:text-sm luca-line"
+        className="hidden md:flex justify-center items-center gap-[18px] lg:gap-9 border-b h-[var(--store-nav-links-h)] text-[13px] lg:text-sm luca-line"
         aria-label={t('mainNav')}
       >
         {NAV_KEYS.map((item) => (

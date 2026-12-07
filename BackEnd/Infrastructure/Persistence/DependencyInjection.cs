@@ -1,4 +1,4 @@
-﻿using Application.Common.Interfaces;
+using Application.Common.Interfaces;
 using Application.Interfaces;
 using Application.Analytics;
 using Domain.Entities;
@@ -73,6 +73,7 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
             services.AddScoped<ISlideRepository, SlideRepository>();
             services.AddScoped<IHeroSlideItemRepository, HeroSlideItemRepository>();
+            services.AddScoped<IHeroPresetMediaRepository, HeroPresetMediaRepository>();
             services.AddScoped<ISpecialOfferRepository, SpecialOfferRepository>();
             services.AddScoped<IDiscountCodeRepository, DiscountCodeRepository>();
             services.AddScoped<IShippingMethodRepository, ShippingMethodRepository>();

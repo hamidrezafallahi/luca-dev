@@ -5,6 +5,7 @@ import { ILandingProduct } from '@models/product';
  import { requireAbsoluteUrl, serverApiBaseUrl } from './api';
 import { describeStatus, errorTextOf } from './apiError';
 import { logger } from './logger';
+import type { HeroMediaItem } from './heroContract';
 
 type LandingTab = 'BestSeller' | 'TheNewest' | 'Discounters';
 
@@ -33,6 +34,7 @@ export type LandingSlide = {
   isActive?: boolean;
   heroDisplayType?: string;
   heroItemSlideIds?: number[];
+  heroMedia?: HeroMediaItem[];
 };
 
 /** A slide of the mid-page home slider (HomeSlides table; separate from the hero banner). */

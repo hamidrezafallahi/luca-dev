@@ -7,6 +7,8 @@
    Change --primary-color to re-brand the whole storefront and admin. */
 :root {
   --primary-color: #1e3a8a;   /* Luca accent (announcement bar, primary buttons) */
+  --store-nav-row-h: 4rem;
+  --store-nav-links-h: 0rem;
   --secondary-color: #111111; /* ink */
   --highlight-color: #1e3a8a;
   --neutral-color: #f6f6f3;   /* paper */
@@ -1508,4 +1510,11 @@ html {
     }
     .store-section-head > * { align-items: center; text-align: center; }
   }
+}
+
+@media (min-width: 768px) {
+  :root { --store-nav-row-h: 4.5rem; --store-nav-links-h: 3.25rem; }
+}
+@media (min-width: 1280px) {
+  :root { --store-nav-row-h: 5.5rem; }
 }

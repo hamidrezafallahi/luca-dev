@@ -32,6 +32,7 @@ namespace OnlineShop.Infrastructure.Persistence
         public DbSet<EntityConfig> EntityConfigs => Set<EntityConfig>();
         public DbSet<Slide> Slides => Set<Slide>();
         public DbSet<HeroSlideItem> HeroSlideItems => Set<HeroSlideItem>();
+        public DbSet<HeroPresetMedia> HeroPresetMedia => Set<HeroPresetMedia>();
         public DbSet<SpecialOffer> SpecialOffers => Set<SpecialOffer>();
         public DbSet<DiscountCode> DiscountCode => Set<DiscountCode>();
         public DbSet<ShippingMethod> ShippingMethods => Set<ShippingMethod>();

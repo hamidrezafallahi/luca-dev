@@ -12,7 +12,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
  * (text, link, colours, background image, height) and hands it to the client header.
  * The bar height is published as --store-announce-h (0 when there is no bar).
  */
-export default async function Header() {
+export default async function Header({ overlay = false }: { overlay?: boolean } = {}) {
   const [locale, bar] = await Promise.all([getLocale(), getCurrentAnnouncement()]);
 
   const message = bar
@@ -36,7 +36,7 @@ export default async function Header() {
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: `:root:root{--store-announce-h:${heightPx}px}` }} />
-      <HeaderClient announcement={announcement} />
+      <HeaderClient announcement={announcement} overlay={overlay} />
     </>
   );
 }

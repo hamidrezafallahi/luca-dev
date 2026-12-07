@@ -1,4 +1,4 @@
-﻿using System.Linq.Expressions;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Claims;
 using Application.Commands;
@@ -264,13 +264,13 @@ public class UploadFailureTests
         create.VideoUrl = File;
         var created = await Slides(table, new FakeUploader()).Handle(create, default);
 
-        // The new banner is stored, then the video fails: nothing may be deleted yet.
+        // The video fails after staging the new banner. Only the staged file may be deleted.
         var command = new UpdateSlideCommand { Id = created.Data.Id!.Value, BannerUrl = File, VideoUrl = File };
         var failing = new FakeUploader(failure) { GoodUploads = 1, Path = "uploads/test/new.webp" };
 
         Assert.True(await FailsAsync(() => Slides(table, failing).Handle(command, default)));
 
-        Assert.Empty(failing.Deleted);
+        Assert.Equal("uploads/test/new.webp", Assert.Single(failing.Deleted));
         Assert.Equal(Stored, table.Rows[0].BannerUrl);
         Assert.Equal(Stored, table.Rows[0].VideoUrl);
     }
@@ -532,6 +532,7 @@ public class UploadFailureTests
         new(
             table.Repository<ISlideRepository>(),
             new Table<HeroSlideItem>().Repository<IHeroSlideItemRepository>(),
+            new Table<HeroPresetMedia>().Repository<IHeroPresetMediaRepository>(),
             SignedIn(),
             uploader,
             table);

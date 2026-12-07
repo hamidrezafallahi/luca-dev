@@ -2,6 +2,7 @@
 
 import React, {
   useEffect,
+  useRef,
   useTransition,
 } from 'react';
 
@@ -19,6 +20,14 @@ import {
 
 import { Button } from '@components/atoms/defaultElements/customButton';
 import {
+  HERO_REQUEST_LIMIT,
+  HERO_STUDIO_CHANGES,
+  studioMediaUploads,
+  validateStudioItems,
+  type StudioPreset,
+} from '@components/templates/admin/landing/heroStudioDraft';
+import { normalizeHeroDisplayType } from '@lib/heroContract';
+import {
   saveEntity,
   SaveEntityResponse,
 } from '@lib/saveEntity';
@@ -31,12 +40,22 @@ import {
 } from './type';
 import { describeThrown } from '@lib/apiError';
 
+const HERO_BASE_MEDIA_FIELDS = new Set([
+  'bannerUrl', 'mobileBannerUrl', 'videoUrl', 'mobileVideoUrl',
+  'removeMobileBanner', 'removeMobileVideo', 'removeVideo',
+]);
+const HERO_BASE_CONTENT_FIELDS = new Set([
+  'bannerTitle', 'bannerDescription', 'firstUrl', 'secondUrl',
+  'secondUrlTextFa', 'secondUrlTextEn', 'titleOpacity',
+]);
+
 export default function FormGenerator({
   entityFormConfig,
   defaultValues,
   embedded = false,
 }: FormGeneratorProps) {
   const [isPending, startTransition] = useTransition();
+  const saving = useRef(false);
   const locale = useLocale();
   const route = useRouter();
   const t = useTranslations();
@@ -51,6 +70,7 @@ export default function FormGenerator({
     watch,
     trigger,
     setError,
+    clearErrors,
   } = useForm({ mode: "onBlur", defaultValues });
 
   let formFields: FormField[] = [];
@@ -88,15 +108,36 @@ export default function FormGenerator({
       ? entityFormConfig.englishDisplayName
       : entityFormConfig.persianDisplayName;
   const isEdit = Boolean(defaultValues?.id);
+  const studioField = formFields.find((field) => field.Type === 'heroStudio');
+  const studioType = studioField ? normalizeHeroDisplayType(watch(studioField.Name)) : undefined;
+  const showsOriginalVideo = studioType === undefined || studioType === 'legacy' || studioType === 'video';
 
   // Adjacent fields with the same configured group share one section. Configs
   // without groups keep their original two-column layout and field order.
+  const studioDisplayOrder = (field: FormField) => {
+    if (!studioField) return 0;
+    if (field === studioField) return -1;
+    return HERO_BASE_MEDIA_FIELDS.has(field.Name) ? 1 : 0;
+  };
   const orderedFields = formFields
-    .filter((field) => field.Type !== 'hidden')
-    .sort((a, b) => (a.Order || 0) - (b.Order || 0));
+    .filter((field) => field.Type !== 'hidden' && (showsOriginalVideo || !/video/i.test(field.Name) || !HERO_BASE_MEDIA_FIELDS.has(field.Name)))
+    .sort((a, b) => studioDisplayOrder(a) - studioDisplayOrder(b) || (a.Order || 0) - (b.Order || 0))
+    .map((field) => studioField && (HERO_BASE_MEDIA_FIELDS.has(field.Name) || HERO_BASE_CONTENT_FIELDS.has(field.Name))
+      ? {
+          ...field,
+          Caption: t(`admin.heroStudio.field.${field.Name}`),
+          PlaceHolder: field.Type === 'file' || field.Type === 'video'
+            ? t(`admin.heroStudio.field.${field.Name}`)
+            : field.PlaceHolder,
+          Help: t.has(`admin.heroStudio.fieldHelp.${field.Name}`) ? t(`admin.heroStudio.fieldHelp.${field.Name}`) : undefined,
+        }
+      : field);
   const fieldGroups: { label: string; fields: FormField[] }[] = [];
   for (const field of orderedFields) {
-    const label = (locale === 'fa' ? field.GroupFa : field.GroupEn) || '';
+    const configLabel = (locale === 'fa' ? field.GroupFa : field.GroupEn) || '';
+    const label = field.Type === 'heroStudio' ? t('admin.heroStudio.title')
+      : configLabel || (studioField && HERO_BASE_MEDIA_FIELDS.has(field.Name) ? t('admin.heroStudio.originalMedia')
+        : studioField && HERO_BASE_CONTENT_FIELDS.has(field.Name) ? t('admin.heroStudio.originalContent') : '');
     const last = fieldGroups[fieldGroups.length - 1];
     if (label && last?.label === label) last.fields.push(field);
     else fieldGroups.push({ label, fields: [field] });
@@ -154,19 +195,41 @@ export default function FormGenerator({
   };
 
   const handleAddOrUpdateRecord: SubmitHandler<any> = async (data) => {
+    if (saving.current) return;
     const cleanedData: any = {
       id: data["id"] ? Number(data["id"]) : undefined,
     };
     formFields.forEach((field) => {
       if (field.Type === "json" && data[field.Name]) {
         cleanedData[field.Name] = JSON.stringify(data[field.Name]);
-      } else if (field.Type === "file" && !(data[field.Name] instanceof File)) {
+      } else if ((field.Type === "file" || field.Type === "video") && !(data[field.Name] instanceof File)) {
         // Existing media URLs are preview values, not replacement uploads.
         cleanedData[field.Name] = undefined;
       } else {
         cleanedData[field.Name] = coerceFieldValue(field, data[field.Name]);
       }
     });
+    const studioUpload = studioField ? studioMediaUploads(data[HERO_STUDIO_CHANGES]) : null;
+    if (studioField && studioUpload?.presets.length) {
+      for (const { preset } of studioUpload.presets) {
+        const issue = validateStudioItems(preset, data[HERO_STUDIO_CHANGES][preset]);
+        if (issue) {
+          setError(studioField.Name, {
+            type: 'validate',
+            message: t('admin.heroStudio.validation.presetError', {
+              preset: t(`admin.heroStudio.preset.${preset satisfies StudioPreset}`),
+              issue: t(`admin.heroStudio.validation.${issue}`),
+            }),
+          });
+          return;
+        }
+      }
+      const baseUploads = Object.values(cleanedData).filter((value): value is File => value instanceof File);
+      if ([...studioUpload.files, ...baseUploads].reduce((size, file) => size + file.size, 0) >= HERO_REQUEST_LIMIT) {
+        setError(studioField.Name, { type: 'validate', message: t('admin.heroStudio.validation.requestSize') });
+        return;
+      }
+    }
     const hasFileArray = formFields.some((field) => field.Type === "fileArray");
     let bodyToSend: any = cleanedData;
     if (hasFileArray) {
@@ -194,7 +257,7 @@ export default function FormGenerator({
       }
       bodyToSend = formData;
     } else {
-      const hasFile = formFields.some(
+      const hasFile = studioUpload?.presets.length || formFields.some(
         (field) => field.Type === "file" || field.Type === "video",
       );
       if (hasFile) {
@@ -206,11 +269,15 @@ export default function FormGenerator({
             formData.append(key, cleanedData[key] ?? "");
           }
         }
+        if (studioUpload?.presets.length) {
+          formData.append('HeroMedia', JSON.stringify(studioUpload.presets));
+          for (const file of studioUpload.files) formData.append('HeroMediaFiles', file);
+        }
         bodyToSend = formData;
       }
     }
-    startTransition(() => {
-      void (async () => {
+    saving.current = true;
+    startTransition(async () => {
         try {
           const res = await saveEntity({
             endPoint: entityFormConfig.endPoint,
@@ -227,6 +294,9 @@ export default function FormGenerator({
           } else {
             const { showErrorToast } = await import('@utils/core');
             showErrorToast(describeSaveError(res), '', 5000);
+            if (studioField && !res?.fieldErrors?.length && res?.error) {
+              setError(studioField.Name, { type: 'server', message: res.error });
+            }
             // A multipart request can persist text before an upload fails. Retry against
             // that record so a second submission updates it instead of creating another.
             const savedId = Number(res?.data?.id);
@@ -238,12 +308,17 @@ export default function FormGenerator({
         } catch (err) {
           const { showErrorToast } = await import('@utils/core');
           showErrorToast(describeThrown(err), '', 5000);
+        } finally {
+          saving.current = false;
         }
-      })();
     });
   };
 
   const handleResetButton = () => {
+    if (studioField) {
+      reset(defaultValues);
+      return;
+    }
     if (defaultValues) {
       Object.entries(formFields).forEach(([, v]) => {
         resetField(v.Name, defaultValues[v.Name]);
@@ -313,7 +388,7 @@ export default function FormGenerator({
               <div
                 key={field.Name}
                 className={
-                  field.Type === "fileArray" || field.Type === "textarea"
+                  field.Type === "fileArray" || field.Type === "textarea" || field.Type === 'heroStudio'
                     ? "md:col-span-2 min-w-0"
                     : "min-w-0"
                 }
@@ -323,7 +398,10 @@ export default function FormGenerator({
                   defaultValues={defaultValues}
                   getValues={getValues}
                   watch={watch}
-                  setValue={setValue}
+                  setValue={field.Type === 'heroStudio' ? (name, value, options) => {
+                    clearErrors(field.Name);
+                    setValue(name, value, options);
+                  } : setValue}
                   trigger={trigger}
                   register={register(field.Name, getValidationRules(field))}
                   error={errors[field.Name]?.message as string | undefined}

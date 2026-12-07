@@ -1,20 +1,13 @@
-import type { HeroResolvedSlide } from '@lib/heroContract';
+import type { HeroMediaItem, HeroResolvedSlide } from '@lib/heroContract';
 import { toHeroHref } from '@lib/heroContract';
 import { toMediaUrl } from '@utils/toMediaUrl';
 
-import type { HeroPreview } from './heroTypes';
-
-export function heroViewportClass(preview?: HeroPreview) {
-  if (preview?.viewport === 'mobile') return 'min-h-[420px]';
-  if (preview) return 'min-h-[320px]';
-  return 'min-h-[calc(100svh-var(--store-announce-h,0px)-4rem)] md:min-h-[calc(100svh-var(--store-announce-h,0px)-7.75rem)] xl:min-h-[calc(100svh-var(--store-announce-h,0px)-8.75rem)]';
-}
-
-export const DEFAULT_HERO_IMAGE = '/images/landingPage/11.jpg';
+export const DEFAULT_HERO_IMAGE = '/images/landingPage/luca-onex-loupe.png';
 
 export type HeroCopyBundle = {
   overlayHref: string | null;
   overlayLabel: string;
+  actionLabel: string;
   secondHref: string | null;
   secondText?: string;
   fallbackTitle: string;
@@ -36,10 +29,29 @@ export function mediaOf(slide: HeroResolvedSlide) {
   };
 }
 
+export function localizedMedia(item: HeroMediaItem | undefined, locale: string) {
+  const fa = locale === 'fa';
+  return {
+    alt: fa ? item?.altFa || item?.altEn : item?.altEn || item?.altFa,
+    caption: fa ? item?.captionFa || item?.captionEn : item?.captionEn || item?.captionFa,
+  };
+}
+
+export function imageOf(slide: HeroResolvedSlide, locale: string, fallbackAlt: string) {
+  const media = mediaOf(slide);
+  return {
+    desktopSrc: media.desktop.image,
+    mobileSrc: media.mobile.image,
+    alt: localizedMedia(slide.artwork, locale).alt || fallbackAlt,
+    focalX: slide.artwork?.focalX,
+    focalY: slide.artwork?.focalY,
+  };
+}
+
 export function copyOf(
   slide: HeroResolvedSlide,
   locale: string,
-  labels: { fallbackTitle: string; heroLinkAria: string; heroImageAlt: string; play: string; pause: string },
+  labels: { fallbackTitle: string; heroLinkAria: string; shop: string; heroImageAlt: string; play: string; pause: string },
 ): HeroCopyBundle {
   const overlayHref = toHeroHref(locale, slide.firstUrl);
   const secondHref = toHeroHref(locale, slide.secondUrl);
@@ -51,10 +63,11 @@ export function copyOf(
   return {
     overlayHref,
     overlayLabel: slide.bannerTitle || labels.heroLinkAria,
+    actionLabel: overlayHref === `/${locale}/products` ? labels.shop : labels.heroLinkAria,
     secondHref,
     secondText,
     fallbackTitle: labels.fallbackTitle,
-    alt: slide.bannerTitle || labels.heroImageAlt,
+    alt: localizedMedia(slide.artwork, locale).alt || slide.bannerTitle || labels.heroImageAlt,
     playLabel: labels.play,
     pauseLabel: labels.pause,
   };

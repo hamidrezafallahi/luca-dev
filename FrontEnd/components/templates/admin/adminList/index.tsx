@@ -9,6 +9,7 @@ import {
 } from '@components/atoms/defaultElements/table';
 import CustomPagination from '@components/molecules/pagination';
 import ExcelToolbar from '@components/organisms/excelToolbar';
+import { normalizeHeroDisplayType } from '@lib/heroContract';
 
 type AdminListProps = {
   list?: {
@@ -24,6 +25,7 @@ function AdminList({ list, entity }: AdminListProps) {
   const t = useTranslations();
   const route = useRouter();
   const locale = useLocale();
+  const isLanding = entity.toLowerCase() === 'landing';
 
   if (!list?.columnsJson || !list?.actionsJson) {
     return (
@@ -53,7 +55,10 @@ function AdminList({ list, entity }: AdminListProps) {
 
   const { records = [], totalCount = 0 } = list;
   const optionalColumns: ColumnDef<Record<string, unknown>>[] = [
-    ...columns,
+    ...columns.map((column) => {
+      const label = `admin.heroStudio.listColumns.${column.Accessor}`;
+      return isLanding && t.has(label) ? { ...column, Header: t(label) } : column;
+    }),
     {
       Header: t('general.actions'),
       Accessor: 'options',
@@ -63,6 +68,7 @@ function AdminList({ list, entity }: AdminListProps) {
 
   const optionalRecords = records.map((r) => ({
     ...r,
+    ...(isLanding ? { heroDisplayType: t(`admin.heroStudio.preset.${normalizeHeroDisplayType(r.heroDisplayType)}`) } : {}),
     options: actions,
   }));
 
@@ -87,9 +93,9 @@ function AdminList({ list, entity }: AdminListProps) {
       <header className="admin-page-header">
         <div>
           <h1 className="admin-page-title">
-            {t('admin.listTitle', { entity })}
+            {isLanding ? t('admin.heroStudio.listTitle') : t('admin.listTitle', { entity })}
           </h1>
-          <p className="admin-page-subtitle">{t('admin.listSubtitle')}</p>
+          <p className="admin-page-subtitle">{t(isLanding ? 'admin.heroStudio.listSubtitle' : 'admin.listSubtitle')}</p>
         </div>
         <span className="admin-badge admin-badge-success">
           {t('admin.totalRecords', { count: totalCount })}

@@ -31,6 +31,7 @@ import Footer from '@layout/footer';
 import Header from '@layout/header';
 import { siteBaseUrl } from '@lib/api';
 import { getLandingCategories } from '@lib/category';
+import { heroOverlaysHeader, resolveHeroView } from '@lib/heroContract';
 import {
   getLandingPageComponents,
 } from '@lib/landingPage';
@@ -77,11 +78,11 @@ export default async function Home({ params }: Props) {
   const [heroSlides, homeSlides, composition] = await Promise.all([
     getSlides(), getHomeSlides(), getLandingPageComponents(),
   ]);
-  const hero = pickHeroSlide(heroSlides);
+  const hero = resolveHeroView(pickHeroSlide(heroSlides), heroSlides);
+  const overlay = heroOverlaysHeader(hero?.renderType);
   const { categories, error: categoriesError } = await getLandingCategories();
   // Database keys select from this server-owned allowlist; they never become import paths.
-  const sections: Record<LandingKey, React.ReactNode> = {
-    hero: <LandingHero slide={hero} slides={heroSlides} />,
+  const sections: Record<Exclude<LandingKey, 'hero'>, React.ReactNode> = {
     products: <TheMostProducts />,
     homeSlider: <LandingSlider slides={homeSlides} />,
     categories: <LandingCategory categories={categories} error={categoriesError} />,
@@ -98,9 +99,34 @@ export default async function Home({ params }: Props) {
   const allowed = new Set<string>(landingKeys);
   const ordered = [...composition]
     .filter((part) => part.isEnabled && part.componentKey !== 'hero' && allowed.has(part.componentKey))
-    .sort((a, b) => a.displayOrder - b.displayOrder || a.componentKey.localeCompare(b.componentKey));
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.componentKey.localeCompare(b.componentKey))
+    .map(({ componentKey }) => componentKey as Exclude<LandingKey, 'hero'>);
+  // Resolve only transparent candidates to count sections with actual content.
+  // Opaque sections keep their position and surface inside or outside the region.
+  const depthSections: Partial<Record<Exclude<LandingKey, 'hero'>, () => React.ReactNode | Promise<React.ReactNode>>> = {
+    products: TheMostProducts,
+    categories: () => LandingCategory({ categories, error: categoriesError }),
+    experience: LandingExperience,
+    trust: () => <TrustSection />,
+    blog: BlogSection,
+    faq: () => LandingFaq({ locale }),
+  };
+  let through = 0;
+  if (hero?.renderType === 'parallax') {
+    await Promise.all(ordered.map(async (key) => {
+      const render = depthSections[key];
+      if (render) sections[key] = await render();
+    }));
+    let remaining = hero.extendSections;
+    ordered.forEach((key, index) => {
+      if (remaining > 0 && depthSections[key] && sections[key]) {
+        through = index + 1;
+        remaining--;
+      }
+    });
+  }
 
-const organizationLd = {
+  const organizationLd = {
     '@context': 'https://schema.org',
     '@type': 'OnlineStore',
     '@id': `${absoluteUrl(locale, '')}#organization`,
@@ -146,17 +172,23 @@ const organizationLd = {
   return (
     <>
       <JsonLd data={[organizationLd, websiteLd]} />
-      <Header />
-      <main className="flex flex-col min-h-screen">
-        {sections.hero}
-        {ordered.map((part) => (
-          <div key={part.componentKey} className="contents">
-            {sections[part.componentKey as LandingKey]}
-          </div>
-        ))}
-      </main>
-      <AdminDock />
-      <Footer />
+      <div className={overlay ? 'hero-home-overlay' : 'hero-home-flow'}>
+        <Header overlay={overlay} />
+        <div className={overlay ? 'hero-home-body' : 'contents'}>
+          <main className="flex flex-col min-h-screen">
+            <LandingHero view={hero} extendedSections={ordered.slice(0, through).filter((key) => sections[key]).map((key) => (
+              <div key={key} className={depthSections[key] ? 'hero-depth-section' : 'contents'}>
+                {sections[key]}
+              </div>
+            ))} />
+            {ordered.slice(through).map((key) => (
+              <div key={key} className="contents">{sections[key]}</div>
+            ))}
+          </main>
+          <AdminDock />
+          <Footer />
+        </div>
+      </div>
     </>
   );
 }

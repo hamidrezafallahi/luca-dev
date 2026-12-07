@@ -2322,6 +2322,120 @@ namespace Infrastructure.Migrations
                     b.ToTable("Faqs", (string)null);
                 });
 
+            modelBuilder.Entity("OnlineShop.Domain.Entities.HeroPresetMedia", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AltEn")
+                        .HasMaxLength(240)
+                        .HasColumnType("character varying(240)");
+
+                    b.Property<string>("AltFa")
+                        .HasMaxLength(240)
+                        .HasColumnType("character varying(240)");
+
+                    b.Property<string>("CaptionEn")
+                        .HasMaxLength(240)
+                        .HasColumnType("character varying(240)");
+
+                    b.Property<string>("CaptionFa")
+                        .HasMaxLength(240)
+                        .HasColumnType("character varying(240)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("CreatedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DeletedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DesktopImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("DesktopVideoUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ExtendSections")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FocalX")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FocalY")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LinkUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("MobileImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("MobileVideoUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("Preset")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ScrollStrength")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SlideId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("UpdatedBy")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SlideId", "Preset", "Role", "DisplayOrder")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("HeroPresetMedia", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HeroPresetMedia_ExtendSections", "\"ExtendSections\" IS NULL OR (\"Role\" = 1 AND \"ExtendSections\" BETWEEN 2 AND 3)");
+
+                            t.HasCheckConstraint("CK_HeroPresetMedia_FocalPoint", "\"FocalX\" BETWEEN 0 AND 100 AND \"FocalY\" BETWEEN 0 AND 100");
+
+                            t.HasCheckConstraint("CK_HeroPresetMedia_ImageRequired", "\"DesktopImageUrl\" IS NOT NULL OR \"MobileImageUrl\" IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_HeroPresetMedia_PresetRoleOrder", "(\"Preset\" IN (1, 2, 6) AND \"Role\" = 0 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" = 3 AND \"Role\" = 1 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" = 3 AND \"Role\" = 2 AND \"DisplayOrder\" BETWEEN 0 AND 2)\nOR (\"Preset\" = 4 AND \"Role\" = 3 AND \"DisplayOrder\" BETWEEN 0 AND 9)\nOR (\"Preset\" = 5 AND \"Role\" = 4 AND \"DisplayOrder\" BETWEEN 0 AND 9)");
+
+                            t.HasCheckConstraint("CK_HeroPresetMedia_ScrollStrength", "\"ScrollStrength\" IS NULL OR (\"Role\" = 2 AND \"ScrollStrength\" BETWEEN -100 AND 100)");
+
+                            t.HasCheckConstraint("CK_HeroPresetMedia_VideoByPreset", "(\"Preset\" = 2 AND (\"DesktopVideoUrl\" IS NOT NULL OR \"MobileVideoUrl\" IS NOT NULL))\nOR (\"Preset\" <> 2 AND \"DesktopVideoUrl\" IS NULL AND \"MobileVideoUrl\" IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("OnlineShop.Domain.Entities.HeroSlideItem", b =>
                 {
                     b.Property<int>("Id")
@@ -4625,6 +4739,15 @@ namespace Infrastructure.Migrations
                     b.Navigation("Parent");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.HeroPresetMedia", b =>
+                {
+                    b.HasOne("OnlineShop.Domain.Entities.Slide", null)
+                        .WithMany()
+                        .HasForeignKey("SlideId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.HeroSlideItem", b =>

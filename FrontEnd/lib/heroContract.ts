@@ -10,6 +10,29 @@ export const HERO_DISPLAY_TYPES = [
 
 export type HeroDisplayType = (typeof HERO_DISPLAY_TYPES)[number];
 
+export type HeroMediaPreset = Exclude<HeroDisplayType, 'legacy'>;
+export type HeroMediaRole = 'main' | 'background' | 'layer' | 'card' | 'slide';
+
+export type HeroMediaItem = {
+  id?: number;
+  preset: HeroMediaPreset;
+  role: HeroMediaRole;
+  displayOrder: number;
+  desktopImageUrl?: string | null;
+  mobileImageUrl?: string | null;
+  desktopVideoUrl?: string | null;
+  mobileVideoUrl?: string | null;
+  linkUrl?: string | null;
+  altFa?: string | null;
+  altEn?: string | null;
+  captionFa?: string | null;
+  captionEn?: string | null;
+  focalX?: number | null;
+  focalY?: number | null;
+  scrollStrength?: number | null;
+  extendSections?: number | null;
+};
+
 export type HeroSlideInput = {
   id?: number;
   bannerUrl?: string;
@@ -27,6 +50,7 @@ export type HeroSlideInput = {
   isActive?: boolean;
   heroDisplayType?: string | number | null;
   heroItemSlideIds?: number[] | string | null;
+  heroMedia?: HeroMediaItem[] | null;
 };
 
 export type HeroResolvedSlide = {
@@ -43,6 +67,7 @@ export type HeroResolvedSlide = {
   bannerTitle: string;
   bannerDescription: string;
   isActive?: boolean;
+  artwork?: HeroMediaItem;
 };
 
 export type HeroViewModel = {
@@ -50,6 +75,8 @@ export type HeroViewModel = {
   renderType: HeroDisplayType;
   primary: HeroResolvedSlide;
   frames: HeroResolvedSlide[];
+  layers: HeroMediaItem[];
+  extendSections: number;
   warning?: string;
 };
 
@@ -96,7 +123,7 @@ export function parseHeroItemSlideIds(raw: unknown): number[] {
 export function isUnsafeHref(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
-  if (trimmed.startsWith('//')) return true;
+  if (trimmed.startsWith('//') || /[\\\u0000-\u0020\u007f]/.test(trimmed)) return true;
   if (/^(javascript|data|vbscript):/i.test(trimmed)) return true;
   try {
     if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
@@ -106,6 +133,10 @@ export function isUnsafeHref(url: string): boolean {
     return true;
   }
   return false;
+}
+
+export function heroOverlaysHeader(type: HeroDisplayType | undefined): boolean {
+  return type === 'fullscreen' || type === 'video' || type === 'parallax' || type === 'carousel';
 }
 
 export function toHeroHref(locale: string, url?: string | null): string | null {
@@ -164,16 +195,38 @@ export function resolveHeroView(
     .map(resolveSlide)
     .filter((slide): slide is HeroResolvedSlide => Boolean(slide));
 
-  const frames = [primary, ...companions];
+  const media = (primaryInput?.heroMedia ?? [])
+    .filter((item) => item.preset === requestedType && (item.desktopImageUrl || item.mobileImageUrl))
+    .sort((a, b) => a.displayOrder - b.displayOrder || (a.id ?? 0) - (b.id ?? 0));
+  const artwork = media.find((item) => item.role === (requestedType === 'parallax' ? 'background' : 'main'));
+  const layers = media.filter((item) => item.role === 'layer').slice(0, 3);
+  const items = media.filter((item) => item.role === (requestedType === 'marquee' ? 'card' : 'slide')).slice(0, 10);
+  const frames = items.length ? items.map((item, index): HeroResolvedSlide => ({
+    ...(index === 0 ? primary : { bannerTitle: '', bannerDescription: '', titleOpacity: 100 }),
+    id: item.id,
+    bannerUrl: item.desktopImageUrl || item.mobileImageUrl || primary.bannerUrl,
+    mobileBannerUrl: item.mobileImageUrl || undefined,
+    firstUrl: item.linkUrl || undefined,
+    artwork: item,
+  })) : [primary, ...companions].slice(0, 10);
+  const resolvedPrimary = artwork ? {
+    ...primary,
+    artwork,
+    bannerUrl: artwork.desktopImageUrl || artwork.mobileImageUrl || primary.bannerUrl,
+    mobileBannerUrl: artwork.mobileImageUrl || undefined,
+    videoUrl: artwork.desktopVideoUrl || undefined,
+    mobileVideoUrl: artwork.mobileVideoUrl || undefined,
+    firstUrl: artwork.linkUrl ?? primary.firstUrl,
+  } : primary;
   let renderType = requestedType;
   let warning: string | undefined;
 
-  if (requestedType === 'video' && !hasVideo(primary)) {
+  if (requestedType === 'video' && !hasVideo(resolvedPrimary)) {
     renderType = 'fullscreen';
     warning = 'videoFallback';
   } else if (
     (requestedType === 'marquee' || requestedType === 'carousel') &&
-    frames.length < 2
+    frames.length < (requestedType === 'carousel' && items.length ? 1 : 2)
   ) {
     renderType = 'fullscreen';
     warning = 'multiFallback';
@@ -182,7 +235,11 @@ export function resolveHeroView(
     warning = 'splitFallback';
   }
 
-  return { requestedType, renderType, primary, frames, warning };
+  return {
+    requestedType, renderType, primary: resolvedPrimary, frames, layers,
+    extendSections: artwork?.extendSections === 2 ? 2 : 3,
+    warning,
+  };
 }
 
 export function serializeHeroItemIds(ids: number[]): string {

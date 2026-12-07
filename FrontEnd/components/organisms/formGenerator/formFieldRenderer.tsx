@@ -16,6 +16,7 @@ import VideoUploader from '@components/atoms/defaultElements/videoUploader';
 import ImagesInput from '@components/molecules/imagesInput';
 
 import HeroStudioField from '@components/templates/admin/landing/heroStudioField';
+import { HERO_STUDIO_CHANGES } from '@components/templates/admin/landing/heroStudioDraft';
 
 import { FormFieldRendererProps } from './type';
 
@@ -195,43 +196,39 @@ const FormFieldRenderer = ({
         </FieldShell>
       );
     }
-    case 'heroStudio':
+    case 'heroStudio': {
+      const dirty = { shouldDirty: true };
       return (
         <HeroStudioField
-          value={watch('heroDisplayType')}
+          value={watch(field.Name)}
           itemIds={watch('heroItemSlideIds')}
-          draft={{
-            id: Number(watch('id') || defaultValues?.id) || undefined,
-            bannerUrl:
-              typeof watch('bannerUrl') === 'string'
-                ? watch('bannerUrl')
-                : defaultValues?.bannerUrl,
-            videoUrl:
-              typeof watch('videoUrl') === 'string'
-                ? watch('videoUrl')
-                : defaultValues?.videoUrl,
-            mobileBannerUrl:
-              typeof watch('mobileBannerUrl') === 'string'
-                ? watch('mobileBannerUrl')
-                : defaultValues?.mobileBannerUrl,
-            mobileVideoUrl:
-              typeof watch('mobileVideoUrl') === 'string'
-                ? watch('mobileVideoUrl')
-                : defaultValues?.mobileVideoUrl,
-            firstUrl: watch('firstUrl') || defaultValues?.firstUrl,
-            secondUrl: watch('secondUrl') || defaultValues?.secondUrl,
-            secondUrlTextFa: watch('secondUrlTextFa') || defaultValues?.secondUrlTextFa,
-            secondUrlTextEn: watch('secondUrlTextEn') || defaultValues?.secondUrlTextEn,
-            titleOpacity: watch('titleOpacity') ?? defaultValues?.titleOpacity,
-            bannerTitle: watch('bannerTitle') || defaultValues?.bannerTitle,
-            bannerDescription: watch('bannerDescription') || defaultValues?.bannerDescription,
-            heroDisplayType: watch('heroDisplayType'),
-            heroItemSlideIds: watch('heroItemSlideIds'),
+          saved={defaultValues?.heroMedia ?? undefined}
+          changes={watch(HERO_STUDIO_CHANGES)}
+          error={error}
+          baseMedia={{
+            bannerUrl: watch('bannerUrl'),
+            videoUrl: watch('removeVideo') ? undefined : watch('videoUrl'),
+            mobileBannerUrl: watch('removeMobileBanner') ? undefined : watch('mobileBannerUrl'),
+            mobileVideoUrl: watch('removeMobileVideo') ? undefined : watch('mobileVideoUrl'),
           }}
-          onTypeChange={(type) => setValue('heroDisplayType', type)}
-          onItemsChange={(ids) => setValue('heroItemSlideIds', ids.join(','))}
+          draft={{
+            id: defaultValues?.id,
+            firstUrl: watch('firstUrl'),
+            secondUrl: watch('secondUrl'),
+            secondUrlTextFa: watch('secondUrlTextFa'),
+            secondUrlTextEn: watch('secondUrlTextEn'),
+            titleOpacity: Number.isFinite(watch('titleOpacity')) ? watch('titleOpacity') : undefined,
+            bannerTitle: watch('bannerTitle'),
+            bannerDescription: watch('bannerDescription'),
+            isHero: watch('isHero') ?? defaultValues?.isHero,
+            isActive: defaultValues?.isActive,
+          }}
+          onTypeChange={(type) => setValue(field.Name, type, dirty)}
+          onItemsChange={(ids) => setValue('heroItemSlideIds', ids.join(',') || ',', dirty)}
+          onMediaChange={(changes) => setValue(HERO_STUDIO_CHANGES, changes, dirty)}
         />
       );
+    }
     case 'fileArray':
       return (
         <FieldShell

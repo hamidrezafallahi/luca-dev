@@ -9,11 +9,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Enums;
-using Services.Services.Uploader.DTO;
 
 public class SlideCommandHandler(
         ISlideRepository _slideRepository,
         IHeroSlideItemRepository _heroItemRepository,
+        IHeroPresetMediaRepository _heroMediaRepository,
         IHttpContextAccessor _accessor,
         IUploaderService _uploaderService,
         IUnitOfWork _unitOfWork) :
@@ -25,214 +25,141 @@ public class SlideCommandHandler(
 {
     public async Task<ServiceResult<IdDto>> Handle(CreateSlideCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
+        if (_accessor.HttpContext.GetUserId() is not int userId)
             return ServiceResult<IdDto>.Unauthorized();
 
         if (request.BannerUrl is null || request.BannerUrl.Length == 0)
             return ServiceResult<IdDto>.Failed("انتخاب تصویر بنر الزامی است");
 
-        if (string.IsNullOrWhiteSpace(request.FirstUrl))
-            return ServiceResult<IdDto>.Failed("آدرس صفحه مربوط به بنر الزامی است");
-
         if (!HeroDisplayTypeCodec.TryParse(request.HeroDisplayType, out var displayType, out _))
             return ServiceResult<IdDto>.Failed("نوع نمایش هیرو نامعتبر است");
 
-        if (!HeroDisplayTypeCodec.TryParseItemIds(request.HeroItemSlideIds, out var companionIds, out var companionsProvided))
+        if (!HeroDisplayTypeCodec.TryParseItemIds(request.HeroItemSlideIds, out var companionIds, out _))
             return ServiceResult<IdDto>.Failed("فهرست بنرهای همراه نامعتبر است");
 
-        await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
-
+        SlideMediaUploads? uploads = null;
+        var committing = false;
         try
         {
-            var slide = Slide.Create(
-                userId.Value,
-                request.FirstUrl,
-                request.SecondUrl,
-                request.BannerTitle,
-                request.BannerDescription,
-                request.SecondUrlTextFa,
-                request.SecondUrlTextEn,
-                request.TitleOpacity
-            );
+            var patch = HeroMediaPatch.Parse(request.HeroMedia, request.HeroMediaFiles);
+            var slide = Slide.Create(userId, request.FirstUrl, request.SecondUrl, request.BannerTitle,
+                request.BannerDescription, request.SecondUrlTextFa, request.SecondUrlTextEn, request.TitleOpacity);
 
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
             await _slideRepository.AddAsync(slide);
             await _slideRepository.SaveChangesAsync(cancellationToken);
 
-            var uploadDto = new UploadDTO
-            {
-                File = request.BannerUrl,
-                Path = UploadPaths.LandingSlides(slide.Id)
-            };
+            uploads = new SlideMediaUploads(_uploaderService, slide.Id);
+            var banner = await uploads.Image(request.BannerUrl);
+            var video = await uploads.Video(request.VideoUrl, cancellationToken);
+            var mobileBanner = await uploads.Image(request.MobileBannerUrl);
+            var mobileVideo = await uploads.Video(request.MobileVideoUrl, cancellationToken);
 
-            var bannerUrl = await _uploaderService.UploadAsWebp(uploadDto);
-            if (!UploadPaths.IsStoredPath(bannerUrl))
-                return ServiceResult<IdDto>.Failed("آپلود تصویر بنر ناموفق بود");
+            slide.Update(userId, banner, null, null, null, null, video);
+            slide.SetMobileMedia(userId, mobileBanner, mobileVideo);
+            slide.SetHeroDisplayType(displayType, userId);
 
-            string? videoPath = null;
-            if (request.VideoUrl is not null && request.VideoUrl.Length > 0)
-            {
-                videoPath = await _uploaderService.UploadVideo(new UploadDTO
-                {
-                    File = request.VideoUrl,
-                    Path = UploadPaths.LandingSlides(slide.Id)
-                });
-                if (!UploadPaths.IsStoredPath(videoPath))
-                    return ServiceResult<IdDto>.Failed("آپلود ویدیو ناموفق بود (فقط mp4/webm تا ۳۰ مگابایت)");
-            }
+            var media = await HeroMediaChanges.Prepare(slide.Id, userId, patch, [], uploads, cancellationToken);
+            var error = await ValidateAndApplyCompanions(slide, companionIds, userId, media.HasMedia(displayType),
+                requireLayeredParallax: true, cancellationToken);
+            if (error is not null)
+                return ServiceResult<IdDto>.Failed(error);
 
-            slide.Update(userId.Value, bannerUrl, null, null, null, null, videoPath);
-
-            var mobileBanner = await UploadImageIfAny(request.MobileBannerUrl, slide.Id);
-            if (request.MobileBannerUrl is { Length: > 0 } && mobileBanner is null)
-                return ServiceResult<IdDto>.Failed("آپلود پوستر موبایل ناموفق بود");
-
-            var mobileVideo = await UploadVideoIfAny(request.MobileVideoUrl, slide.Id);
-            if (request.MobileVideoUrl is { Length: > 0 } && mobileVideo is null)
-                return ServiceResult<IdDto>.Failed("آپلود ویدیوی موبایل ناموفق بود (فقط mp4/webm تا ۳۰ مگابایت)");
-
-            slide.SetMobileMedia(userId.Value, mobileBanner, mobileVideo);
-            slide.SetHeroDisplayType(displayType, userId.Value);
-
-            var companionError = await ApplyCompanionsAndValidate(
-                slide, displayType, companionsProvided ? companionIds : [], userId.Value, replaceCompanions: companionsProvided || HeroSlideRules.NeedsCompanions(displayType), cancellationToken);
-            if (companionError is not null)
-                return ServiceResult<IdDto>.Failed(companionError);
-
+            await media.Store(_heroMediaRepository, userId, cancellationToken);
             await _slideRepository.SaveChangesAsync(cancellationToken);
+            committing = true;
             await transaction.CommitAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
+            return Success(slide.Id);
         }
         catch (DomainException ex)
         {
             return ServiceResult<IdDto>.Failed(ex.Message);
+        }
+        finally
+        {
+            if (!committing && uploads is not null)
+                await uploads.Discard();
         }
     }
 
     public async Task<ServiceResult<IdDto>> Handle(UpdateSlideCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
+        if (_accessor.HttpContext.GetUserId() is not int userId)
             return ServiceResult<IdDto>.Unauthorized();
 
         var slide = await _slideRepository.GetByIdAsync(request.Id);
-        if (slide == null)
+        if (slide is null)
             return ServiceResult<IdDto>.Failed("اسلاید موردنظر پیدا نشد.");
 
         if (!HeroDisplayTypeCodec.TryParse(request.HeroDisplayType, out var parsedType, out var typeProvided))
             return ServiceResult<IdDto>.Failed("نوع نمایش هیرو نامعتبر است");
 
-        if (!HeroDisplayTypeCodec.TryParseItemIds(request.HeroItemSlideIds, out var companionIds, out var companionsProvided))
+        if (!HeroDisplayTypeCodec.TryParseItemIds(request.HeroItemSlideIds, out var companionIds, out _))
             return ServiceResult<IdDto>.Failed("فهرست بنرهای همراه نامعتبر است");
 
-        var filesBefore = new[] { slide.BannerUrl, slide.VideoUrl, slide.MobileBannerUrl, slide.MobileVideoUrl };
-
-        string? bannerUrl = null;
-        if (request.BannerUrl is not null && request.BannerUrl.Length > 0)
-        {
-            var uploadDto = new UploadDTO
-            {
-                File = request.BannerUrl,
-                Path = UploadPaths.LandingSlides(slide.Id)
-            };
-
-            bannerUrl = await _uploaderService.UploadAsWebp(uploadDto);
-            if (!UploadPaths.IsStoredPath(bannerUrl))
-                return ServiceResult<IdDto>.Failed("آپلود تصویر بنر ناموفق بود");
-        }
-
-        string? videoPath = null;
-        if (request.RemoveVideo && !string.IsNullOrWhiteSpace(slide.VideoUrl))
-            slide.ClearVideo(userId.Value);
-        if (request.VideoUrl is not null && request.VideoUrl.Length > 0)
-        {
-            videoPath = await _uploaderService.UploadVideo(new UploadDTO
-            {
-                File = request.VideoUrl,
-                Path = UploadPaths.LandingSlides(slide.Id)
-            });
-            if (!UploadPaths.IsStoredPath(videoPath))
-                return ServiceResult<IdDto>.Failed("آپلود ویدیو ناموفق بود (فقط mp4/webm تا ۳۰ مگابایت)");
-        }
-
-        var folder = UploadPaths.LandingSlides(slide.Id);
-        if (request.RemoveMobileBanner && !string.IsNullOrWhiteSpace(slide.MobileBannerUrl))
-            slide.ClearMobileBanner(userId.Value);
-        if (request.RemoveMobileVideo && !string.IsNullOrWhiteSpace(slide.MobileVideoUrl))
-            slide.ClearMobileVideo(userId.Value);
-
-        string? newMobileBanner = null;
-        if (request.MobileBannerUrl is { Length: > 0 })
-        {
-            newMobileBanner = await UploadImageIfAny(request.MobileBannerUrl, slide.Id);
-            if (newMobileBanner is null)
-                return ServiceResult<IdDto>.Failed("آپلود پوستر موبایل ناموفق بود");
-        }
-
-        string? newMobileVideo = null;
-        if (request.MobileVideoUrl is { Length: > 0 })
-        {
-            newMobileVideo = await UploadVideoIfAny(request.MobileVideoUrl, slide.Id);
-            if (newMobileVideo is null)
-                return ServiceResult<IdDto>.Failed("آپلود ویدیوی موبایل ناموفق بود (فقط mp4/webm تا ۳۰ مگابایت)");
-        }
-
-        slide.SetMobileMedia(userId.Value, newMobileBanner, newMobileVideo);
-
-        await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        var previousType = slide.HeroDisplayType;
+        var filesBefore = LegacyPaths(slide);
+        var uploads = new SlideMediaUploads(_uploaderService, slide.Id);
+        var committing = false;
         try
         {
-            slide.Update(
-             userId.Value,
-             bannerUrl,
-             request.FirstUrl,
-             request.SecondUrl,
-             request.BannerTitle,
-             request.BannerDescription,
-             videoPath,
-             request.SecondUrlTextFa,
-             request.SecondUrlTextEn,
-             request.TitleOpacity
-            );
+            var patch = HeroMediaPatch.Parse(request.HeroMedia, request.HeroMediaFiles);
+            var banner = await uploads.Image(request.BannerUrl);
+            var video = await uploads.Video(request.VideoUrl, cancellationToken);
+            var mobileBanner = await uploads.Image(request.MobileBannerUrl);
+            var mobileVideo = await uploads.Video(request.MobileVideoUrl, cancellationToken);
 
-            var displayType = typeProvided ? parsedType : slide.HeroDisplayType;
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+            if (request.RemoveVideo) slide.ClearVideo(userId);
+            if (request.RemoveMobileBanner) slide.ClearMobileBanner(userId);
+            if (request.RemoveMobileVideo) slide.ClearMobileVideo(userId);
+            slide.SetMobileMedia(userId, mobileBanner, mobileVideo);
+            slide.Update(userId, banner, request.FirstUrl, request.SecondUrl, request.BannerTitle,
+                request.BannerDescription, video, request.SecondUrlTextFa, request.SecondUrlTextEn, request.TitleOpacity);
             if (typeProvided)
-                slide.SetHeroDisplayType(displayType, userId.Value);
+                slide.SetHeroDisplayType(parsedType, userId);
 
-            var companionError = await ApplyCompanionsAndValidate(
-                slide,
-                displayType,
-                companionIds,
-                userId.Value,
-                replaceCompanions: companionsProvided,
-                cancellationToken);
-            if (companionError is not null)
-                return ServiceResult<IdDto>.Failed(companionError);
-
+            // Lock the parent while validating and replacing owned slots, so a concurrent
+            // update of this Slide cannot interleave with replacement of the same preset.
             await _slideRepository.SaveChangesAsync(cancellationToken);
+            var current = slide.HeroDisplayType != HeroDisplayType.Legacy || patch.Presets.Count != 0
+                ? await HeroMediaChanges.Load(_heroMediaRepository, slide.Id, cancellationToken)
+                : [];
+            var media = await HeroMediaChanges.Prepare(slide.Id, userId, patch, current, uploads, cancellationToken);
+            // V1 parallax rows can still be edited and activated using their existing media.
+            var requireLayers = previousType != slide.HeroDisplayType || patch.Presets.ContainsKey(HeroDisplayType.Parallax);
+            var error = await ValidateAndApplyCompanions(slide, companionIds, userId,
+                media.HasMedia(slide.HeroDisplayType), requireLayers, cancellationToken);
+            if (error is not null)
+                return ServiceResult<IdDto>.Failed(error);
+
+            await media.Store(_heroMediaRepository, userId, cancellationToken);
+            await _slideRepository.SaveChangesAsync(cancellationToken);
+            committing = true;
             await transaction.CommitAsync(cancellationToken);
+
+            await uploads.RemoveReplaced(filesBefore.Concat(media.PreviousPaths),
+                LegacyPaths(slide).Concat(media.ResultingPaths));
+            return Success(slide.Id);
         }
         catch (DomainException ex)
         {
             return ServiceResult<IdDto>.Failed(ex.Message);
         }
-
-        var filesKept = new[] { slide.BannerUrl, slide.VideoUrl, slide.MobileBannerUrl, slide.MobileVideoUrl };
-        foreach (var file in filesBefore.Except(filesKept).Where(f => !string.IsNullOrWhiteSpace(f)))
-            await _uploaderService.DeleteStoredFile(file, folder);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
+        finally
+        {
+            if (!committing)
+                await uploads.Discard();
+        }
     }
 
     public async Task<ServiceResult<IdDto>> Handle(ActiveSlideCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
+        if (_accessor.HttpContext.GetUserId() is not int userId)
             return ServiceResult<IdDto>.Unauthorized();
 
         var slide = await _slideRepository.GetByIdAsync(request.Id);
-        if (slide == null)
+        if (slide is null)
             return ServiceResult<IdDto>.Failed("اسلاید پیدا نشد");
 
         if (request.IsActive)
@@ -242,68 +169,45 @@ public class SlideCommandHandler(
                 return ServiceResult<IdDto>.Failed(error);
         }
 
-        slide.SetActive(request.IsActive, userId.Value);
+        slide.SetActive(request.IsActive, userId);
         await _slideRepository.SaveChangesAsync(cancellationToken);
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
+        return Success(slide.Id);
     }
 
     public async Task<ServiceResult<IdDto>> Handle(DeleteSlideCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
+        if (_accessor.HttpContext.GetUserId() is not int userId)
             return ServiceResult<IdDto>.Unauthorized();
 
         var slide = await _slideRepository.GetByIdAsync(request.Id);
-        if (slide == null)
+        if (slide is null)
             return ServiceResult<IdDto>.Failed("اسلاید پیدا نشد");
 
-        await _uploaderService.DeleteStoredFile(
-            slide.BannerUrl,
-            UploadPaths.LandingSlides(slide.Id));
-
-        foreach (var stored in new[] { slide.VideoUrl, slide.MobileBannerUrl, slide.MobileVideoUrl })
-        {
-            if (!string.IsNullOrWhiteSpace(stored))
-                await _uploaderService.DeleteStoredFile(stored, UploadPaths.LandingSlides(slide.Id));
-        }
+        await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        slide.Delete(userId);
+        await _slideRepository.SaveChangesAsync(cancellationToken);
 
         var related = await _heroItemRepository
             .Query(i => i.HeroSlideId == slide.Id || i.ItemSlideId == slide.Id)
             .ToListAsync(cancellationToken);
         foreach (var item in related)
-            item.Delete(userId.Value);
+            item.Delete(userId);
 
-        slide.Delete(userId.Value);
+        var media = await HeroMediaChanges.Load(_heroMediaRepository, slide.Id, cancellationToken);
+        foreach (var item in media)
+            item.Delete(userId);
+
         await _slideRepository.SaveChangesAsync(cancellationToken);
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
-    }
+        await transaction.CommitAsync(cancellationToken);
 
-    private async Task<string?> UploadImageIfAny(IFormFile? file, int slideId)
-    {
-        if (file is not { Length: > 0 }) return null;
-        var stored = await _uploaderService.UploadAsWebp(new UploadDTO
-        {
-            File = file,
-            Path = UploadPaths.LandingSlides(slideId)
-        });
-        return UploadPaths.IsStoredPath(stored) ? stored : null;
-    }
-
-    private async Task<string?> UploadVideoIfAny(IFormFile? file, int slideId)
-    {
-        if (file is not { Length: > 0 }) return null;
-        var stored = await _uploaderService.UploadVideo(new UploadDTO
-        {
-            File = file,
-            Path = UploadPaths.LandingSlides(slideId)
-        });
-        return UploadPaths.IsStoredPath(stored) ? stored : null;
+        await new SlideMediaUploads(_uploaderService, slide.Id)
+            .RemoveReplaced(LegacyPaths(slide).Concat(HeroMediaChanges.Paths(media)), []);
+        return Success(slide.Id);
     }
 
     public async Task<ServiceResult<IdDto>> Handle(SetHeroBannerCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
+        if (_accessor.HttpContext.GetUserId() is not int userId)
             return ServiceResult<IdDto>.Unauthorized();
 
         var target = await _slideRepository.GetByIdAsync(request.Id);
@@ -319,63 +223,84 @@ public class SlideCommandHandler(
             return ServiceResult<IdDto>.Failed("اسلایدی یافت نشد");
 
         foreach (var slide in slides)
-            slide.SetHero(slide.Id == request.Id, userId.Value);
+            slide.SetHero(slide.Id == request.Id, userId);
 
         await _slideRepository.SaveChangesAsync(cancellationToken);
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = request.Id });
+        return Success(request.Id);
     }
 
     private async Task<string?> ValidateStoredPreset(Slide slide, CancellationToken cancellationToken)
     {
-        IReadOnlyList<Slide> companions = [];
-        if (HeroSlideRules.NeedsCompanions(slide.HeroDisplayType))
-        {
-            var loaded = await LoadCompanions(slide.Id, cancellationToken);
-            if (loaded.error is not null) return loaded.error;
-            companions = loaded.slides;
-        }
-        return HeroSlideRules.Validate(slide, slide.HeroDisplayType, companions);
+        var preset = slide.HeroDisplayType;
+        var hasMedia = preset != HeroDisplayType.Legacy && await _heroMediaRepository
+            .Query(item => item.SlideId == slide.Id && item.Preset == preset)
+            .AnyAsync(cancellationToken);
+
+        return await ValidatePreset(slide, hasMedia, requireLayeredParallax: false, null, cancellationToken);
     }
 
-    private async Task<string?> ApplyCompanionsAndValidate(
-        Slide slide,
-        HeroDisplayType displayType,
-        int[]? companionIds,
-        int userId,
-        bool replaceCompanions,
+    private async Task<string?> ValidateAndApplyCompanions(
+        Slide slide, int[]? companionIds, int userId, bool hasMedia, bool requireLayeredParallax,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<Slide> companions;
-        if (replaceCompanions)
+        IReadOnlyList<Slide>? companions = null;
+        if (companionIds is not null)
         {
-            var ids = companionIds ?? [];
+            if (companionIds.Length > HeroSlideItem.MaxDisplayOrder)
+                return "تعداد بنرهای همراه نباید بیش از ۷ باشد.";
+
+            var loaded = await LoadSlidesInOrder(companionIds, cancellationToken);
+            if (loaded.error is not null) return loaded.error;
+            companions = loaded.slides;
+            if (companions.Count > 0)
+            {
+                var error = HeroSlideRules.ValidateCompanions(slide.Id, companions);
+                if (error is not null) return error;
+            }
+        }
+
+        var validation = await ValidatePreset(slide, hasMedia, requireLayeredParallax, companions, cancellationToken);
+        if (validation is not null || companionIds is null)
+            return validation;
+
+        var existing = await _heroItemRepository
+            .Query(i => i.HeroSlideId == slide.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var row in existing)
+            row.Delete(userId);
+        if (existing.Count > 0)
+            await _heroItemRepository.SaveChangesAsync(cancellationToken);
+
+        for (var i = 0; i < companionIds.Length; i++)
+            await _heroItemRepository.AddAsync(HeroSlideItem.Create(slide.Id, companionIds[i], i + 1, userId));
+
+        return null;
+    }
+
+    private async Task<string?> ValidatePreset(
+        Slide slide, bool hasMedia, bool requireLayeredParallax, IReadOnlyList<Slide>? companions,
+        CancellationToken cancellationToken)
+    {
+        var preset = slide.HeroDisplayType;
+        if (preset == HeroDisplayType.Parallax && requireLayeredParallax && !hasMedia)
+            return "پارالاکس به یک تصویر پس‌زمینه و دو یا سه لایه نیاز دارد.";
+
+        if (hasMedia && preset is HeroDisplayType.Video or HeroDisplayType.Carousel or HeroDisplayType.Marquee)
+            return null;
+
+        if (HeroSlideRules.NeedsCompanions(preset) && companions is null)
+        {
+            var ids = await _heroItemRepository
+                .Query(i => i.HeroSlideId == slide.Id)
+                .OrderBy(i => i.DisplayOrder)
+                .Select(i => i.ItemSlideId)
+                .ToArrayAsync(cancellationToken);
             var loaded = await LoadSlidesInOrder(ids, cancellationToken);
             if (loaded.error is not null) return loaded.error;
             companions = loaded.slides;
-            var replaceError = await ReplaceCompanions(slide.Id, ids, userId, cancellationToken);
-            if (replaceError is not null) return replaceError;
-        }
-        else if (HeroSlideRules.NeedsCompanions(displayType))
-        {
-            var loaded = await LoadCompanions(slide.Id, cancellationToken);
-            if (loaded.error is not null) return loaded.error;
-            companions = loaded.slides;
-        }
-        else
-        {
-            companions = [];
         }
 
-        return HeroSlideRules.Validate(slide, displayType, companions);
-    }
-
-    private async Task<(IReadOnlyList<Slide> slides, string? error)> LoadCompanions(int heroSlideId, CancellationToken cancellationToken)
-    {
-        var rows = await _heroItemRepository
-            .Query(i => i.HeroSlideId == heroSlideId)
-            .OrderBy(i => i.DisplayOrder)
-            .ToListAsync(cancellationToken);
-        return await LoadSlidesInOrder(rows.Select(r => r.ItemSlideId).ToArray(), cancellationToken);
+        return HeroSlideRules.Validate(slide, preset, companions ?? []);
     }
 
     private async Task<(IReadOnlyList<Slide> slides, string? error)> LoadSlidesInOrder(int[] ids, CancellationToken cancellationToken)
@@ -390,33 +315,13 @@ public class SlideCommandHandler(
                 return ([], "بنر همراه پیدا نشد یا حذف شده است");
             ordered.Add(slide);
         }
+
         return (ordered, null);
     }
 
-    private async Task<string?> ReplaceCompanions(int heroSlideId, int[] ids, int userId, CancellationToken cancellationToken)
-    {
-        var existing = await _heroItemRepository
-            .Query(i => i.HeroSlideId == heroSlideId)
-            .ToListAsync(cancellationToken);
-        foreach (var row in existing)
-            row.Delete(userId);
-        if (existing.Count > 0)
-            await _heroItemRepository.SaveChangesAsync(cancellationToken);
+    private static string[] LegacyPaths(Slide slide) =>
+        [slide.BannerUrl, slide.VideoUrl, slide.MobileBannerUrl, slide.MobileVideoUrl];
 
-        for (var i = 0; i < ids.Length; i++)
-        {
-            try
-            {
-                await _heroItemRepository.AddAsync(HeroSlideItem.Create(heroSlideId, ids[i], i + 1, userId));
-            }
-            catch (DomainException ex)
-            {
-                return ex.Message;
-            }
-        }
-
-        if (ids.Length > 0)
-            await _heroItemRepository.SaveChangesAsync(cancellationToken);
-        return null;
-    }
+    private static ServiceResult<IdDto> Success(int id) =>
+        ServiceResult<IdDto>.Ok(new IdDto { Id = id });
 }

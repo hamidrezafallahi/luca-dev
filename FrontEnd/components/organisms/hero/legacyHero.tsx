@@ -1,6 +1,7 @@
 import HeroMedia from '@components/organisms/heroMedia';
 
 import { HeroCopy } from './heroCopy';
+import HeroImage from './heroImage';
 import { copyOf, mediaOf } from './heroShared';
 import type { HeroPresetProps } from './heroTypes';
 
@@ -17,7 +18,12 @@ export default function LegacyHero({ view, locale, labels, preview }: HeroPreset
       className="relative flex flex-col justify-end items-center px-5 md:px-10 pb-10 md:pb-14 h-[520px] xl:h-[640px] overflow-hidden text-center luca-dark"
       aria-labelledby="home-hero-title"
     >
-      <HeroMedia
+      {preview ? (
+        <div className="absolute inset-0">
+          <HeroImage desktopSrc={media.desktop.image} mobileSrc={media.mobile.image} alt={copy.alt} preview={preview} className={textVisible ? 'object-cover opacity-60' : 'object-cover'} />
+          {textVisible && <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/40" />}
+        </div>
+      ) : <HeroMedia
         desktop={media.desktop}
         mobile={media.mobile}
         alt={copy.alt}
@@ -25,8 +31,7 @@ export default function LegacyHero({ view, locale, labels, preview }: HeroPreset
         pauseLabel={copy.pauseLabel}
         noScrim={!textVisible}
         dim={textVisible}
-        forceViewport={preview?.viewport}
-      />
+      />}
       <HeroCopy
         slide={slide}
         secondHref={copy.secondHref}
@@ -35,6 +40,7 @@ export default function LegacyHero({ view, locale, labels, preview }: HeroPreset
         overlayLabel={copy.overlayLabel}
         fallbackTitle={copy.fallbackTitle}
         variant="onMedia"
+        preview={Boolean(preview)}
       />
     </section>
   );

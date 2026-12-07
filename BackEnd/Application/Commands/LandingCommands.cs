@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Common;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -27,7 +28,12 @@ namespace Application.Commands
         /// <summary>Lowercase preset; omitted or empty = legacy on create.</summary>
         public string? HeroDisplayType { get; set; }
         /// <summary>Comma-separated companion slide ids. Omitted = none on create. Empty = none.</summary>
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? HeroItemSlideIds { get; set; }
+        /// <summary>Optional typed JSON preset patches. Omitted presets retain their existing media.</summary>
+        public string? HeroMedia { get; set; }
+        /// <summary>Files addressed by zero-based index in <see cref="HeroMedia"/>.</summary>
+        public List<IFormFile>? HeroMediaFiles { get; set; }
     }
 
     public class UpdateSlideCommand : IRequest<ServiceResult<IdDto>>
@@ -51,7 +57,12 @@ namespace Application.Commands
         /// <summary>Lowercase preset; omitted or empty = preserve.</summary>
         public string? HeroDisplayType { get; set; }
         /// <summary>Comma-separated companion ids. Omitted = preserve. Empty = clear.</summary>
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? HeroItemSlideIds { get; set; }
+        /// <summary>Optional typed JSON preset patches. Omitted presets retain their existing media.</summary>
+        public string? HeroMedia { get; set; }
+        /// <summary>Files addressed by zero-based index in <see cref="HeroMedia"/>.</summary>
+        public List<IFormFile>? HeroMediaFiles { get; set; }
     }
 
     public class DeleteSlideCommand : IRequest<ServiceResult<IdDto>>

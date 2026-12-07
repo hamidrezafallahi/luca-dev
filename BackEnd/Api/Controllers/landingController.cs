@@ -1,4 +1,4 @@
-﻿using Api.Controllers;
+using Api.Controllers;
 using Application.Commands;
 using Application.Dtos;
 using Application.Queries;
@@ -8,112 +8,91 @@ using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
 [Route("api/[controller]")]
-public class LandingController : BaseController
+[Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+public class LandingController(IMediator mediator) : BaseController
 {
-    private readonly IMediator _mediator;
+    // A single save can contain both responsive video variants and their posters.
+    private const long MaxLandingRequestBytes = 80L * 1024 * 1024;
 
-    public LandingController(IMediator mediator)
-    {
-        _mediator = mediator;
-    }
     [HttpGet]
-    public async Task<ActionResult<ListDto<LandingSliderDto>>> GetLandings([FromQuery] GetAllLandingSlidesQuery query)
+    public async Task<ActionResult<ListDto<LandingSliderDto>>> GetLandings(
+        [FromQuery] GetAllLandingSlidesQuery query, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(query);
+        var result = await mediator.Send(query, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         return Ok(result);
     }
-     
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<LandingSliderDto>> GetById(int id)
+    public async Task<ActionResult<LandingSliderDto>> GetById(int id, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new GetLandingSlideByIdQuery { Id = id });
-        if (result.IsUnauthorized) return Unauthorized(result);
-
+        var result = await mediator.Send(new GetLandingSlideByIdQuery { Id = id }, cancellationToken);
+        if (result.IsUnauthorized)
+            return Unauthorized(result);
         return Ok(result);
     }
 
     [HttpGet("slide")]
-
-    public async Task<ActionResult<IEnumerable<LandingSliderDto>>> getSliders()
+    [AllowAnonymous]
+    public async Task<ActionResult<IEnumerable<LandingSliderDto>>> GetSlides(CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new GetLandingSlideQuery());
+        var result = await mediator.Send(new GetLandingSlideQuery(), cancellationToken);
         return Ok(result);
     }
 
     [HttpPost]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
-
-    public async Task<ActionResult<IdDto>> CreateSlide([FromForm] CreateSlideCommand command)
+    [RequestSizeLimit(MaxLandingRequestBytes)]
+    public async Task<ActionResult<IdDto>> CreateSlide(
+        [FromForm] CreateSlideCommand command, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(command);
+        var result = await mediator.Send(command, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         if (!result.IsSuccess)
             return BadRequest(result);
         return Ok(result);
     }
-
-
-
 
     [HttpPut]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
-
-    public async Task<ActionResult<IdDto>> UpdateSlide([FromForm] UpdateSlideCommand command)
+    [RequestSizeLimit(MaxLandingRequestBytes)]
+    public async Task<ActionResult<IdDto>> UpdateSlide(
+        [FromForm] UpdateSlideCommand command, CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
-
-        var result = await _mediator.Send(command);
+        var result = await mediator.Send(command, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         if (!result.IsSuccess)
             return BadRequest(result);
         return Ok(result);
     }
-    [HttpPut("set-default")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
 
-    public async Task<ActionResult<IdDto>> SetHeroBanner([FromBody] SetHeroBannerCommand command)
+    [HttpPut("set-default")]
+    public async Task<ActionResult<IdDto>> SetHeroBanner(
+        [FromBody] SetHeroBannerCommand command, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(command);
+        var result = await mediator.Send(command, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         return Ok(result);
     }
 
     [HttpPut("active")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
-
-    public async Task<ActionResult<IdDto>> ActiveSlide([FromBody] ActiveSlideCommand command)
+    public async Task<ActionResult<IdDto>> ActiveSlide(
+        [FromBody] ActiveSlideCommand command, CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
-
-        var result = await _mediator.Send(command);
+        var result = await mediator.Send(command, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         return Ok(result);
     }
 
     [HttpDelete("{id}")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
-
-    public async Task<ActionResult<IdDto>> Delete(int id)
+    public async Task<ActionResult<IdDto>> Delete(int id, CancellationToken cancellationToken)
     {
-
-        var command = new DeleteSlideCommand { Id = id };
-        var result = await _mediator.Send(command);
+        var result = await mediator.Send(new DeleteSlideCommand { Id = id }, cancellationToken);
         if (result.IsUnauthorized)
             return Unauthorized(result);
         return Ok(result);
     }
-
-
-
-
-
 }

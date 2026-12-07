@@ -1,0 +1,57 @@
+.sketch {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  overflow: clip;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-surface);
+  --sketch-image: color-mix(in srgb, var(--admin-text) 17%, var(--admin-surface-muted));
+  --sketch-detail: color-mix(in srgb, var(--admin-text) 42%, var(--admin-surface-muted));
+}
+
+.sketch span {
+  position: absolute;
+  display: block;
+  background: var(--sketch-image);
+}
+
+.sketch[data-preset="legacy"] span:nth-child(1) { inset: 5% 0 auto; height: 13%; }
+.sketch[data-preset="legacy"] span:nth-child(2) { inset: 26% 6% 14%; }
+.sketch[data-preset="legacy"] span:nth-child(3) { inset: auto 39% 25%; height: 10%; background: var(--sketch-detail); }
+
+.sketch[data-preset="fullscreen"] span:nth-child(1),
+.sketch[data-preset="video"] span:nth-child(1),
+.sketch[data-preset="carousel"] span:nth-child(1) { inset: 0; }
+
+.sketch[data-preset="fullscreen"] span:nth-child(2) { inset: auto auto 37% 11%; width: 41%; height: 11%; background: var(--sketch-detail); }
+.sketch[data-preset="fullscreen"] span:nth-child(3) { inset: auto auto 20% 11%; width: 14%; height: 8%; background: var(--sketch-detail); }
+
+.sketch[data-preset="video"] span:nth-child(2) {
+  inset: 50% auto auto 50%;
+  width: 12%;
+  aspect-ratio: 1;
+  transform: translate(-45%, -50%);
+  clip-path: polygon(16% 2%, 96% 50%, 16% 98%);
+  background: var(--sketch-detail);
+}
+.sketch[data-preset="video"] span:nth-child(3) { inset: auto 6% 12% auto; width: 9%; height: 9%; background: var(--sketch-detail); }
+
+.sketch[data-preset="parallax"] span:nth-child(1) { inset: 0 0 0 35%; }
+.sketch[data-preset="parallax"] span:nth-child(2) { inset: 13% 14% 34% auto; width: 33%; background: var(--sketch-detail); }
+.sketch[data-preset="parallax"] span:nth-child(3) { inset: 44% 34% 9% auto; width: 24%; background: var(--admin-border); }
+.sketch[data-preset="parallax"] span:nth-child(4) { inset: 45% auto 45% 7%; width: 24%; background: var(--sketch-detail); }
+
+.sketch[data-preset="marquee"] span:nth-child(1) { inset: 10% 33% auto; height: 10%; background: var(--sketch-detail); }
+.sketch[data-preset="marquee"] span:nth-child(2) { inset: 35% auto 18% 7%; width: 25%; }
+.sketch[data-preset="marquee"] span:nth-child(3) { inset: 45% auto 7% 37%; width: 19%; }
+.sketch[data-preset="marquee"] span:nth-child(4) { inset: 28% 7% 15% auto; width: 30%; }
+
+.sketch[data-preset="carousel"] span:nth-child(2) { inset: auto 31% 9%; height: 14%; background: var(--admin-surface); }
+.sketch[data-preset="carousel"] span:nth-child(3) { inset: auto 36% 14%; height: 4%; background: var(--sketch-detail); }
+
+.sketch[data-preset="split"] span:nth-child(1) { inset: 14% 8% 10% 49%; border: 1px solid var(--sketch-detail); background: transparent; }
+.sketch[data-preset="split"] span:nth-child(2) { inset: 22% 12% 20% 44%; }
+.sketch[data-preset="split"] span:nth-child(3) { inset: 34% 63% auto 9%; height: 10%; background: var(--sketch-detail); }
+.sketch[data-preset="split"] span:nth-child(4) { inset: 55% 78% auto 9%; height: 7%; background: var(--sketch-detail); }
+

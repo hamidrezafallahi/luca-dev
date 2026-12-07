@@ -11,6 +11,7 @@ type Props = {
   fallbackTitle: string;
   variant: 'onMedia' | 'onSurface';
   headingVisible?: boolean;
+  preview?: boolean;
 };
 
 export function HeroCopy({
@@ -22,6 +23,7 @@ export function HeroCopy({
   fallbackTitle,
   variant,
   headingVisible = true,
+  preview = false,
 }: Props) {
   const title = slide.bannerTitle;
   const description = slide.bannerDescription;
@@ -69,7 +71,9 @@ export function HeroCopy({
               {description ? <p className={bodyClass}>{description}</p> : null}
             </div>
           ) : null}
-          {showSecond ? (
+          {showSecond && preview ? (
+            <span className={ctaClass}>{secondText}</span>
+          ) : showSecond ? (
             <Link href={secondHref!} className={ctaClass}>
               {secondText}
             </Link>

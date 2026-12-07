@@ -18,7 +18,7 @@ export interface FormFieldRendererProps {
     field: FormField;
     register: any;
     error?: string;
-    setValue:(name:string,value:unknown)=>void
+    setValue:(name:string,value:unknown,options?:{shouldDirty?:boolean})=>void
     getValues:(name:string)=>any;
     defaultValues:Record<string,any>|undefined
     watch:(name:string)=>any;
