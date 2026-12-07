@@ -878,11 +878,25 @@ html {
   .store-section { @apply py-14 md:py-20; }
   .store-section-title { @apply mb-0 tracking-normal luca-h2; color: var(--store-text); }
   .store-hero { background: #1d1d1b; color: #ffffff; }
-  /* Stays at the top while the page scrolls (same behaviour as Rooshak's header). */
   .store-nav {
     @apply block top-0 z-50 sticky p-0 w-full;
     background: var(--store-surface-solid);
     color: var(--store-text);
+    transition: translate 200ms ease, background-color 200ms ease, visibility 0s;
+  }
+  .store-nav[data-scroll-state="top"] {
+    background: transparent;
+  }
+  .store-nav[data-scroll-state="hidden"]:not(:has(:focus-visible)) {
+    translate: 0 -100%;
+    visibility: hidden;
+    transition-delay: 0s, 0s, 200ms;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .store-nav,
+    .store-nav[data-scroll-state="hidden"]:not(:has(:focus-visible)) {
+      transition: none;
+    }
   }
   .store-nav-bar {
     @apply px-0 max-w-none h-auto;

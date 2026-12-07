@@ -1,67 +1,57 @@
-# Global Software Engineering Instructions
+# Project Software Engineering Instructions
 
-## 1. Mandatory Global-to-Project Bootstrap
+## 1. Mandatory Project Bootstrap
 
-At the beginning of every new user task, the primary agent MUST complete this bootstrap before planning, implementing, or delegating work.
+At the beginning of every new user task, the primary agent MUST complete this project-local bootstrap before planning, implementing, or delegating work.
 
-### 1.1 Resolve resource roots
+### 1.1 Resolve repository root
 
-- `CODEX_HOME`: use the active `CODEX_HOME` environment variable if defined; otherwise use the execution user's home directory followed by `.codex`.
-- Expected Windows location: `C:\Users\h.falahi\.codex`.
 - `REPOSITORY_ROOT`: resolve using `git rev-parse --show-toplevel`, or the confirmed active project root if Git is unavailable.
-- `${CODEX_HOME}` and `${REPOSITORY_ROOT}` are placeholders for resolved absolute paths, not literal directory names.
-- Report unexpected paths and unresolved roots. Do not silently substitute another home or repository.
+- `${REPOSITORY_ROOT}` is a placeholder for the resolved absolute path, not a literal directory name.
+- Report unexpected paths and unresolved repository roots. Do not silently substitute another repository.
 
-### 1.2 Read global instructions and discover global agents
+### 1.2 Read project instructions and standards
 
-Establish the effective global instructions from `${CODEX_HOME}/AGENTS.md` (or the runtime-selected `AGENTS.override.md`).
-
-Enumerate and read every `*.toml` agent definition inside:
-
-- `${CODEX_HOME}/agents/`
-- Expected Windows location: `C:\Users\h.falahi\.codex\agents`
-
-Inspect each definition's declared name, description, developer instructions, specialization, capabilities, responsibilities, restrictions, model and reasoning effort where defined.
-
-Do not rely on a hardcoded list of names. The current definitions are the source of truth for configured capabilities. Automatically consider newly added, renamed, updated or removed agents.
-
-### 1.3 Read global engineering standards
-
-After global agent discovery, enumerate and read the engineering Markdown documents in:
-
-- `${CODEX_HOME}/.docs/`
-- Expected Windows location: `C:\Users\h.falahi\.codex\.docs`
-
-The primary agent MUST read the required documents in Section 5 in full and discover newly added global standards. Complete this step before project-specific analysis, even for tasks that do not require delegation.
-
-### 1.4 Read project instructions and standards
-
-After establishing global resources, read the effective repository root `AGENTS.md` (or applicable `AGENTS.override.md`) and applicable nested instructions. Resolve project resources against `${REPOSITORY_ROOT}`:
+Read the effective repository root `AGENTS.md` (or applicable `AGENTS.override.md`) and applicable nested instructions. Resolve project resources against `${REPOSITORY_ROOT}`:
 
 - `${REPOSITORY_ROOT}/AGENTS.md`
 - `${REPOSITORY_ROOT}/.docs/`
 - `${REPOSITORY_ROOT}/.codex/agents/` (optional project-specific agents)
 - `${REPOSITORY_ROOT}/.codex/config.toml` (optional project configuration)
 
-Inspect the project documentation inventory and read all mandatory documents identified by the project instructions before planning or changing affected files. Inspect actual dependencies, scripts, architecture and conventions.
+Inspect the project documentation inventory and read all applicable mandatory project documents before planning or changing affected files. Inspect actual dependencies, scripts, architecture and conventions.
 
-Discover project-specific agent definitions when present. Consider both global and project-specific agents; resolve naming conflicts using actual runtime precedence. Do not spawn an ambiguous agent identity.
+### 1.3 Discover project-specific agents
 
-Never resolve global documentation relative to the repository. Never resolve project documentation relative to CODEX_HOME. Identical filenames under the two roots are distinct documents; read both when applicable.
+When present, enumerate and read the `*.toml` agent definitions inside `${REPOSITORY_ROOT}/.codex/agents/`.
+
+Inspect each definition's declared name, description, developer instructions, specialization, capabilities, responsibilities, restrictions, model and reasoning effort where defined.
+
+Do not rely on a hardcoded list of names. The current project definitions are the source of truth for configured project-agent capabilities. Automatically consider newly added, renamed, updated or removed project agents.
+
+Only select project-specific custom agents for delegation. Do not discover, select, or delegate to global custom agents. Resolve agent identities using actual runtime registration. Do not spawn an ambiguous agent identity.
+
+### 1.4 Project-local dependency policy
+
+This repository is self-contained for engineering instructions, standards, and custom agent definitions. No external user-home instructions, agent definitions, engineering documents, or configuration files are prerequisites for this bootstrap, implementation, delegation, testing, or completion.
+
+Do not require access to resources outside the repository for instruction discovery. Respect any higher-priority instructions and permissions already enforced by the runtime, without introducing additional external prerequisites.
 
 ### 1.5 Instruction hierarchy and missing resources
 
-The mandatory working sequence is global instructions, global agent definitions, global standards, project instructions, project standards, and task-specific requirements. The runtime may preload instructions before this explicit bootstrap; respect actual instruction precedence and permissions.
+The mandatory working sequence is project instructions, project standards, project-specific agent discovery when available, and task-specific requirements. Respect actual runtime instruction precedence and permissions.
 
-Global standards establish reusable defaults. Project-specific instructions refine the architecture, technology and implementation conventions. Do not weaken safety or authorization restrictions.
+Project standards define the architecture, technology and implementation conventions. Do not weaken safety or authorization restrictions.
 
-If required resources are missing, unreadable, invalid or truncated, report their resolved paths. Never claim to have read them. Do not proceed with affected implementation or delegation until mandatory prerequisites are available. Unrelated read-only investigation may continue with limitations disclosed. Do not modify global configuration or standards without explicit authorization.
+If project resources are missing, unreadable, invalid or truncated, report their resolved paths. Never claim to have read them. Continue using available project instructions, existing code, architecture, scripts, and verified conventions whenever the task can be performed safely and correctly.
+
+Missing documentation, optional configuration, custom agents, or external instruction resources must not by themselves block implementation or require user approval. If no suitable project agent is available or registered, the primary agent MUST perform the work directly and report the limitation. Stop or limit only the affected work when a genuine technical, safety, authorization, or essential task-specific prerequisite prevents correct execution. Continue unaffected work where possible.
 
 ### 1.6 Runtime registration verification
 
 Distinguish between agent definitions discovered on disk, runtime-registered agents, agents selected for the task, and agents actually spawned and executed.
 
-A TOML file existing on disk does not prove runtime availability. Use actual runtime orchestration tools and registered identities. Report unavailable agents, unsupported models, missing permissions and runtime limitations. Never simulate subagent execution.
+A TOML file existing on disk does not prove runtime availability. Use actual runtime orchestration tools and registered project-agent identities. Report unavailable agents, unsupported models, missing permissions and runtime limitations. Never simulate subagent execution.
 
 ## 2. Main Orchestrator Responsibilities
 
@@ -87,19 +77,18 @@ Use the smallest effective team.
 
 Simple and isolated tasks may be completed directly.
 
-Complex, multi-layer, or high-risk tasks MUST use appropriate specialized agents when the runtime and mandatory resources permit. Report unavailable orchestration before any permitted single-agent fallback.
+Complex, multi-layer, or high-risk tasks MUST use appropriate project-specific specialized agents when available and supported by the runtime. If no suitable project agents can be executed, report the limitation and proceed directly as the primary agent without waiting for approval, subject to the same engineering and validation requirements.
 
-Subagents execute only their delegated scope. Every subagent MUST establish the effective global instructions, read the global orchestration document and relevant global standards, then read applicable project instructions and required project documents before working. The parent MUST pass resolved roots, documentation paths, constraints, acceptance criteria and file ownership. Subagents must report unreadable prerequisites. They must not restart team selection or recursively spawn additional agents by default.
+Subagents execute only their delegated scope. Every subagent MUST read applicable project instructions and available project orchestration and engineering documents relevant to its scope before working. The parent MUST pass the resolved repository root, documentation paths, constraints, acceptance criteria and file ownership. Subagents must report unreadable resources and follow the fallback policy in Section 1.5. They must not restart team selection or recursively spawn additional agents by default.
 
 ## 3. Mandatory Task Startup Report
 
 Before implementation, provide a concise user-visible startup report containing:
 
-- Resolved CODEX_HOME and repository root.
-- Global custom agents discovered.
-- Global and project documents actually read, and missing prerequisites.
+- Resolved repository root.
+- Project documents actually read, and any missing resources or genuine prerequisites.
 - Project-specific custom agents discovered.
-- Runtime-available agents, where verifiable.
+- Runtime-available project agents, where verifiable.
 - Task classification and complexity.
 - Selected agents.
 - Assigned responsibilities.
@@ -108,7 +97,7 @@ Before implementation, provide a concise user-visible startup report containing:
 
 Do not print the complete contents of agent TOML files.
 
-If no specialized agent is required, briefly explain why.
+If no specialized agent is required or available, briefly explain why and proceed directly.
 
 Proceed automatically without waiting for approval unless required by the user or runtime permissions.
 
@@ -128,18 +117,18 @@ Otherwise, use the runtime defaults or inherited settings.
 
 Never invent model identifiers or claim that a particular model was used without confirmation.
 
-## 5. Global Engineering Standards
+## 5. Project Engineering Standards
 
-Resolve all following paths relative to the active `CODEX_HOME`, never the repository. The primary agent MUST read them during the mandatory bootstrap in Section 1. Delegated agents MUST read the orchestration guide and the standards relevant to their assigned scope.
+Resolve engineering documentation relative to `${REPOSITORY_ROOT}`. The following filenames are a reference inventory of possible project-local standards, not a requirement to create or obtain missing files. The primary agent MUST inspect the actual project documentation inventory and read applicable mandatory documents that exist. Delegated agents MUST read the available project orchestration guide and standards relevant to their assigned scope. Discover additional project documents, including design and architecture standards, when present. Follow Section 1.5 for missing resources.
 
-- `${CODEX_HOME}/.docs/agent-orchestration.md`: orchestration and coordination.
-- `${CODEX_HOME}/.docs/backend-standards.md`: .NET, DDD, Clean Architecture, CQRS, MediatR, REST.
-- `${CODEX_HOME}/.docs/frontend-standards.md`: Next.js App Router, TypeScript, Atomic Design, Redux Toolkit, RTK Query, Tailwind, next-intl, server-first.
-- `${CODEX_HOME}/.docs/database-standards.md`: PostgreSQL, EF Core Code First, migrations.
-- `${CODEX_HOME}/.docs/devops-standards.md`: Docker Compose, Linux, environment, CI/CD.
-- `${CODEX_HOME}/.docs/security-standards.md`: authorization, secrets, input and data protection.
-- `${CODEX_HOME}/.docs/testing-standards.md`: xUnit, project frontend runner, Playwright.
-- `${CODEX_HOME}/.docs/git-standards.md`: preserve work, no unauthorized commit or push.
+- `${REPOSITORY_ROOT}/.docs/agent-orchestration.md`: orchestration and coordination.
+- `${REPOSITORY_ROOT}/.docs/backend-standards.md`: .NET, DDD, Clean Architecture, CQRS, MediatR, REST.
+- `${REPOSITORY_ROOT}/.docs/frontend-standards.md`: Next.js App Router, TypeScript, Atomic Design, Redux Toolkit, RTK Query, Tailwind, next-intl, server-first.
+- `${REPOSITORY_ROOT}/.docs/database-standards.md`: PostgreSQL, EF Core Code First, migrations.
+- `${REPOSITORY_ROOT}/.docs/devops-standards.md`: Docker Compose, Linux, environment, CI/CD.
+- `${REPOSITORY_ROOT}/.docs/security-standards.md`: authorization, secrets, input and data protection.
+- `${REPOSITORY_ROOT}/.docs/testing-standards.md`: xUnit, project frontend runner, Playwright.
+- `${REPOSITORY_ROOT}/.docs/git-standards.md`: preserve work, no unauthorized commit or push.
 
 Apply technology-specific standards only where relevant to the actual stack. Pass relevant standards and project constraints to every delegated agent.
 
@@ -149,7 +138,7 @@ Every repository should maintain its own root `AGENTS.md` and engineering docume
 
 Read mandatory project documents identified by applicable instructions. If a project has no instruction file, report that fact, inspect the repository and distinguish verified conventions from assumptions.
 
-Repository-specific requirements refine global defaults. Never migrate an existing technology stack solely to match a global preference. Trace an existing analogous feature before implementing a new one.
+Repository-specific requirements establish the engineering conventions for the project. Never migrate an existing technology stack solely to match an unrelated preference. Trace an existing analogous feature before implementing a new one.
 
 Explicit user scope and runtime permissions remain binding.
 
@@ -167,9 +156,9 @@ Pass relevant analysis, contracts, specifications, constraints, and acceptance c
 
 The main orchestrator remains responsible for integration, review, and final correctness.
 
-Use independent review for substantial or high-risk changes.
+Use independent review for substantial or high-risk changes when a suitable project reviewer is available. Otherwise, the primary agent MUST perform a separate review pass and report that independent review was unavailable.
 
-Return confirmed material defects to the responsible implementation agent and retest after corrections.
+Return confirmed material defects to the responsible implementation agent, or fix them directly when executing without subagents, and retest after corrections.
 
 ## 8. Non-Negotiable Engineering Behavior
 
@@ -192,7 +181,7 @@ Return confirmed material defects to the responsible implementation agent and re
 
 Before declaring completion:
 
-- Collect required agent results.
+- Collect results from agents actually delegated work, when applicable.
 - Review the actual implementation and diff.
 - Run relevant tests, builds, linting, and type checks.
 - Verify architecture and contract compliance.
@@ -210,8 +199,8 @@ Include:
 
 - Task outcome.
 - Actual agents used.
-- Global and project instruction/document paths actually read.
-- Missing or inaccessible mandatory resources.
+- Project instruction/document paths actually read.
+- Missing or inaccessible project resources and genuine blockers, if any.
 - Confirmed models and reasoning effort, where available.
 - Modified files.
 - Important architectural or design decisions.

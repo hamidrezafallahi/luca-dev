@@ -41,13 +41,44 @@ type HeaderProps = {
   announcement?: HeaderAnnouncement | null;
 };
 
+const HEADER_TOP_THRESHOLD = 8;
+const HEADER_SCROLL_THRESHOLD = 4;
+type HeaderScrollState = 'top' | 'visible' | 'hidden';
+
 export default function HeaderClient({ announcement = null }: HeaderProps) {
   const locale = useLocale();
   const t = useTranslations('header');
   const tBrand = useTranslations('brand');
+  const [scrollState, setScrollState] = React.useState<HeaderScrollState>('top');
+
+  React.useEffect(() => {
+    let previousY = Math.max(0, window.scrollY);
+    let currentState: HeaderScrollState = previousY <= HEADER_TOP_THRESHOLD ? 'top' : 'hidden';
+    setScrollState(currentState);
+
+    function handleScroll() {
+      const y = Math.max(0, window.scrollY);
+      const delta = y - previousY;
+
+      if (y > HEADER_TOP_THRESHOLD && Math.abs(delta) < HEADER_SCROLL_THRESHOLD && currentState !== 'top') {
+        return;
+      }
+
+      const nextState = y <= HEADER_TOP_THRESHOLD ? 'top' : delta < 0 ? 'visible' : 'hidden';
+      previousY = y;
+
+      if (nextState !== currentState) {
+        currentState = nextState;
+        setScrollState(nextState);
+      }
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
 
   return (
-    <header className="store-nav" role="banner">
+    <header className="store-nav" data-scroll-state={scrollState} role="banner">
       {announcement ? <AnnouncementStrip bar={announcement} /> : null}
 
       {/* Main row: utilities · wordmark · actions.
