@@ -179,6 +179,9 @@ export default function FormGenerator({
       if (Array.isArray(raw)) return raw.join(',');
       return String(raw);
     }
+    if (studioField && field.Name !== 'firstUrl' && HERO_BASE_CONTENT_FIELDS.has(field.Name) && typeof raw === 'string') {
+      return raw;
+    }
     if (typeof raw === "string" && raw.length === 0) return undefined;
     return raw;
   };

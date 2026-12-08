@@ -525,7 +525,7 @@
         "bannerTitle": "Banner title",
         "bannerDescription": "Banner description",
         "firstUrl": "Primary banner link",
-        "secondUrl": "CTA destination",
+        "secondUrl": "Separate CTA destination (optional)",
         "secondUrlTextFa": "CTA text in Persian",
         "secondUrlTextEn": "CTA text in English",
         "titleOpacity": "Title and description opacity (0–100)"
@@ -533,7 +533,7 @@
       "fieldHelp": {
         "bannerUrl": "Used by the classic preset and when a preset needs a fallback.",
         "firstUrl": "Used when a preset has no destination of its own.",
-        "secondUrl": "Add both CTA labels below when you set a destination.",
+        "secondUrl": "Leave blank to use the primary banner link. Enter a Persian or English label to show the button.",
         "titleOpacity": "At 0, the title and description are hidden visually and remain available to assistive technology."
       },
       "validation": {

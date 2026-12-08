@@ -31,7 +31,8 @@ namespace OnlineShop.Infrastructure.Configurations
                    .HasMaxLength(Slide.MaxLinkTextLength)
                    .HasDefaultValue(string.Empty);
             builder.Property(b => b.TitleOpacity)
-                   .HasDefaultValue(Slide.MaxTitleOpacity);
+                   .HasDefaultValue(Slide.MaxTitleOpacity)
+                   .HasSentinel(Slide.MaxTitleOpacity);
             builder.Property(b => b.VideoUrl)
                    .HasMaxLength(300);
             builder.Property(ua => ua.IsHero)

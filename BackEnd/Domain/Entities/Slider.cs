@@ -24,7 +24,7 @@ namespace OnlineShop.Domain.Entities
         public string FirstUrl { get; private set; } = string.Empty;
         /// <summary>لینک دوم اختیاری؛ به شکل متن روی هیرو نمایش داده می‌شود.</summary>
         public string SecondUrl { get; private set; } = string.Empty;
-        /// <summary>متن لینک دوم (فارسی/انگلیسی)؛ وقتی آدرس دوم داده شود هر دو الزامی‌اند.</summary>
+        /// <summary>متن دکمه در هر زبان. در صورت نبود لینک دوم، دکمه به لینک اصلی می‌رود.</summary>
         public string SecondUrlTextFa { get; private set; } = string.Empty;
         public string SecondUrlTextEn { get; private set; } = string.Empty;
         /// <summary>Optional hero video (mp4/webm). BannerUrl doubles as its poster / fallback image.</summary>
@@ -61,7 +61,7 @@ namespace OnlineShop.Domain.Entities
                 BannerTitle = bannerTitle?.Trim() ?? string.Empty,
                 BannerDescription = bannerDescription?.Trim() ?? string.Empty,
             };
-            slide.SetSecondLink(secondUrl, secondUrlTextFa, secondUrlTextEn);
+            slide.SetCallToAction(secondUrl, secondUrlTextFa, secondUrlTextEn);
             slide.SetTitleOpacity(titleOpacity);
             slide.MarkCreated(currentUserId);
             return slide;
@@ -87,10 +87,11 @@ namespace OnlineShop.Domain.Entities
             if (!string.IsNullOrWhiteSpace(firstUrl)) FirstUrl = firstUrl.Trim();
             if (bannerTitle is not null) BannerTitle = bannerTitle.Trim();
             if (bannerDescription is not null) BannerDescription = bannerDescription.Trim();
-            SetSecondLink(
+            var clearingSecondLink = SecondUrl.Length > 0 && secondUrl is not null && string.IsNullOrWhiteSpace(secondUrl);
+            SetCallToAction(
                 secondUrl ?? SecondUrl,
-                secondUrlTextFa ?? SecondUrlTextFa,
-                secondUrlTextEn ?? SecondUrlTextEn);
+                secondUrlTextFa ?? (clearingSecondLink ? null : SecondUrlTextFa),
+                secondUrlTextEn ?? (clearingSecondLink ? null : SecondUrlTextEn));
 
             if (!string.IsNullOrWhiteSpace(videoUrl)) VideoUrl = videoUrl;
             SetTitleOpacity(titleOpacity);
@@ -98,10 +99,6 @@ namespace OnlineShop.Domain.Entities
             MarkUpdated(currentUserId);
         }
 
-        /// <summary>
-        /// آدرس دوم اختیاری است؛ اگر داده شود متن فارسی و انگلیسی آن الزامی است.
-        /// بدون آدرس، متن‌ها هم پاک می‌شوند.
-        /// </summary>
         /// <summary>null یعنی «بدون تغییر».</summary>
         private void SetTitleOpacity(int? opacity)
         {
@@ -111,21 +108,13 @@ namespace OnlineShop.Domain.Entities
             TitleOpacity = opacity.Value;
         }
 
-        private void SetSecondLink(string? url, string? textFa, string? textEn)
+        private void SetCallToAction(string? url, string? textFa, string? textEn)
         {
             var cleanUrl = url?.Trim() ?? string.Empty;
-            if (cleanUrl.Length == 0)
-            {
-                SecondUrl = string.Empty;
-                SecondUrlTextFa = string.Empty;
-                SecondUrlTextEn = string.Empty;
-                return;
-            }
-
             var fa = textFa?.Trim() ?? string.Empty;
             var en = textEn?.Trim() ?? string.Empty;
-            if (fa.Length == 0 || en.Length == 0)
-                throw new DomainException("برای آدرس دوم، متن فارسی و انگلیسی لینک الزامی است");
+            if (cleanUrl.Length > 0 && fa.Length == 0 && en.Length == 0)
+                throw new DomainException("برای مقصد دکمه، متن فارسی یا انگلیسی را وارد کنید");
             if (fa.Length > MaxLinkTextLength || en.Length > MaxLinkTextLength)
                 throw new DomainException($"متن لینک دوم حداکثر {MaxLinkTextLength} کاراکتر است");
 

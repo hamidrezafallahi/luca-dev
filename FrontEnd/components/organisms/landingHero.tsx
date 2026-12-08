@@ -35,9 +35,9 @@ export default async function LandingHero({ view, extendedSections }: Props) {
   if (resolved.renderType !== 'parallax') return <HeroRenderer {...props} />;
 
   return (
-    <div className="hero-depth-region" data-hero-depth-region>
+    <div className="hero-depth-region relative isolate overflow-clip" data-hero-depth-region>
       <ParallaxBackground {...props} />
-      <div className="hero-depth-content">
+      <div className="hero-depth-content relative">
         <HeroRenderer {...props} />
         {extendedSections}
       </div>

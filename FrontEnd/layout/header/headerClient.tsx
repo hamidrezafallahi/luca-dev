@@ -46,6 +46,14 @@ const HEADER_TOP_THRESHOLD = 8;
 const HEADER_SCROLL_THRESHOLD = 4;
 type HeaderScrollState = 'top' | 'visible' | 'hidden';
 
+const overlayStyles = [
+  'col-start-1 row-start-1 min-w-0 self-start',
+  'data-[scroll-state=top]:bg-[rgb(16_18_19/78%)] data-[scroll-state=top]:text-white',
+  '[&[data-scroll-state=top]_:is(.store-nav-link,.store-icon-btn,.store-nav-bar>div>a)]:text-white',
+  '[&[data-scroll-state=top]_.luca-line]:border-white/[.27]',
+  '[&:not([data-scroll-state=top])_[data-store-wordmark]]:[background:linear-gradient(#1d1d1b,#1d1d1b)_no-repeat_center/100%_74%]',
+].join(' ');
+
 export default function HeaderClient({ announcement = null, overlay = false }: HeaderProps) {
   const locale = useLocale();
   const t = useTranslations('header');
@@ -94,7 +102,7 @@ export default function HeaderClient({ announcement = null, overlay = false }: H
   }, []);
 
   return (
-    <header ref={headerRef} className="store-nav" data-scroll-state={scrollState} data-hero-overlay={overlay || undefined} role="banner">
+    <header ref={headerRef} className={overlay ? `store-nav ${overlayStyles}` : 'store-nav'} data-scroll-state={scrollState} data-hero-overlay={overlay || undefined} role="banner">
       {announcement ? <AnnouncementStrip bar={announcement} /> : null}
 
       {/* Main row: utilities · wordmark · actions.

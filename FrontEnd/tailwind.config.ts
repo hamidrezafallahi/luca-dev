@@ -85,13 +85,8 @@ export default {
 				}
 			},
 			keyframes: {
-				heroMarquee: {
-					from: { transform: 'translateX(0)' },
-					to: { transform: 'translateX(-50%)' },
-				},
-				heroMarqueeRtl: {
-					from: { transform: 'translateX(0)' },
-					to: { transform: 'translateX(50%)' },
+				'hero-gallery-loop': {
+					to: { translate: 'var(--hero-gallery-shift, -33.333333%) 0' },
 				},
 				formIn: {
 					'0%': { opacity: '0', transform: 'translateY(14px)' },
@@ -109,8 +104,7 @@ export default {
 				}
 			},
 			animation: {
-				'hero-marquee': 'heroMarquee 40s linear infinite',
-				'hero-marquee-rtl': 'heroMarqueeRtl 40s linear infinite',
+				'hero-gallery': 'hero-gallery-loop 48s linear infinite',
 				formIn: 'formIn 600ms cubic-bezier(0.22, 1, 0.36, 1) both',
 				popUpDisappear: 'popUpDisappear 300ms forwards'
 			}

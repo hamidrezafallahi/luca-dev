@@ -36,14 +36,48 @@ public class HeroAboutFontsDomainTests
     }
 
     [Fact]
-    public void Hero_second_url_needs_both_link_texts()
+    public void Hero_second_url_requires_at_least_one_link_text()
     {
-        Assert.Throws<DomainException>(() => Slide.Create(1, "products", "discounts", null, null, "تخفیف‌ها", null));
+        Assert.Throws<DomainException>(() => Slide.Create(1, "products", "discounts", null, null));
 
-        var slide = Slide.Create(1, "products", "discounts", null, null, "تخفیف‌ها", "Offers");
+        var slide = Slide.Create(1, "products", "discounts", null, null, "تخفیف‌ها");
         Assert.Equal("discounts", slide.SecondUrl);
         Assert.Equal("تخفیف‌ها", slide.SecondUrlTextFa);
+        Assert.Empty(slide.SecondUrlTextEn);
+
+        slide.Update(1, null, null, null, null, null, secondUrlTextEn: "Offers");
+        Assert.Equal("تخفیف‌ها", slide.SecondUrlTextFa);
         Assert.Equal("Offers", slide.SecondUrlTextEn);
+    }
+
+    [Fact]
+    public void Hero_persian_button_text_is_saved_and_can_be_edited_without_a_second_url()
+    {
+        var slide = Slide.Create(1, "cooperation", null, null, null, "  دریافت مشاوره  ");
+
+        Assert.Empty(slide.SecondUrl);
+        Assert.Equal("دریافت مشاوره", slide.SecondUrlTextFa);
+
+        slide.Update(1, null, null, null, null, null, secondUrlTextFa: "رزرو مشاوره");
+        slide.Update(1, null, null, null, bannerTitle: "عنوان ویدیو", bannerDescription: null);
+        Assert.Equal("cooperation", slide.FirstUrl);
+        Assert.Empty(slide.SecondUrl);
+        Assert.Equal("رزرو مشاوره", slide.SecondUrlTextFa);
+
+        slide.Update(1, null, null, null, null, null, secondUrlTextFa: "");
+        Assert.Empty(slide.SecondUrlTextFa);
+    }
+
+    [Fact]
+    public void Hero_clearing_second_url_keeps_an_explicitly_supplied_button_text()
+    {
+        var slide = Slide.Create(1, "cooperation", "discounts", null, null, "تخفیف‌ها", "Offers");
+
+        slide.Update(1, null, null, "", null, null, secondUrlTextFa: "رزرو مشاوره");
+
+        Assert.Empty(slide.SecondUrl);
+        Assert.Equal("رزرو مشاوره", slide.SecondUrlTextFa);
+        Assert.Empty(slide.SecondUrlTextEn);
     }
 
     [Fact]

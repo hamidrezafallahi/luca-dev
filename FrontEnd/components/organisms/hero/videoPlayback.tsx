@@ -3,6 +3,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
 import { HERO_MOBILE_QUERY } from './heroImage';
+import { heroControl } from './heroStyles';
 
 type Props = { desktop: string; mobile: string; style: CSSProperties; play: string; pause: string };
 
@@ -82,7 +83,8 @@ export default function VideoPlayback({ desktop, mobile, style, play, pause }: P
     <div className="pointer-events-none absolute inset-0" ref={areaRef}>
       {source && (
         <video
-          key={source} ref={videoRef} className={`hero-film-video ${readySource === source ? 'is-ready' : ''}`}
+          key={source} ref={videoRef}
+          className={`hero-film-video absolute inset-0 size-full object-cover transition-opacity duration-[450ms] ease-[ease-out] motion-reduce:transition-none motion-reduce:duration-0 ${readySource === source ? 'is-ready opacity-100' : 'opacity-0'}`}
           src={source} style={style} muted playsInline loop preload="none" aria-hidden tabIndex={-1}
           onPlaying={() => { setReadySource(source); setPlaying(true); }}
           onPause={() => setPlaying(false)}
@@ -90,7 +92,7 @@ export default function VideoPlayback({ desktop, mobile, style, play, pause }: P
         />
       )}
       {settings && failedSource !== settings.source && (
-        <button type="button" className="hero-film-control hero-control pointer-events-auto" aria-label={playing ? pause : play} onClick={toggle}>
+        <button type="button" className={`${heroControl} hero-film-control pointer-events-auto absolute z-[3] end-[var(--hero-gutter)] bottom-6 max-md:bottom-4`} aria-label={playing ? pause : play} onClick={toggle}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
             {playing ? <path d="M4 2h2.5v12H4zm5.5 0H12v12H9.5z" /> : <path d="M5 2l9 6-9 6z" />}
           </svg>

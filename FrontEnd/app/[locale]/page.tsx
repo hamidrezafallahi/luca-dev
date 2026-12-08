@@ -172,12 +172,15 @@ export default async function Home({ params }: Props) {
   return (
     <>
       <JsonLd data={[organizationLd, websiteLd]} />
-      <div className={overlay ? 'hero-home-overlay' : 'hero-home-flow'}>
+      <div className={overlay
+        ? 'hero-home-overlay grid grid-cols-1 [--hero-header-inset:calc(var(--store-announce-h,0px)+var(--store-nav-row-h)+var(--store-nav-links-h))]'
+        : 'hero-home-flow [&:has(.hero-v2)_[data-store-wordmark]]:[background:linear-gradient(#1d1d1b,#1d1d1b)_no-repeat_center/100%_74%]'
+      }>
         <Header overlay={overlay} />
-        <div className={overlay ? 'hero-home-body' : 'contents'}>
+        <div className={overlay ? 'hero-home-body col-start-1 row-start-1 min-w-0' : 'contents'}>
           <main className="flex flex-col min-h-screen">
             <LandingHero view={hero} extendedSections={ordered.slice(0, through).filter((key) => sections[key]).map((key) => (
-              <div key={key} className={depthSections[key] ? 'hero-depth-section' : 'contents'}>
+              <div key={key} className={depthSections[key] ? 'hero-depth-section bg-[color-mix(in_srgb,var(--store-surface-solid)_90%,transparent)]' : 'contents'}>
                 {sections[key]}
               </div>
             ))} />

@@ -2,9 +2,9 @@
 
 import { type ReactNode, useEffect, useRef } from 'react';
 
-type Props = { children: ReactNode; strengths: number[]; disabled?: boolean };
+type Props = { children: ReactNode; strengths: number[]; disabled?: boolean; className: string };
 
-export default function ParallaxLayer({ children, strengths, disabled }: Props) {
+export default function ParallaxLayer({ children, strengths, disabled, className }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const layers = ref.current;
@@ -61,5 +61,5 @@ export default function ParallaxLayer({ children, strengths, disabled }: Props) 
     };
   }, [disabled, strengths]);
 
-  return <div ref={ref} className="hero-depth-layers">{children}</div>;
+  return <div ref={ref} className={`hero-depth-layers relative ${className}`}>{children}</div>;
 }

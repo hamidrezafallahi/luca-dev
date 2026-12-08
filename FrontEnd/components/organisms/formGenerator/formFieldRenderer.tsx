@@ -198,6 +198,8 @@ const FormFieldRenderer = ({
     }
     case 'heroStudio': {
       const dirty = { shouldDirty: true };
+      const opacity = watch('titleOpacity');
+      const titleOpacity = opacity === '' || opacity == null ? undefined : Number(opacity);
       return (
         <HeroStudioField
           value={watch(field.Name)}
@@ -217,7 +219,7 @@ const FormFieldRenderer = ({
             secondUrl: watch('secondUrl'),
             secondUrlTextFa: watch('secondUrlTextFa'),
             secondUrlTextEn: watch('secondUrlTextEn'),
-            titleOpacity: Number.isFinite(watch('titleOpacity')) ? watch('titleOpacity') : undefined,
+            titleOpacity: Number.isFinite(titleOpacity) ? titleOpacity : undefined,
             bannerTitle: watch('bannerTitle'),
             bannerDescription: watch('bannerDescription'),
             isHero: watch('isHero') ?? defaultValues?.isHero,

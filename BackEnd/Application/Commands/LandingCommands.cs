@@ -19,7 +19,7 @@ namespace Application.Commands
         /// <summary>Optional; hidden on the hero when empty.</summary>
         public string? BannerDescription { get; set; }
         public string FirstUrl { get; set; }
-        /// <summary>Optional second link; needs SecondUrlTextFa and SecondUrlTextEn.</summary>
+        /// <summary>Optional CTA destination. Without it, a supplied CTA label uses FirstUrl.</summary>
         public string? SecondUrl { get; set; }
         public string? SecondUrlTextFa { get; set; }
         public string? SecondUrlTextEn { get; set; }
@@ -46,11 +46,16 @@ namespace Application.Commands
         public IFormFile? MobileVideoUrl { get; set; }
         public bool RemoveMobileBanner { get; set; }
         public bool RemoveMobileVideo { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? BannerTitle { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? BannerDescription { get; set; }
         public string? FirstUrl { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? SecondUrl { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? SecondUrlTextFa { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)]
         public string? SecondUrlTextEn { get; set; }
         /// <summary>0..100: opacity of the banner title and description; null = unchanged (100 on create).</summary>
         public int? TitleOpacity { get; set; }

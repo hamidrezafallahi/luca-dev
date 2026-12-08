@@ -1,7 +1,5 @@
 import type { HeroViewModel } from '@lib/heroContract';
 
-import './hero.css';
-
 import CarouselHero from './carouselHero';
 import FullscreenHero from './fullscreenHero';
 import LegacyHero from './legacyHero';
