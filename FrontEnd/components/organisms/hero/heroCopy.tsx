@@ -30,12 +30,12 @@ export function HeroCopy({
   const showSecond = Boolean(secondHref && secondText);
   const opacity = slide.titleOpacity / 100;
   const onMedia = variant === 'onMedia';
-  const titleClass = onMedia ? 'text-white luca-h1' : 'text-store-text luca-h1';
+  const titleClass = onMedia ? 'text-[color:var(--store-text-on-dark)] luca-h1' : 'text-store-text luca-h1';
   const bodyClass = onMedia
-    ? 'max-w-[520px] text-[#d8d8d3] leading-loose'
+    ? 'max-w-[520px] text-[color:color-mix(in_srgb,var(--store-text-on-dark)_82%,transparent)] leading-loose'
     : 'max-w-[520px] text-store-subtle leading-loose';
   const ctaClass = onMedia
-    ? 'text-white hover:text-white pointer-events-auto luca-link'
+    ? 'text-[color:var(--store-text-on-dark)] hover:text-[color:var(--store-text-on-dark)] pointer-events-auto luca-link'
     : 'pointer-events-auto luca-link';
 
   return (
