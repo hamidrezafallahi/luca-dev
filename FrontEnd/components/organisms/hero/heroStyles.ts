@@ -1,7 +1,7 @@
 export const heroSection = [
   'hero-v2 relative isolate min-w-0 overflow-clip',
   '[--hero-gutter:clamp(1.25rem,5vw,6.25rem)]',
-  '[--hero-media-ink:#fff] [--hero-media-base:#161819] [--hero-media-rule:rgb(255_255_255/48%)]',
+  '[--hero-media-ink:var(--store-text-on-dark)] [--hero-media-base:var(--store-hero-overlay)] [--hero-media-rule:color-mix(in_srgb,var(--store-text-on-dark)_48%,transparent)]',
   '[&[data-preview]]:[--hero-gutter:clamp(.75rem,4cqi,2rem)] [&[data-preview]]:[--hero-header-inset:0px]',
   '[&_:is(a,button,[tabindex]):focus-visible]:[outline:2px_solid_currentColor]',
   '[&_:is(a,button,[tabindex]):focus-visible]:outline-offset-[-4px]',

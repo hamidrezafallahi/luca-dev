@@ -37,12 +37,14 @@ const HEADER_TOP_THRESHOLD = 8;
 const HEADER_SCROLL_THRESHOLD = 4;
 type HeaderScrollState = 'top' | 'visible' | 'hidden';
 
+// The fullscreen header uses the shared media contrast palette. Normal headers
+// continue to inherit the active storefront surface and text tokens.
 const overlayStyles = [
   'col-start-1 row-start-1 min-w-0 self-start',
-  'data-[scroll-state=top]:bg-[rgb(16_18_19/78%)] data-[scroll-state=top]:text-white',
-  '[&[data-scroll-state=top]_:is(.store-nav-link,.store-icon-btn,.store-nav-bar>div>a)]:text-white',
-  '[&[data-scroll-state=top]_.luca-line]:border-white/[.27]',
-  '[&:not([data-scroll-state=top])_[data-store-wordmark]]:[background:linear-gradient(#1d1d1b,#1d1d1b)_no-repeat_center/100%_74%]',
+  'data-[scroll-state=top]:bg-[color-mix(in_srgb,var(--store-hero-overlay)_78%,transparent)] data-[scroll-state=top]:text-[color:var(--store-text-on-dark)]',
+  '[&[data-scroll-state=top]_:is(.store-nav-link,.store-icon-btn,.store-nav-bar>div>a)]:text-[color:var(--store-text-on-dark)]',
+  '[&[data-scroll-state=top]_.luca-line]:border-[color:color-mix(in_srgb,var(--store-text-on-dark)_27%,transparent)]',
+  '[&:not([data-scroll-state=top])_[data-store-wordmark]]:[background:linear-gradient(var(--store-hero-overlay),var(--store-hero-overlay))_no-repeat_center/100%_74%]',
 ].join(' ');
 
 export default function HeaderClient({ announcement = null, overlay = false }: HeaderProps) {

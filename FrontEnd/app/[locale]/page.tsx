@@ -78,6 +78,7 @@ export default async function Home({ params }: Props) {
     getSlides(), getHomeSlides(), getLandingPageComponents(),
   ]);
   const hero = resolveHeroView(pickHeroSlide(heroSlides), heroSlides);
+  // Use the resolved renderer, including the existing fullscreen fallback.
   const overlay = heroOverlaysHeader(hero?.renderType);
   const { categories, error: categoriesError } = await getLandingCategories();
   // Database keys select from this server-owned allowlist; they never become import paths.
@@ -173,7 +174,7 @@ export default async function Home({ params }: Props) {
       <JsonLd data={[organizationLd, websiteLd]} />
       <div className={overlay
         ? 'hero-home-overlay grid grid-cols-1 [--hero-header-inset:calc(var(--store-announce-h,0px)+var(--store-nav-row-h))]'
-        : 'hero-home-flow [&:has(.hero-v2)_[data-store-wordmark]]:[background:linear-gradient(#1d1d1b,#1d1d1b)_no-repeat_center/100%_74%]'
+        : 'hero-home-flow [--hero-header-inset:0px] [&>.store-nav[data-scroll-state=top]]:bg-store-surface [&_[data-store-wordmark]]:[background:linear-gradient(var(--store-hero-overlay),var(--store-hero-overlay))_no-repeat_center/100%_74%]'
       }>
         <Header overlay={overlay} />
         <div className={overlay ? 'hero-home-body col-start-1 row-start-1 min-w-0' : 'contents'}>

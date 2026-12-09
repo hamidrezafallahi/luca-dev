@@ -51,7 +51,7 @@ export default function MarqueeHero({ view, locale, labels, preview }: HeroPrese
   return (
     <section className={cn(
       heroSection,
-      'hero-gallery bg-store-muted pt-[calc(var(--hero-header-inset,0px)+clamp(1.25rem,4svh,3.25rem))] pb-[clamp(1.5rem,6svh,5rem)] text-store-text',
+      'hero-gallery bg-store-muted pt-[clamp(1.25rem,4svh,3.25rem)] pb-[clamp(1.5rem,6svh,5rem)] text-store-text',
       '[--hero-gallery-gap:clamp(.85rem,3vw,2.75rem)] rtl:[--hero-gallery-shift:33.333333%]',
     )} data-preview={preview?.viewport} aria-labelledby="home-hero-title">
       {background ? (

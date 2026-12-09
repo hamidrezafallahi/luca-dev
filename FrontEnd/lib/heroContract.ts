@@ -138,8 +138,9 @@ export function isUnsafeHref(url: string): boolean {
   return false;
 }
 
+/** Only the resolved fullscreen preset shares the header's grid row. */
 export function heroOverlaysHeader(type: HeroDisplayType | undefined): boolean {
-  return Boolean(type);
+  return type === 'fullscreen';
 }
 
 export function toHeroHref(locale: string, url?: string | null): string | null {

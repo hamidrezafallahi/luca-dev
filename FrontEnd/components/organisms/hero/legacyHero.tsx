@@ -15,13 +15,13 @@ export default function LegacyHero({ view, locale, labels, preview }: HeroPreset
 
   return (
     <section
-      className="relative flex flex-col justify-end items-center px-5 md:px-10 pt-[calc(var(--hero-header-inset,0px)+1.25rem)] pb-10 md:pb-14 min-h-[520px] xl:min-h-[640px] overflow-hidden text-center luca-dark"
+      className="relative flex flex-col justify-end items-center px-5 md:px-10 pt-5 pb-10 md:pb-14 min-h-[520px] xl:min-h-[640px] overflow-hidden text-center bg-[color:var(--store-hero-overlay)] text-[color:var(--store-text-on-dark)]"
       aria-labelledby="home-hero-title"
     >
       {preview ? (
         <div className="absolute inset-0">
           <HeroImage desktopSrc={media.desktop.image} mobileSrc={media.mobile.image} alt={copy.alt} preview={preview} className={textVisible ? 'object-cover opacity-60' : 'object-cover'} />
-          {textVisible && <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/40" />}
+          {textVisible && <div className="absolute inset-0 bg-gradient-to-t from-[color:color-mix(in_srgb,var(--store-hero-overlay)_60%,transparent)] via-[color:color-mix(in_srgb,var(--store-hero-overlay)_10%,transparent)] to-[color:color-mix(in_srgb,var(--store-hero-overlay)_40%,transparent)]" />}
         </div>
       ) : <HeroMedia
         desktop={media.desktop}

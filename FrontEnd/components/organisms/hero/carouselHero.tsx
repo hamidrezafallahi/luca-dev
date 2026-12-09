@@ -13,17 +13,20 @@ export default function CarouselHero({ view, locale, labels, preview }: HeroPres
   const fa = locale === 'fa';
   const primary = copyOf(view.primary, locale, labels);
   const number = new Intl.NumberFormat(locale);
+  const hasControls = !preview && view.frames.length > 1;
+  // Reset the track only when its slide identities, locale, or preview mode change.
+  const trackKey = JSON.stringify([locale, Boolean(preview), view.frames.map((frame, index) => frame.id ?? index)]);
   const frames = view.frames.map((frame, index) => {
     const copy = copyOf(frame, locale, labels);
     const caption = localizedMedia(frame.artwork, locale).caption || (index > 0 ? frame.bannerTitle : null);
     const label = caption || copy.alt;
     return (
-      <div key={frame.id ?? index} className="hero-campaign-slide relative isolate min-w-0 flex-[0_0_100%] snap-start" role="group" inert={index > 0} aria-label={`${number.format(index + 1)} / ${number.format(view.frames.length)}`}>
+      <div key={frame.id ?? index} className="hero-campaign-slide relative isolate w-full min-w-0 flex-1" role="group" aria-label={`${number.format(index + 1)} / ${number.format(view.frames.length)}`}>
         <HeroImage {...imageOf(frame, locale, copy.alt)} priority={index === 0} preview={preview} />
         {caption && (
           <p className={cn(
-            'hero-campaign-caption absolute bottom-[3.4rem] start-[var(--hero-gutter)] max-w-[min(calc(100%-var(--hero-gutter)*2-8rem),28rem)] bg-[color-mix(in_srgb,var(--store-surface-solid)_82%,transparent)] px-3 py-1.5 text-[.8125rem] text-store-text [overflow-wrap:anywhere]',
-            !preview && 'max-md:bottom-[3.6rem] max-md:max-w-[calc(100%-var(--hero-gutter)*2)]',
+            'hero-campaign-caption absolute start-[var(--hero-gutter)] max-w-[min(calc(100%_-_var(--hero-gutter)_-_var(--hero-gutter)),28rem)] bg-[color-mix(in_srgb,var(--store-surface-solid)_86%,transparent)] px-3 py-1.5 font-body text-[.8125rem] text-store-text [overflow-wrap:anywhere]',
+            hasControls ? 'bottom-[calc(max(1.25rem,env(safe-area-inset-bottom))_+_3.5rem)]' : 'bottom-4',
           )}>{caption}</p>
         )}
         {copy.overlayHref && !preview && (
@@ -37,7 +40,17 @@ export default function CarouselHero({ view, locale, labels, preview }: HeroPres
 
   return (
     <section className={cn(immersiveHeroSection, 'hero-campaign flex flex-col bg-store-surface')} data-preview={preview?.viewport} aria-roledescription={fa ? 'کاروسل' : 'carousel'} aria-labelledby="home-hero-title">
-      <CarouselTrack previous={labels.previous} next={labels.next} slidePicker={fa ? 'انتخاب بنر' : 'Choose a banner'} locale={locale} count={frames.length} preview={Boolean(preview)}>
+      <CarouselTrack
+        key={trackKey}
+        previous={labels.previous}
+        next={labels.next}
+        play={labels.play}
+        pause={labels.pause}
+        slidePicker={fa ? 'انتخاب بنر' : 'Choose a banner'}
+        locale={locale}
+        count={frames.length}
+        preview={Boolean(preview)}
+      >
         {frames}
       </CarouselTrack>
       <div className="hero-campaign-copy border-b border-store-border px-[var(--hero-gutter)] py-[clamp(1.25rem,4svh,3rem)] text-store-text [&:not(:has(.hero-editorial-type,.hero-editorial-actions))]:p-0">

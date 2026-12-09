@@ -29,7 +29,7 @@ export default function EditorialCopy({
   const firstText = primaryAction && copy.overlayHref && !hasCustomLabelForPrimary ? copy.actionLabel : undefined;
   const primaryClass = cn(action, 'hero-action-primary border-primary bg-primary text-store-surface');
   const secondClass = firstText
-    ? cn(action, 'hero-action-secondary border-current text-inherit', onMedia && 'bg-[rgb(20_22_23/48%)]')
+    ? cn(action, 'hero-action-secondary border-current text-inherit', onMedia && 'bg-[color-mix(in_srgb,var(--hero-media-base,var(--store-hero-overlay))_48%,transparent)]')
     : primaryClass;
 
   return (

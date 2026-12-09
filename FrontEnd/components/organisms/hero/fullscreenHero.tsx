@@ -17,7 +17,7 @@ export default function FullscreenHero({ view, locale, labels, preview }: HeroPr
       <div className="absolute inset-0">
         <HeroImage {...imageOf(slide, locale, copy.alt)} priority preview={preview} />
         <div
-          className="hero-fullscreen-scrim absolute inset-0 bg-[linear-gradient(0deg,rgb(10_13_14/82%)_0%,rgb(10_13_14/56%)_28%,transparent_72%)] [.hero-fullscreen:not(:has(.hero-editorial-type,.hero-editorial-actions))_&]:hidden"
+          className="hero-fullscreen-scrim absolute inset-0 bg-[linear-gradient(0deg,color-mix(in_srgb,var(--hero-media-base)_82%,transparent)_0%,color-mix(in_srgb,var(--hero-media-base)_56%,transparent)_28%,transparent_72%)] [.hero-fullscreen:not(:has(.hero-editorial-type,.hero-editorial-actions))_&]:hidden"
           aria-hidden
         />
       </div>
