@@ -42,14 +42,18 @@ export default function ParallaxLayer({ children, strengths, disabled, className
 
     function draw() {
       frame = null;
-      if (!active || mobile.matches || motion.matches || !layers) return;
+      if (!active || motion.matches || !layers) return;
 
-      const rect = layers.getBoundingClientRect();
+      // Use the stationary panel, not the translated card, as the scroll reference.
+      const panel = layers.closest<HTMLElement>('.hero-depth-panel') ?? layers;
+      const rect = panel.getBoundingClientRect();
       const viewport = Math.max(1, window.innerHeight);
       const progress = Math.min(1, Math.max(-1,
-        (viewport / 2 - (rect.top + rect.height / 2)) / viewport,
+        (viewport / 2 - (rect.top + rect.height / 2)) / ((viewport + rect.height) / 2),
       ));
-      const amplitude = Math.min(72, rect.height * 0.08);
+      // Match the vertical space reserved in parallaxHero. Mobile uses
+      // gentler motion; desktop allows enough travel to see the card float.
+      const amplitude = mobile.matches ? Math.min(48, viewport * 0.10) : Math.min(160, viewport * 0.22);
 
       elements.forEach((element, index) => {
         const rawStrength = strengths[index] ?? 0;
@@ -62,13 +66,13 @@ export default function ParallaxLayer({ children, strengths, disabled, className
     }
 
     function request() {
-      if (active && !mobile.matches && !motion.matches && frame === null) {
+      if (active && !motion.matches && frame === null) {
         frame = window.requestAnimationFrame(draw);
       }
     }
 
     function sync() {
-      if (mobile.matches || motion.matches) {
+      if (motion.matches) {
         cancelFrame();
         reset();
       } else {
@@ -84,7 +88,7 @@ export default function ParallaxLayer({ children, strengths, disabled, className
         })
       : null;
 
-    observer?.observe(layers);
+    observer?.observe(layers.closest<HTMLElement>('.hero-depth-panel') ?? layers);
     window.addEventListener('scroll', request, { passive: true });
     window.addEventListener('resize', sync, { passive: true });
     mobile.addEventListener('change', sync);
