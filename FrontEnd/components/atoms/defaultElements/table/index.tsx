@@ -51,6 +51,7 @@ export interface DataTableProps<TData> {
   data: TData[];
   entity: string;
   pageSize: number;
+  wideLayout?: boolean;
   /** Extra toolbar buttons (e.g. Excel import/export) that need the grid's selection/search. */
   toolbarActions?: (state: {
     selectedIds: (string | number)[];
@@ -83,6 +84,7 @@ export function DataTable<TData extends { id: number | string }>({
   data,
   entity,
   pageSize,
+  wideLayout = false,
   toolbarActions,
 }: DataTableProps<TData>) {
   const [selectedRows, setSelectedRows] = useState<(string | number)[]>([]);
@@ -204,13 +206,13 @@ export function DataTable<TData extends { id: number | string }>({
       {toolbar}
 
       {/* Mobile card layout */}
-      <div className="admin-card-list">
+      <div className={`admin-card-list${wideLayout ? ' md:flex lg:hidden' : ''}`}>
         {data.length === 0 ? (
           emptyState
         ) : (
           data.map((row) => (
             <article key={row.id} className="admin-record-card">
-              <div className="flex justify-between items-center gap-3">
+              <div className="flex flex-wrap justify-between items-center gap-3">
                 <label className="inline-flex items-center gap-2 text-[var(--admin-text-muted)] text-sm">
                   <Checkbox
                     checked={selectedRows.includes(row.id)}
@@ -223,7 +225,7 @@ export function DataTable<TData extends { id: number | string }>({
                   ? renderAdminCellContent({
                       itemType: 'action',
                       children: getCellRawValue(actionColumn, row),
-                      row: row as Record<string, any>,
+                      row,
                       compact: true,
                     })
                   : null}
@@ -241,7 +243,7 @@ export function DataTable<TData extends { id: number | string }>({
                         {renderAdminCellContent({
                           itemType: col.Type,
                           children: cellContent,
-                          row: row as Record<string, any>,
+                          row,
                           compact: true,
                         })}
                       </div>
@@ -255,7 +257,7 @@ export function DataTable<TData extends { id: number | string }>({
       </div>
 
       {/* Desktop / tablet table */}
-      <div className="hidden md:block admin-table-scroll">
+      <div className={`hidden ${wideLayout ? 'lg:block' : 'md:block'} admin-table-scroll`}>
         <Table>
           <TableHeader>
             <TableRow>

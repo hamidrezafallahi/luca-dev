@@ -56,7 +56,6 @@ const CustomPaginationInner: React.FC<PaginationProps> = ({
 }) => {
   const [page, setPage] = useState(current);
   const [pageSize, setPageSize] = useState(initialPageSize);
-  const isFirstRender = React.useRef(true);
   const t = useTranslations();
   const locale = useLocale();
   const router = useRouter();
@@ -90,12 +89,7 @@ const CustomPaginationInner: React.FC<PaginationProps> = ({
     return list;
   }, [page, totalPages]);
 
-  useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      return;
-    }
-
+  const navigate = (page: number, pageSize: number) => {
     if (onChange) {
       onChange(page, pageSize);
       return;
@@ -107,17 +101,19 @@ const CustomPaginationInner: React.FC<PaginationProps> = ({
       params.set('pageSize', String(pageSize));
     }
     router.push(`${pathname}?${params.toString()}`, { scroll: true });
-  }, [page, pageSize]);
+  };
 
   const handlePageChange = (_pageSize: number, newPage: number) => {
-    if (newPage < 1 || newPage > totalPages) return;
+    if (newPage < 1 || newPage > totalPages || newPage === page) return;
     setPage(newPage);
+    navigate(newPage, pageSize);
   };
 
   const handlePageSizeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newSize = Number(e.target.value);
     setPageSize(newSize);
     setPage(1);
+    navigate(1, newSize);
   };
 
   return (

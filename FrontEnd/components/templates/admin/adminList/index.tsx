@@ -1,7 +1,6 @@
 "use client";
 
-import { useLocale, useTranslations } from 'next-intl';
-import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 
 import {
   ColumnDef,
@@ -10,22 +9,20 @@ import {
 import CustomPagination from '@components/molecules/pagination';
 import ExcelToolbar from '@components/organisms/excelToolbar';
 import { normalizeHeroDisplayType } from '@lib/heroContract';
+import type { DataResponse } from '@models/base';
+
+import { type AdminRecord, useMobileLandingPages } from './useMobileLandingPages';
 
 type AdminListProps = {
-  list?: {
-    records?: Record<string, unknown>[];
-    actionsJson?: string;
-    columnsJson?: string;
-    totalCount?: number;
-  };
+  list?: DataResponse<AdminRecord>;
   entity: string;
+  filter?: string;
 };
 
-function AdminList({ list, entity }: AdminListProps) {
+function AdminList({ list, entity, filter }: AdminListProps) {
   const t = useTranslations();
-  const route = useRouter();
-  const locale = useLocale();
   const isLanding = entity.toLowerCase() === 'landing';
+  const mobile = useMobileLandingPages(isLanding ? list : undefined, filter);
 
   if (!list?.columnsJson || !list?.actionsJson) {
     return (
@@ -53,8 +50,9 @@ function AdminList({ list, entity }: AdminListProps) {
     );
   }
 
-  const { records = [], totalCount = 0 } = list;
-  const optionalColumns: ColumnDef<Record<string, unknown>>[] = [
+  const { totalCount, pageNumber, pageSize } = list;
+  const records = mobile.records ?? list.records;
+  const optionalColumns: ColumnDef<AdminRecord>[] = [
     ...columns.map((column) => {
       const label = `admin.heroStudio.listColumns.${column.Accessor}`;
       return isLanding && t.has(label) ? { ...column, Header: t(label) } : column;
@@ -72,22 +70,6 @@ function AdminList({ list, entity }: AdminListProps) {
     options: actions,
   }));
 
-  const handleChangePage = (page: number, pageSize: number) => {
-    route.push(
-      `/${locale}/admin/${entity}?ByConfig=true&page=${page}&pageSize=${pageSize}`,
-    );
-  };
-
-  const recordHeight = 64;
-  const deviceHeight =
-    typeof window !== 'undefined' ? window.innerHeight : 800;
-  const chromeOffset =
-    typeof window !== 'undefined' && window.innerWidth < 1024 ? 280 : 220;
-  const recordsPerPage = Math.max(
-    5,
-    Math.floor((deviceHeight - chromeOffset) / recordHeight),
-  );
-
   return (
     <div className="admin-page">
       <header className="admin-page-header">
@@ -102,24 +84,38 @@ function AdminList({ list, entity }: AdminListProps) {
         </span>
       </header>
 
-      <div className="admin-panel overflow-hidden">
+      <div className={`admin-panel min-w-0 overflow-hidden${isLanding ? ' [&_.admin-table_th]:whitespace-normal [&_.admin-record-card-row]:[overflow-wrap:anywhere]' : ''}`}>
         <DataTable
           actions={actions}
           columns={optionalColumns}
-          data={optionalRecords as unknown as Array<Record<string, unknown> & { id: string | number }>}
+          data={optionalRecords}
           entity={entity}
-          pageSize={recordsPerPage}
+          pageSize={pageSize || 10}
+          wideLayout={isLanding}
           toolbarActions={({ selectedIds, search }) => (
             <ExcelToolbar entity={entity} selectedIds={selectedIds} search={search} />
           )}
         />
-        <div className="admin-pagination-bar">
+        {mobile.hasMore && (
+          <div ref={mobile.sentinel} className="flex flex-col items-center gap-2 p-4 lg:hidden">
+            {mobile.error && <p role="alert">{t('admin.listLoadError')}</p>}
+            <button
+              type="button"
+              className="admin-btn min-h-11"
+              disabled={mobile.loading}
+              onClick={mobile.loadNext}
+            >
+              {t(mobile.loading ? 'general.loading' : mobile.error ? 'store.retry' : 'general.loadMore')}
+            </button>
+          </div>
+        )}
+        <div className={isLanding ? 'hidden p-4 lg:block' : 'admin-pagination-bar'}>
           <CustomPagination
             total={totalCount}
             showSizeChanger={true}
             showTitle={true}
-            pageSize={recordsPerPage}
-            onChange={handleChangePage}
+            current={pageNumber || 1}
+            pageSize={pageSize || 10}
           />
         </div>
       </div>

@@ -19,7 +19,7 @@ export default async function Page({
   const pageSizeNumber = parseInt((resolvedSearchParams?.pageSize as string) ?? "10");
   const filter = resolvedSearchParams?.q as string;
 
-  const list = await getAll(entity, {
+  const list = await getAll<Record<string, unknown> & { id: string | number }>(entity, {
     page: page,
     pageSize: pageSizeNumber,
     byConfig: true,
@@ -30,17 +30,9 @@ export default async function Page({
 
   return (
     <AdminList
-      list={
-        list?.data as
-          | {
-              records?: Record<string, unknown>[];
-              actionsJson?: string;
-              columnsJson?: string;
-              totalCount?: number;
-            }
-          | undefined
-      }
+      list={list.data}
       entity={entity}
+      filter={filter}
     />
   );
 }

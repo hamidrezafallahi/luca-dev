@@ -25,7 +25,8 @@ public class GetLandingSlideQueryHandler(
         var query = (request.OnlyActives == true ? slides.Query(s => s.IsActive) : slides.Query()).AsNoTracking();
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var paged = await query.OrderBy(s => s.Id)
+        var paged = await query.OrderByDescending(s => s.CreatedAt)
+            .ThenByDescending(s => s.Id)
             .Skip((pageNumber - 1) * pageSize).Take(pageSize)
             .ToListAsync(cancellationToken);
         var items = await MapSlides(paged, includeMedia: false, publicOnly: false, cancellationToken);
