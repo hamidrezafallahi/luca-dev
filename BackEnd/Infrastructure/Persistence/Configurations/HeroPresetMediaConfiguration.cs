@@ -22,6 +22,8 @@ public sealed class HeroPresetMediaConfiguration : IEntityTypeConfiguration<Hero
         builder.Property(media => media.AltEn).HasMaxLength(HeroPresetMedia.MaxTextLength);
         builder.Property(media => media.CaptionFa).HasMaxLength(HeroPresetMedia.MaxTextLength);
         builder.Property(media => media.CaptionEn).HasMaxLength(HeroPresetMedia.MaxTextLength);
+        builder.Property(media => media.CopyX).HasDefaultValue(50);
+        builder.Property(media => media.CopyY).HasDefaultValue(50);
 
         builder.HasIndex(media => new { media.SlideId, media.Preset, media.Role, media.DisplayOrder })
             .IsUnique()
@@ -38,7 +40,7 @@ public sealed class HeroPresetMediaConfiguration : IEntityTypeConfiguration<Hero
                 "CK_HeroPresetMedia_PresetRoleOrder",
                 $"""
                 ("Preset" IN ({(int)HeroDisplayType.Fullscreen}, {(int)HeroDisplayType.Video}, {(int)HeroDisplayType.Split}) AND "Role" = {(int)HeroMediaRole.Main} AND "DisplayOrder" = 0)
-                OR ("Preset" = {(int)HeroDisplayType.Parallax} AND "Role" = {(int)HeroMediaRole.Background} AND "DisplayOrder" = 0)
+                OR ("Preset" IN ({(int)HeroDisplayType.Parallax}, {(int)HeroDisplayType.Marquee}) AND "Role" = {(int)HeroMediaRole.Background} AND "DisplayOrder" = 0)
                 OR ("Preset" = {(int)HeroDisplayType.Parallax} AND "Role" = {(int)HeroMediaRole.Layer} AND "DisplayOrder" BETWEEN 0 AND 2)
                 OR ("Preset" = {(int)HeroDisplayType.Marquee} AND "Role" = {(int)HeroMediaRole.Card} AND "DisplayOrder" BETWEEN 0 AND {HeroPresetMedia.MaxGalleryItems - 1})
                 OR ("Preset" = {(int)HeroDisplayType.Carousel} AND "Role" = {(int)HeroMediaRole.Slide} AND "DisplayOrder" BETWEEN 0 AND {HeroPresetMedia.MaxGalleryItems - 1})
@@ -55,6 +57,9 @@ public sealed class HeroPresetMediaConfiguration : IEntityTypeConfiguration<Hero
             table.HasCheckConstraint(
                 "CK_HeroPresetMedia_FocalPoint",
                 "\"FocalX\" BETWEEN 0 AND 100 AND \"FocalY\" BETWEEN 0 AND 100");
+            table.HasCheckConstraint(
+                "CK_HeroPresetMedia_CopyAnchor",
+                "\"CopyX\" BETWEEN 0 AND 100 AND \"CopyY\" BETWEEN 0 AND 100");
             table.HasCheckConstraint(
                 "CK_HeroPresetMedia_ScrollStrength",
                 $"\"ScrollStrength\" IS NULL OR (\"Role\" = {(int)HeroMediaRole.Layer} AND \"ScrollStrength\" BETWEEN -100 AND 100)");

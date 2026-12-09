@@ -13,7 +13,7 @@ export const immersiveHeroSection = [
 ].join(' ');
 
 export const heroControl = [
-  'hero-control inline-grid size-11 place-items-center border border-[color:var(--hero-media-rule)]',
-  'bg-[rgb(20_22_23/84%)] text-[color:var(--hero-media-ink)]',
-  '[&:not(:disabled):hover]:bg-[color:var(--hero-media-base)] disabled:opacity-[.46]',
+  'hero-control inline-grid size-9 place-items-center border border-store-border',
+  'bg-[color-mix(in_srgb,var(--store-surface-solid)_78%,transparent)] text-store-text',
+  '[&:not(:disabled):hover]:bg-store-surface disabled:opacity-45',
 ].join(' ');

@@ -2346,6 +2346,16 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(240)
                         .HasColumnType("character varying(240)");
 
+                    b.Property<int>("CopyX")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(50);
+
+                    b.Property<int>("CopyY")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(50);
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -2424,11 +2434,13 @@ namespace Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_HeroPresetMedia_ExtendSections", "\"ExtendSections\" IS NULL OR (\"Role\" = 1 AND \"ExtendSections\" BETWEEN 2 AND 3)");
 
+                            t.HasCheckConstraint("CK_HeroPresetMedia_CopyAnchor", "\"CopyX\" BETWEEN 0 AND 100 AND \"CopyY\" BETWEEN 0 AND 100");
+
                             t.HasCheckConstraint("CK_HeroPresetMedia_FocalPoint", "\"FocalX\" BETWEEN 0 AND 100 AND \"FocalY\" BETWEEN 0 AND 100");
 
                             t.HasCheckConstraint("CK_HeroPresetMedia_ImageRequired", "\"DesktopImageUrl\" IS NOT NULL OR \"MobileImageUrl\" IS NOT NULL");
 
-                            t.HasCheckConstraint("CK_HeroPresetMedia_PresetRoleOrder", "(\"Preset\" IN (1, 2, 6) AND \"Role\" = 0 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" = 3 AND \"Role\" = 1 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" = 3 AND \"Role\" = 2 AND \"DisplayOrder\" BETWEEN 0 AND 2)\nOR (\"Preset\" = 4 AND \"Role\" = 3 AND \"DisplayOrder\" BETWEEN 0 AND 9)\nOR (\"Preset\" = 5 AND \"Role\" = 4 AND \"DisplayOrder\" BETWEEN 0 AND 9)");
+                            t.HasCheckConstraint("CK_HeroPresetMedia_PresetRoleOrder", "(\"Preset\" IN (1, 2, 6) AND \"Role\" = 0 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" IN (3, 4) AND \"Role\" = 1 AND \"DisplayOrder\" = 0)\nOR (\"Preset\" = 3 AND \"Role\" = 2 AND \"DisplayOrder\" BETWEEN 0 AND 2)\nOR (\"Preset\" = 4 AND \"Role\" = 3 AND \"DisplayOrder\" BETWEEN 0 AND 9)\nOR (\"Preset\" = 5 AND \"Role\" = 4 AND \"DisplayOrder\" BETWEEN 0 AND 9)");
 
                             t.HasCheckConstraint("CK_HeroPresetMedia_ScrollStrength", "\"ScrollStrength\" IS NULL OR (\"Role\" = 2 AND \"ScrollStrength\" BETWEEN -100 AND 100)");
 

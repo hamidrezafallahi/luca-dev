@@ -14,7 +14,7 @@ export default function SplitScreenHero({ view, locale, labels, preview }: HeroP
   return (
     <section className={cn(heroSection, 'hero-split bg-store-surface text-store-text')} data-preview={preview?.viewport} aria-labelledby="home-hero-title">
       <div className={cn(
-        'hero-split-grid mx-auto grid max-w-[116rem] px-[var(--hero-gutter)] py-[clamp(1.5rem,5vw,5rem)] before:border before:border-store-border before:bg-store-muted',
+        'hero-split-grid mx-auto grid max-w-[116rem] px-[var(--hero-gutter)] pt-[calc(var(--hero-header-inset,0px)+clamp(1.25rem,4vw,3.5rem))] pb-[clamp(1.5rem,5vw,5rem)] before:border before:border-store-border before:bg-store-muted',
         mobilePreview
           ? 'grid-cols-10 grid-rows-[1.5rem_auto_auto] before:[grid-area:1/1/3/8]'
           : 'grid-cols-[repeat(14,minmax(0,1fr))] grid-rows-[clamp(1.25rem,6vw,5.5rem)_minmax(0,1fr)_clamp(1.25rem,5vw,4rem)] before:[grid-area:1/1/3/10]',

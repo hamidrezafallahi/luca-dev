@@ -15,7 +15,7 @@ export default function LegacyHero({ view, locale, labels, preview }: HeroPreset
 
   return (
     <section
-      className="relative flex flex-col justify-end items-center px-5 md:px-10 pb-10 md:pb-14 h-[520px] xl:h-[640px] overflow-hidden text-center luca-dark"
+      className="relative flex flex-col justify-end items-center px-5 md:px-10 pt-[calc(var(--hero-header-inset,0px)+1.25rem)] pb-10 md:pb-14 min-h-[520px] xl:min-h-[640px] overflow-hidden text-center luca-dark"
       aria-labelledby="home-hero-title"
     >
       {preview ? (

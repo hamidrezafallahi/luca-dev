@@ -431,7 +431,8 @@
       "storedPreset": "Stored banner",
       "configuration": "Preset media",
       "collectionGuide": "Add up to {max,number} items. Drag by the handle or use the move buttons.",
-      "parallaxGuide": "Add a tall background and two or three foreground layers. Set the direction and speed of each layer independently.",
+      "parallaxGuide": "Add a background plus two or three full-screen scenes. Place each image and its text independently.",
+      "marqueeGuide": "Add two to ten floating cards. An optional background sits behind the gallery.",
       "singleGuide": "Add media for this preset. Mobile assets are optional when you use a shared asset.",
       "parallaxEmpty": "Upload a background and two foreground layers to enable this composition.",
       "mediaEmpty": "This preset uses the existing banner media until you add its own.",
@@ -463,8 +464,8 @@
         "legacy": "Original banner below the header",
         "fullscreen": "Photograph fills the first screen",
         "video": "Responsive video and posters",
-        "parallax": "Backdrop with independent layers",
-        "marquee": "Staggered floating image cards",
+        "parallax": "Stacked full-screen scenes with overlaid text",
+        "marquee": "Staggered floating cards over an optional background",
         "carousel": "One campaign slide at a time",
         "split": "Framed image with offset copy"
       },
@@ -493,6 +494,8 @@
       "destination": "Destination link",
       "focalX": "Horizontal focal point",
       "focalY": "Vertical focal point",
+      "copyX": "Horizontal text position",
+      "copyY": "Vertical text position",
       "altFa": "Alternative text in Persian",
       "altEn": "Alternative text in English",
       "captionFa": "Caption in Persian",
@@ -857,10 +860,7 @@
       "committedPartial": "Valid rows were saved; the rows below were skipped."
     },
     "dock": {
-      "aria": "Admin quick shortcuts",
-      "orders": "Orders",
-      "products": "Products",
-      "discounts": "Discounts",
+      "aria": "Open admin dashboard",
       "panel": "Panel"
     },
     "backupNav": "Backup",

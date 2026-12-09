@@ -30,12 +30,14 @@ public sealed class HeroPresetMedia : BaseEntity
     public int FocalY { get; private set; }
     public int? ScrollStrength { get; private set; }
     public int? ExtendSections { get; private set; }
+    public int CopyX { get; private set; }
+    public int CopyY { get; private set; }
 
     public static bool IsValidSlot(HeroDisplayType preset, HeroMediaRole role, int order) =>
         (preset, role) switch
         {
             (HeroDisplayType.Fullscreen or HeroDisplayType.Video or HeroDisplayType.Split, HeroMediaRole.Main) => order == 0,
-            (HeroDisplayType.Parallax, HeroMediaRole.Background) => order == 0,
+            (HeroDisplayType.Parallax or HeroDisplayType.Marquee, HeroMediaRole.Background) => order == 0,
             (HeroDisplayType.Parallax, HeroMediaRole.Layer) => order is >= 0 and <= 2,
             (HeroDisplayType.Marquee, HeroMediaRole.Card) or (HeroDisplayType.Carousel, HeroMediaRole.Slide) =>
                 order is >= 0 and < MaxGalleryItems,
@@ -62,7 +64,9 @@ public sealed class HeroPresetMedia : BaseEntity
              slots.Count(slot => slot.Role == HeroMediaRole.Layer) is < 2 or > 3))
             throw new DomainException("پارالاکس به یک تصویر پس‌زمینه و دو یا سه لایه نیاز دارد.");
 
-        if (preset == HeroDisplayType.Marquee && slots.Count < 2)
+        if (preset == HeroDisplayType.Marquee &&
+            (slots.Count(slot => slot.Role == HeroMediaRole.Card) < 2 ||
+             slots.Count(slot => slot.Role == HeroMediaRole.Background) > 1))
             throw new DomainException("گالری شناور به حداقل دو کارت نیاز دارد.");
     }
 
@@ -87,7 +91,7 @@ public sealed class HeroPresetMedia : BaseEntity
             throw new DomainException("ویدیو فقط برای مدل ویدیویی مجاز است.");
 
         ValidatePresentation(role, content.LinkUrl, content.FocalX, content.FocalY,
-            content.ScrollStrength, content.ExtendSections);
+            content.ScrollStrength, content.ExtendSections, content.CopyX, content.CopyY);
 
         var media = new HeroPresetMedia
         {
@@ -108,15 +112,17 @@ public sealed class HeroPresetMedia : BaseEntity
             FocalY = content.FocalY,
             ScrollStrength = role == HeroMediaRole.Layer ? content.ScrollStrength : null,
             ExtendSections = role == HeroMediaRole.Background ? content.ExtendSections ?? 2 : null,
+            CopyX = content.CopyX,
+            CopyY = content.CopyY,
         };
         media.MarkCreated(userId);
         return media;
     }
 
     public static void ValidatePresentation(HeroMediaRole role, string? linkUrl, int focalX, int focalY,
-        int? scrollStrength, int? extendSections)
+        int? scrollStrength, int? extendSections, int copyX = 50, int copyY = 50)
     {
-        if (focalX is < 0 or > 100 || focalY is < 0 or > 100)
+        if (focalX is < 0 or > 100 || focalY is < 0 or > 100 || copyX is < 0 or > 100 || copyY is < 0 or > 100)
             throw new DomainException("مختصات نقطهٔ کانونی باید بین ۰ تا ۱۰۰ باشد.");
         if (scrollStrength is < -100 or > 100 ||
             (scrollStrength.HasValue && role != HeroMediaRole.Layer))
@@ -164,4 +170,6 @@ public sealed record HeroMediaContent(
     int FocalX = 50,
     int FocalY = 50,
     int? ScrollStrength = null,
-    int? ExtendSections = null);
+    int? ExtendSections = null,
+    int CopyX = 50,
+    int CopyY = 50);

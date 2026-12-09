@@ -27,6 +27,16 @@ public sealed class HeroPresetMediaTests
     }
 
     [Fact]
+    public void Gallery_allows_an_optional_background_with_two_cards()
+    {
+        HeroPresetMedia.ValidateLayout(HeroDisplayType.Marquee,
+            [(HeroMediaRole.Background, 0), (HeroMediaRole.Card, 0), (HeroMediaRole.Card, 1)]);
+        Assert.NotNull(HeroPresetMedia.Create(1, HeroDisplayType.Marquee, HeroMediaRole.Background, 0, Image, 2));
+        Assert.Throws<DomainException>(() => HeroPresetMedia.ValidateLayout(HeroDisplayType.Marquee,
+            [(HeroMediaRole.Background, 0), (HeroMediaRole.Card, 0)]));
+    }
+
+    [Fact]
     public void Gallery_layout_rejects_duplicate_and_nonconsecutive_positions()
     {
         Assert.Throws<DomainException>(() => HeroPresetMedia.ValidateLayout(HeroDisplayType.Marquee,
@@ -56,10 +66,12 @@ public sealed class HeroPresetMediaTests
         var background = HeroPresetMedia.Create(1, HeroDisplayType.Parallax, HeroMediaRole.Background,
             0, Image with { ExtendSections = 3 }, 2);
         var layer = HeroPresetMedia.Create(1, HeroDisplayType.Parallax, HeroMediaRole.Layer,
-            0, Image with { ScrollStrength = -100 }, 2);
+            0, Image with { ScrollStrength = -100, CopyX = 12, CopyY = 80 }, 2);
 
         Assert.Equal(3, background.ExtendSections);
         Assert.Equal(-100, layer.ScrollStrength);
+        Assert.Equal(12, layer.CopyX);
+        Assert.Equal(80, layer.CopyY);
         Assert.Throws<DomainException>(() => HeroPresetMedia.Create(1, HeroDisplayType.Parallax,
             HeroMediaRole.Layer, 0, Image with { ScrollStrength = 101 }, 2));
         Assert.Throws<DomainException>(() => HeroPresetMedia.Create(1, HeroDisplayType.Parallax,

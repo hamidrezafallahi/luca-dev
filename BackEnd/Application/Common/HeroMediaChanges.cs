@@ -46,7 +46,8 @@ internal sealed class HeroMediaChanges(
                 var content = new HeroMediaContent(
                     desktopImage, mobileImage, desktopVideo, mobileVideo, draft.LinkUrl,
                     draft.AltFa, draft.AltEn, draft.CaptionFa, draft.CaptionEn,
-                    draft.FocalX, draft.FocalY, draft.ScrollStrength, draft.ExtendSections);
+                    draft.FocalX, draft.FocalY, draft.ScrollStrength, draft.ExtendSections,
+                    draft.CopyX, draft.CopyY);
                 replacements.Add(HeroPresetMedia.Create(slideId, preset, role, draft.DisplayOrder, content, userId));
             }
         }

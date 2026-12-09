@@ -8,8 +8,7 @@ export default function ParallaxLayer({ children, strengths, disabled, className
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const layers = ref.current;
-    const region = layers?.closest('.hero-depth');
-    if (!layers || !region || disabled) return;
+    if (!layers || disabled) return;
     const mobile = matchMedia('(max-width: 767.98px)');
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const elements = Array.from(layers.children) as HTMLElement[];
@@ -18,11 +17,11 @@ export default function ParallaxLayer({ children, strengths, disabled, className
 
     function draw() {
       frame = 0;
-      const rect = region!.getBoundingClientRect();
-      const progress = Math.min(1, Math.max(-1, -rect.top / Math.max(1, rect.height)));
-      const amplitude = Math.min(240, rect.height * 0.29);
+      const rect = layers!.getBoundingClientRect();
+      const progress = Math.min(1, Math.max(-1, (window.innerHeight / 2 - (rect.top + rect.height / 2)) / Math.max(1, window.innerHeight)));
+      const amplitude = Math.min(72, rect.height * 0.08);
       elements.forEach((element, index) => {
-        const strength = strengths[index];
+        const strength = strengths[index] ?? 0;
         const offset = progress * amplitude * Math.min(100, Math.max(-100, strength)) / 100;
         element.style.setProperty('--hero-layer-y', `${offset}px`);
       });
@@ -46,7 +45,7 @@ export default function ParallaxLayer({ children, strengths, disabled, className
       active = entry.isIntersecting;
       request();
     });
-    observer.observe(region);
+    observer.observe(layers);
     addEventListener('scroll', request, { passive: true });
     addEventListener('resize', request, { passive: true });
     mobile.addEventListener('change', sync);

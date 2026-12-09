@@ -82,6 +82,8 @@ export default function HeroStudioPreview({
       focalY: item.focalY,
       scrollStrength: item.scrollStrength,
       extendSections: item.extendSections,
+      copyX: item.copyX,
+      copyY: item.copyY,
       desktopImageUrl: previewSrc(studioSlot(item, 'desktopImage')),
       mobileImageUrl: previewSrc(studioSlot(item, 'mobileImage')),
       desktopVideoUrl: previewSrc(studioSlot(item, 'desktopVideo')),

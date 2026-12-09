@@ -77,7 +77,8 @@ export default function HeroStudioField({
   const policy = type !== 'legacy' ? studioPresets[type] : null;
   const mediaCount = policy ? items.filter((item) => item.role === policy.role).length : 0;
   const canAdd = policy && mediaCount < policy.max;
-  const needsBackground = type === 'parallax' && !items.some((item) => item.role === 'background');
+  const needsBackground = (type === 'parallax' || type === 'marquee') &&
+    !items.some((item) => item.role === 'background');
   const issue = type !== 'legacy' ? validateStudioItems(type, items) : null;
 
   useEffect(() => {
@@ -116,7 +117,7 @@ export default function HeroStudioField({
       focalX: 50,
       focalY: 50,
       ...(role === 'background' ? { extendSections: 2 } : {}),
-      ...(role === 'layer' ? { scrollStrength: [22, -18, 30][mediaCount] } : {}),
+      ...(role === 'layer' ? { scrollStrength: [22, -18, 30][mediaCount], copyX: 18, copyY: 72 } : {}),
     };
     updateItems(role === 'background' ? [item, ...items] : [...items, item]);
     setExpandedKey(key);
@@ -154,7 +155,7 @@ export default function HeroStudioField({
             <div className="min-w-0">
               <h3 className="font-semibold">{t('configuration')}</h3>
               <p className="mt-1 text-sm text-[var(--admin-text-muted)]">
-                {type === 'parallax' ? t('parallaxGuide') : policy.max > 1 ? t('collectionGuide', { max: policy.max }) : t('singleGuide')}
+                {type === 'parallax' ? t('parallaxGuide') : type === 'marquee' ? t('marqueeGuide') : policy.max > 1 ? t('collectionGuide', { max: policy.max }) : t('singleGuide')}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

@@ -90,7 +90,7 @@ export default function HeroStudioMediaFields({
   const t = useTranslations('admin.heroStudio');
   const fields = ['altFa', 'altEn', 'captionFa', 'captionEn'] as const;
   const showCampaignCopy = item.role === 'card' || item.role === 'slide';
-  const showCaption = showCampaignCopy || item.preset === 'split';
+  const showCaption = showCampaignCopy || item.preset === 'split' || item.role === 'layer';
   const video = item.preset === 'video';
   const showLink = item.role === 'main' || showCampaignCopy;
 
@@ -151,21 +151,40 @@ export default function HeroStudioMediaFields({
         </label>
       ))}
       {item.role === 'layer' ? (
-        <label className={fieldClass}>
-          <span className="flex items-center justify-between gap-2">
-            {t('scrollStrength')}
-            <output className="tabular-nums text-[var(--admin-text-muted)]">{item.scrollStrength ?? 0}%</output>
-          </span>
-          <input
-            type="range"
-            min={-100}
-            max={100}
-            dir="ltr"
-            className="w-full accent-primary"
-            value={item.scrollStrength ?? 0}
-            onChange={(event) => onChange({ ...item, scrollStrength: event.currentTarget.valueAsNumber })}
-          />
-        </label>
+        <>
+          {(['copyX', 'copyY'] as const).map((dimension) => (
+            <label key={dimension} className={fieldClass}>
+              <span className="flex items-center justify-between gap-2">
+                {t(dimension)}
+                <output className="tabular-nums text-[var(--admin-text-muted)]">{item[dimension] ?? 50}%</output>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                dir="ltr"
+                className="w-full accent-primary"
+                value={item[dimension] ?? 50}
+                onChange={(event) => onChange({ ...item, [dimension]: event.currentTarget.valueAsNumber })}
+              />
+            </label>
+          ))}
+          <label className={fieldClass}>
+            <span className="flex items-center justify-between gap-2">
+              {t('scrollStrength')}
+              <output className="tabular-nums text-[var(--admin-text-muted)]">{item.scrollStrength ?? 0}%</output>
+            </span>
+            <input
+              type="range"
+              min={-100}
+              max={100}
+              dir="ltr"
+              className="w-full accent-primary"
+              value={item.scrollStrength ?? 0}
+              onChange={(event) => onChange({ ...item, scrollStrength: event.currentTarget.valueAsNumber })}
+            />
+          </label>
+        </>
       ) : null}
       {item.role === 'background' ? (
         <label className={fieldClass}>

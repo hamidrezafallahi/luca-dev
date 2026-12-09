@@ -31,6 +31,8 @@ export type HeroMediaItem = {
   focalY?: number | null;
   scrollStrength?: number | null;
   extendSections?: number | null;
+  copyX?: number | null;
+  copyY?: number | null;
 };
 
 export type HeroSlideInput = {
@@ -76,6 +78,7 @@ export type HeroViewModel = {
   primary: HeroResolvedSlide;
   frames: HeroResolvedSlide[];
   layers: HeroMediaItem[];
+  background?: HeroMediaItem;
   extendSections: number;
   warning?: string;
 };
@@ -136,7 +139,7 @@ export function isUnsafeHref(url: string): boolean {
 }
 
 export function heroOverlaysHeader(type: HeroDisplayType | undefined): boolean {
-  return type === 'fullscreen' || type === 'video' || type === 'parallax' || type === 'carousel';
+  return Boolean(type);
 }
 
 export function toHeroHref(locale: string, url?: string | null): string | null {
@@ -199,6 +202,7 @@ export function resolveHeroView(
     .filter((item) => item.preset === requestedType && (item.desktopImageUrl || item.mobileImageUrl))
     .sort((a, b) => a.displayOrder - b.displayOrder || (a.id ?? 0) - (b.id ?? 0));
   const artwork = media.find((item) => item.role === (requestedType === 'parallax' ? 'background' : 'main'));
+  const background = media.find((item) => item.role === 'background');
   const layers = media.filter((item) => item.role === 'layer').slice(0, 3);
   const items = media.filter((item) => item.role === (requestedType === 'marquee' ? 'card' : 'slide')).slice(0, 10);
   const frames = items.length ? items.map((item, index): HeroResolvedSlide => ({
@@ -236,8 +240,8 @@ export function resolveHeroView(
   }
 
   return {
-    requestedType, renderType, primary: resolvedPrimary, frames, layers,
-    extendSections: artwork?.extendSections === 2 ? 2 : 3,
+    requestedType, renderType, primary: resolvedPrimary, frames, layers, background,
+    extendSections: background?.extendSections === 2 ? 2 : 3,
     warning,
   };
 }

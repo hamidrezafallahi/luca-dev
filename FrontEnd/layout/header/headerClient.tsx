@@ -11,22 +11,13 @@ import Link from 'next/link';
 
 import {
   IcPin,
-  IcSearch,
   IcUser,
 } from '@components/atoms/lucaIcons';
+import AdminDock from '@components/organisms/adminDock';
 import LangSwitcher from '@components/molecules/lang';
 
 import MobileMenu from './mobileMenu';
 import ShoppingCart from './shoppingCart';
-
-const NAV_KEYS = [
-  { href: 'products', labelKey: 'products' as const },
-  { href: 'categories', labelKey: 'categories' as const },
-  { href: 'brands', labelKey: 'brands' as const },
-  { href: 'discounts', labelKey: 'discounts' as const },
-  { href: 'blog', labelKey: 'blogs' as const },
-  { href: 'story', labelKey: 'story' as const },
-] as const;
 
 export type HeaderAnnouncement = {
   message: string;
@@ -109,9 +100,9 @@ export default function HeaderClient({ announcement = null, overlay = false }: H
           Mobile: the menu button always sits on the physical RIGHT edge (thumb side for
           right-handers) in both languages, and the account + cart pair sits tight against
           the left edge as its counterweight. */}
-      <div className="items-center grid grid-cols-[1fr_auto_1fr] px-1 md:px-10 xl:px-16 border-b md:border-b-0 h-[var(--store-nav-row-h)] store-nav-bar luca-line">
-        <div className="flex max-md:ltr:justify-end items-center gap-6 max-md:ltr:order-3 text-[13px]">
-          <div className="md:hidden flex">
+      <div className="items-center grid grid-cols-[1fr_auto_1fr] px-1 md:px-10 xl:px-16 border-b h-[var(--store-nav-row-h)] store-nav-bar luca-line">
+        <div className="flex max-md:ltr:justify-end items-center gap-4 md:gap-6 max-md:ltr:order-3 text-[13px]">
+          <div className="flex">
             <MobileMenu />
           </div>
           <Link
@@ -151,13 +142,7 @@ export default function HeaderClient({ announcement = null, overlay = false }: H
           <div className="hidden md:flex">
             <LangSwitcher />
           </div>
-          <Link
-            href={`/${locale}/products`}
-            aria-label={t('search')}
-            className="hidden md:inline-flex store-icon-btn"
-          >
-            <IcSearch />
-          </Link>
+          <AdminDock />
           <Link
             href={`/${locale}/register`}
             aria-label={t('register')}
@@ -169,17 +154,6 @@ export default function HeaderClient({ announcement = null, overlay = false }: H
         </div>
       </div>
 
-      {/* Navigation row */}
-      <nav
-        className="hidden md:flex justify-center items-center gap-[18px] lg:gap-9 border-b h-[var(--store-nav-links-h)] text-[13px] lg:text-sm luca-line"
-        aria-label={t('mainNav')}
-      >
-        {NAV_KEYS.map((item) => (
-          <Link key={item.href} href={`/${locale}/${item.href}`} className="store-nav-link">
-            {t(item.labelKey)}
-          </Link>
-        ))}
-      </nav>
     </header>
   );
 }

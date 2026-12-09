@@ -13,7 +13,7 @@ internal sealed record HeroMediaPatch(
 {
     public const int MaxImageBytes = 8 * 1024 * 1024;
     public const int MaxVideoBytes = 30 * 1024 * 1024;
-    private const int MaxFiles = (1 + 4 + 10 + 10 + 1) * 2 + 4;
+    private const int MaxFiles = (1 + 4 + 11 + 10 + 1) * 2 + 4;
     private const int MaxDraftCharacters = 100_000;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -52,7 +52,7 @@ internal sealed record HeroMediaPatch(
         {
             if (draft is null || !HeroDisplayTypeCodec.TryParse(draft.Preset, out var preset, out var provided) ||
                 !provided || preset == HeroDisplayType.Legacy || draft.Items is null ||
-                draft.Items.Length > HeroPresetMedia.MaxGalleryItems || presets.ContainsKey(preset))
+                draft.Items.Length > HeroPresetMedia.MaxGalleryItems + 1 || presets.ContainsKey(preset))
                 throw new DomainException("فهرست مدل‌های رسانهٔ هیرو معتبر نیست.");
 
             var items = new List<HeroMediaPatchItem>(draft.Items.Length);
@@ -64,7 +64,7 @@ internal sealed record HeroMediaPatch(
                     throw new DomainException("شناسهٔ رسانهٔ هیرو معتبر نیست یا تکرار شده است.");
 
                 HeroPresetMedia.ValidatePresentation(role, item.LinkUrl, item.FocalX, item.FocalY,
-                    item.ScrollStrength, item.ExtendSections);
+                    item.ScrollStrength, item.ExtendSections, item.CopyX, item.CopyY);
                 if (new[] { item.AltFa, item.AltEn, item.CaptionFa, item.CaptionEn }
                     .Any(text => text?.Trim().Length > HeroPresetMedia.MaxTextLength))
                     throw new DomainException($"متن رسانه حداکثر {HeroPresetMedia.MaxTextLength} کاراکتر است.");
@@ -139,6 +139,8 @@ internal sealed record HeroMediaItemDraft
     public int FocalY { get; init; } = 50;
     public int? ScrollStrength { get; init; }
     public int? ExtendSections { get; init; }
+    public int CopyX { get; init; } = 50;
+    public int CopyY { get; init; } = 50;
     public int? DesktopImageFile { get; init; }
     public int? MobileImageFile { get; init; }
     public int? DesktopVideoFile { get; init; }

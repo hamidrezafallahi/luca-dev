@@ -21,7 +21,9 @@ public sealed record HeroMediaItemDto(
     int FocalX,
     int FocalY,
     int? ScrollStrength,
-    int? ExtendSections)
+    int? ExtendSections,
+    int CopyX,
+    int CopyY)
 {
     internal static HeroMediaItemDto FromEntity(HeroPresetMedia media) => new(
         media.Id,
@@ -40,5 +42,7 @@ public sealed record HeroMediaItemDto(
         media.FocalX,
         media.FocalY,
         media.ScrollStrength,
-        media.ExtendSections);
+        media.ExtendSections,
+        media.CopyX,
+        media.CopyY);
 }

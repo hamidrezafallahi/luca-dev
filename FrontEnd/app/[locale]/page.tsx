@@ -25,7 +25,6 @@ import TheMostProducts
 import TrustSection from '@components/molecules/landing Elements/trustSection';
 import USPSection from '@components/molecules/landing Elements/uspSection';
 import JsonLd from '@components/molecules/storefront/JsonLd';
-import AdminDock from '@components/organisms/adminDock';
 import LandingHero from '@components/organisms/landingHero';
 import Footer from '@layout/footer';
 import Header from '@layout/header';
@@ -173,7 +172,7 @@ export default async function Home({ params }: Props) {
     <>
       <JsonLd data={[organizationLd, websiteLd]} />
       <div className={overlay
-        ? 'hero-home-overlay grid grid-cols-1 [--hero-header-inset:calc(var(--store-announce-h,0px)+var(--store-nav-row-h)+var(--store-nav-links-h))]'
+        ? 'hero-home-overlay grid grid-cols-1 [--hero-header-inset:calc(var(--store-announce-h,0px)+var(--store-nav-row-h))]'
         : 'hero-home-flow [&:has(.hero-v2)_[data-store-wordmark]]:[background:linear-gradient(#1d1d1b,#1d1d1b)_no-repeat_center/100%_74%]'
       }>
         <Header overlay={overlay} />
@@ -188,7 +187,6 @@ export default async function Home({ params }: Props) {
               <div key={key} className="contents">{sections[key]}</div>
             ))}
           </main>
-          <AdminDock />
           <Footer />
         </div>
       </div>

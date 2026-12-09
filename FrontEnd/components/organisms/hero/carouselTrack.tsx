@@ -16,13 +16,15 @@ type Props = {
   preview: boolean;
 };
 
-const chevron = 'hero-chevron size-[.55rem] border-r border-r-current border-t border-t-current';
+const chevron = 'hero-chevron size-[.45rem] border-r border-r-current border-t border-t-current';
+const AUTOPLAY_MS = 5500;
 
 export default function CarouselTrack({ children, previous, next, slidePicker, locale, count, preview }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const indexRef = useRef(0);
+  const pauseRef = useRef(false);
   const [index, setIndex] = useState(0);
   const rtl = locale === 'fa';
-  const number = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 });
 
   useEffect(() => {
     const track = trackRef.current;
@@ -30,6 +32,7 @@ export default function CarouselTrack({ children, previous, next, slidePicker, l
     const slides = Array.from(track.children) as HTMLElement[];
     function sync(active: number) {
       slides.forEach((slide, i) => { slide.inert = active !== i; });
+      indexRef.current = active;
       setIndex(active);
     }
     const observer = new IntersectionObserver((entries) => {
@@ -43,13 +46,39 @@ export default function CarouselTrack({ children, previous, next, slidePicker, l
 
   function go(nextIndex: number) {
     const track = trackRef.current;
-    const target = track?.children[Math.max(0, Math.min(count - 1, nextIndex))] as HTMLElement | undefined;
-    if (!track || !target) return;
+    if (!track || count < 1) return;
+    const wrapped = ((nextIndex % count) + count) % count;
+    const target = track.children[wrapped] as HTMLElement | undefined;
+    if (!target) return;
     const trackRect = track.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const left = rtl ? targetRect.right - trackRect.right : targetRect.left - trackRect.left;
     track.scrollTo({ left: track.scrollLeft + left, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
+
+  useEffect(() => {
+    if (preview || count < 2) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    if (reduced.matches) return;
+    const stage = trackRef.current?.parentElement;
+    const pause = () => { pauseRef.current = true; };
+    const resume = () => { pauseRef.current = false; };
+    stage?.addEventListener('pointerenter', pause);
+    stage?.addEventListener('pointerleave', resume);
+    stage?.addEventListener('focusin', pause);
+    stage?.addEventListener('focusout', resume);
+    const timer = window.setInterval(() => {
+      if (document.hidden || pauseRef.current || reduced.matches) return;
+      go(indexRef.current + 1);
+    }, AUTOPLAY_MS);
+    return () => {
+      window.clearInterval(timer);
+      stage?.removeEventListener('pointerenter', pause);
+      stage?.removeEventListener('pointerleave', resume);
+      stage?.removeEventListener('focusin', pause);
+      stage?.removeEventListener('focusout', resume);
+    };
+  }, [count, preview, rtl]);
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -67,8 +96,7 @@ export default function CarouselTrack({ children, previous, next, slidePicker, l
     <div
       className={cn(
         'hero-campaign-stage relative flex flex-1 bg-[color:var(--hero-media-base)]',
-        'after:pointer-events-none after:absolute after:inset-x-[var(--hero-gutter)] after:top-[calc(var(--hero-header-inset,0px)+.75rem)] after:bottom-[1.05rem] after:border after:border-[color:var(--hero-media-rule)]',
-        preview ? 'min-h-[17rem]' : 'min-h-[max(75svh,calc(var(--hero-header-inset,0px)+17rem))] max-md:min-h-[max(69svh,calc(var(--hero-header-inset,0px)+15rem))]',
+        preview ? 'min-h-[17rem]' : 'min-h-[max(100svh,calc(var(--hero-header-inset,0px)+17rem))] max-md:min-h-[max(100svh,calc(var(--hero-header-inset,0px)+15rem))]',
       )}
       onKeyDown={preview ? undefined : onKeyDown}
     >
@@ -76,26 +104,28 @@ export default function CarouselTrack({ children, previous, next, slidePicker, l
         {preview && Array.isArray(children) ? children[0] : children}
       </div>
       {count > 1 && !preview && (
-        <div className="hero-campaign-controls absolute bottom-[1.7rem] end-[calc(var(--hero-gutter)+.6rem)] z-[2] flex items-center bg-[rgb(20_22_23/84%)] text-[color:var(--hero-media-ink)]">
-          <button type="button" className={heroControl} onClick={() => go(index - 1)} disabled={index === 0} aria-label={previous}>
-            <span className={cn(chevron, 'hero-chevron-prev [rotate:-135deg] rtl:[rotate:45deg]')} aria-hidden />
-          </button>
-          <div className="hero-campaign-index grid px-2 text-center text-[.8125rem] tabular-nums">
-            <span dir="ltr" aria-live="polite" aria-atomic>{number.format(index + 1)} / {number.format(count)}</span>
-            <div className="hero-campaign-progress hidden md:flex" role="group" aria-label={slidePicker}>
-              {Array.from({ length: count }, (_, i) => (
-                <button
-                  key={i} type="button" onClick={() => go(i)}
-                  className="relative h-6 min-w-6 before:absolute before:inset-x-px before:inset-y-[40%] before:min-h-0.5 before:bg-[color:var(--hero-media-rule)] aria-[current=true]:before:bg-[color:var(--hero-media-ink)]"
-                  aria-current={index === i ? 'true' : undefined}
-                  aria-label={`${slidePicker} ${number.format(i + 1)}`}
-                />
-              ))}
-            </div>
+        <div className="hero-campaign-controls absolute inset-x-[var(--hero-gutter)] bottom-[1.35rem] z-[2] flex items-center justify-between gap-3">
+          <div className="hero-campaign-progress flex items-center gap-1.5" role="group" aria-label={slidePicker}>
+            {Array.from({ length: count }, (_, i) => (
+              <button
+                key={i} type="button" onClick={() => go(i)}
+                className={cn(
+                  'size-1.5 border border-store-border bg-[color-mix(in_srgb,var(--store-surface-solid)_55%,transparent)]',
+                  index === i && 'w-5 bg-primary border-primary',
+                )}
+                aria-current={index === i ? 'true' : undefined}
+                aria-label={`${slidePicker} ${i + 1}`}
+              />
+            ))}
           </div>
-          <button type="button" className={heroControl} onClick={() => go(index + 1)} disabled={index === count - 1} aria-label={next}>
-            <span className={cn(chevron, '[rotate:45deg] rtl:[rotate:-135deg]')} aria-hidden />
-          </button>
+          <div className="flex items-center gap-1">
+            <button type="button" className={heroControl} onClick={() => go(index - 1)} aria-label={previous}>
+              <span className={cn(chevron, 'hero-chevron-prev [rotate:-135deg] rtl:[rotate:45deg]')} aria-hidden />
+            </button>
+            <button type="button" className={heroControl} onClick={() => go(index + 1)} aria-label={next}>
+              <span className={cn(chevron, '[rotate:45deg] rtl:[rotate:-135deg]')} aria-hidden />
+            </button>
+          </div>
         </div>
       )}
     </div>

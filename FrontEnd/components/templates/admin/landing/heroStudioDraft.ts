@@ -99,6 +99,8 @@ export function studioMediaUploads(changes: HeroStudioChanges = {}) {
           focalY: item.focalY,
           scrollStrength: item.scrollStrength,
           extendSections: item.extendSections,
+          copyX: item.copyX,
+          copyY: item.copyY,
           ...media,
         };
       });

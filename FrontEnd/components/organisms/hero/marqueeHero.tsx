@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import { cn } from '@lib/utils';
+import { toMediaUrl } from '@utils/toMediaUrl';
 
 import EditorialCopy from './editorialCopy';
 import HeroImage from './heroImage';
@@ -19,17 +20,18 @@ const galleryGroup = 'hero-gallery-group flex w-max [align-items:start] gap-[var
 export default function MarqueeHero({ view, locale, labels, preview }: HeroPresetProps) {
   const fa = locale === 'fa';
   const primary = copyOf(view.primary, locale, labels);
+  const background = view.background;
   const cards = (clone: boolean) => view.frames.map((frame, i) => {
     const copy = copyOf(frame, locale, labels);
     const caption = localizedMedia(frame.artwork, locale).caption;
     const image = imageOf(frame, locale, copy.alt);
     const layout = cardLayouts[i % cardLayouts.length];
     const art = (
-      <figure className="hero-gallery-frame relative min-w-0 border border-store-border bg-store-surface p-[clamp(.25rem,1vw,.65rem)] group-hover/gallery-card:border-primary">
+      <figure className="hero-gallery-frame relative min-w-0 overflow-hidden rounded-[1.05rem] border border-store-border bg-store-surface shadow-[0_22px_48px_color-mix(in_srgb,var(--store-text)_18%,transparent)] group-hover/gallery-card:border-primary">
         <div className={cn('hero-gallery-art relative overflow-hidden bg-store-muted', layout.aspect)}>
           <HeroImage {...image} alt={clone ? '' : image.alt} priority={!preview && !clone && i === 0} preview={preview} sizes="(max-width: 767px) 68vw, (max-width: 1500px) 37vw, 540px" />
         </div>
-        {caption && <figcaption className="px-1 pt-[.65rem] pb-1 text-[.875rem] [overflow-wrap:anywhere]">{caption}</figcaption>}
+        {caption && <figcaption className="px-3 py-2 text-[.875rem] [overflow-wrap:anywhere]">{caption}</figcaption>}
       </figure>
     );
     return (
@@ -49,9 +51,22 @@ export default function MarqueeHero({ view, locale, labels, preview }: HeroPrese
   return (
     <section className={cn(
       heroSection,
-      'hero-gallery bg-store-muted pt-[clamp(2rem,7svh,6rem)] pb-[clamp(1.5rem,6svh,5rem)] text-store-text',
+      'hero-gallery bg-store-muted pt-[calc(var(--hero-header-inset,0px)+clamp(1.25rem,4svh,3.25rem))] pb-[clamp(1.5rem,6svh,5rem)] text-store-text',
       '[--hero-gallery-gap:clamp(.85rem,3vw,2.75rem)] rtl:[--hero-gallery-shift:33.333333%]',
     )} data-preview={preview?.viewport} aria-labelledby="home-hero-title">
+      {background ? (
+        <div className="absolute inset-0" aria-hidden>
+          <HeroImage
+            desktopSrc={toMediaUrl(background.desktopImageUrl || background.mobileImageUrl)}
+            mobileSrc={toMediaUrl(background.mobileImageUrl)}
+            alt=""
+            focalX={background.focalX}
+            focalY={background.focalY}
+            preview={preview}
+          />
+          <div className="absolute inset-0 bg-[color-mix(in_srgb,var(--store-surface)_62%,transparent)]" />
+        </div>
+      ) : null}
       <div className={cn('hero-gallery-foreword relative z-[1] mx-[var(--hero-gutter)] pb-7', !preview && 'max-md:pb-5')}>
         <EditorialCopy
           slide={view.primary} copy={primary} preview={Boolean(preview)}

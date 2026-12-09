@@ -22,12 +22,12 @@ export default function CarouselHero({ view, locale, labels, preview }: HeroPres
         <HeroImage {...imageOf(frame, locale, copy.alt)} priority={index === 0} preview={preview} />
         {caption && (
           <p className={cn(
-            'hero-campaign-caption absolute bottom-[1.7rem] start-[calc(var(--hero-gutter)+.6rem)] max-w-[min(calc(100%-var(--hero-gutter)*2-23rem),32rem)] bg-[rgb(20_22_23/84%)] px-[.7rem] py-[.45rem] text-[.875rem] text-[color:var(--hero-media-ink)] [overflow-wrap:anywhere]',
-            !preview && 'max-md:bottom-[4.8rem] max-md:max-w-[calc(100%-var(--hero-gutter)*2-1.2rem)]',
+            'hero-campaign-caption absolute bottom-[3.4rem] start-[var(--hero-gutter)] max-w-[min(calc(100%-var(--hero-gutter)*2-8rem),28rem)] bg-[color-mix(in_srgb,var(--store-surface-solid)_82%,transparent)] px-3 py-1.5 text-[.8125rem] text-store-text [overflow-wrap:anywhere]',
+            !preview && 'max-md:bottom-[3.6rem] max-md:max-w-[calc(100%-var(--hero-gutter)*2)]',
           )}>{caption}</p>
         )}
         {copy.overlayHref && !preview && (
-          <Link className={cn(heroControl, 'hero-slide-link absolute z-[1] end-[calc(var(--hero-gutter)+.6rem)] top-[calc(var(--hero-header-inset,0px)+1.35rem)]')} href={copy.overlayHref} aria-label={`${labels.heroLinkAria} · ${label}`}>
+          <Link className={cn(heroControl, 'hero-slide-link absolute z-[1] end-[var(--hero-gutter)] top-[calc(var(--hero-header-inset,0px)+1.1rem)]')} href={copy.overlayHref} aria-label={`${labels.heroLinkAria} · ${label}`}>
             <span aria-hidden className="hero-diagonal-arrow relative size-[.85rem] border-e border-e-current border-t border-t-current after:absolute after:end-[-.12rem] after:top-[.29rem] after:w-[1.05rem] after:border-t after:border-t-current after:[rotate:-45deg] rtl:after:[rotate:45deg]" />
           </Link>
         )}
