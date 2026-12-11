@@ -98,6 +98,13 @@ public sealed class ServiceIdentityMcpTests
         Assert.Equal(HttpStatusCode.OK, metadata.StatusCode);
         using var metadataJson = JsonDocument.Parse(await metadata.Content.ReadAsStringAsync());
         Assert.Equal(resource, metadataJson.RootElement.GetProperty("resource").GetString());
+        Assert.Equal("https://localhost/api/service-identity/", metadataJson.RootElement.GetProperty("authorization_servers")[0].GetString());
+        using var authorizationMetadata = await http.GetAsync("/.well-known/oauth-authorization-server/api/service-identity/");
+        Assert.Equal(HttpStatusCode.OK, authorizationMetadata.StatusCode);
+        using var authorizationJson = JsonDocument.Parse(await authorizationMetadata.Content.ReadAsStringAsync());
+        Assert.Equal("https://localhost/api/service-identity/", authorizationJson.RootElement.GetProperty("issuer").GetString());
+        Assert.Equal("https://localhost/api/service-identity/token", authorizationJson.RootElement.GetProperty("token_endpoint").GetString());
+        Assert.Contains("client_credentials", authorizationJson.RootElement.GetProperty("grant_types_supported").EnumerateArray().Select(x => x.GetString()));
         using var noToken = await Raw("/mcp/service", null);
         Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
         Assert.Contains("resource_metadata", string.Join(",", noToken.Headers.WwwAuthenticate));
@@ -139,8 +146,15 @@ public sealed class ServiceIdentityMcpTests
         using var writerHttp = app.GetTestClient();
         writerHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fullToken);
         await using var writeMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(resource), Name = "writer-test" }, writerHttp));
+        var listedTools = await writeMcp.ListToolsAsync();
         Assert.Equal(new[] { "content_health", "create_article_draft", "get_operation_status", "publish_article" },
-            (await writeMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+            listedTools.Select(t => t.Name).Order().ToArray());
+        // The published schema must expose only the typed request, never service dependencies.
+        var publishSchema = listedTools.Single(t => t.Name == "publish_article").ProtocolTool.InputSchema;
+        Assert.Equal("request", Assert.Single(publishSchema.GetProperty("properties").EnumerateObject()).Name);
+        var requestSchema = publishSchema.GetProperty("properties").GetProperty("request");
+        Assert.Contains("idempotency_key", requestSchema.GetRawText());
+        Assert.Contains("article_id", requestSchema.GetRawText());
         var draft = ArticleIntegrationTests.Draft(suffix);
         var draftArgs = new Dictionary<string, object?> { ["request"] = new { idempotency_key = "draft-" + suffix,
             input = JsonSerializer.SerializeToElement(draft, new JsonSerializerOptions(JsonSerializerDefaults.Web)) } };

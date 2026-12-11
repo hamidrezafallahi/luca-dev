@@ -1,12 +1,12 @@
 # T05.ARCH.2 — MCP-first content integration
-Date: 2026-12-11. Decision: accepted by owner; implementation not started. Supersedes the REST-first integration direction in T05.ARCH / ADR-037 for NEW T05 site article publishing, not the existing security controls or historical evidence. Both companion PR #4 remain draft. No production authorization.
+Date: 2026-12-11. Decision: accepted by owner; Luca ARCH.2A implementation registered, latest CI pending. [Frozen workload contract and evidence](T05-MCP-WORKLOAD-CONTRACT.md). Supersedes the REST-first integration direction in T05.ARCH / ADR-037 for NEW T05 site article publishing, not the existing security controls or historical evidence. Both companion PR #4 remain draft. No production authorization.
 
 ## Target architecture
 Studio ActionIntent -> human hash-bound approval -> trusted worker -> typed MCP connector (programmatic client, no LLM in the execution path) -> site-owned protected MCP tools -> existing MediatR Content capabilities -> site DB/audit. Luca keeps the public catalog-only MCP pilot at /mcp separate from a proposed authenticated workload MCP route /mcp/service on the same host/application; exact route/SDK configuration confirmed in T05.ARCH.2A. No publish tool on anonymous transport. Each future site owns its MCP implementation and domain policies; no centralized privileged gateway required. Generic connector is a reusable typed client and approved contract/profile mapping, not unrestricted tool invocation or arbitrary endpoint configuration. MCP discovery is not authorization, verification or permission to execute a write.
 
 Preserve ArticleCapabilityHandler, ArticleValidation, ArticleApprovalAuthority, ArticleIntegrationLink, existing migrations/ledger, strict HTML/quality, ownership, idempotency, external approval audit, and legacy activation denial. Preserve existing site UI/backend APIs, OAuth token/metadata endpoints and public catalog read path. Retire only /api/content/v2 integration REST transport (including temporary admin preview/approval routes after checking consumers and providing any required safe site-admin equivalent). No REST fallback for MCP intents or v1 downgrade. Existing unrelated CMS v1/Zernio/other providers remain untouched.
 
-## Contract proposal (freeze in A)
+## Contract proposal (frozen v1 in T05-MCP-WORKLOAD-CONTRACT.md; historical proposal below)
 Reuse content-article-v2 domain payload and receipt schema; distinct explicit MCP transport/profile version (candidate content-article-mcp-v1) to prevent silent transport changes. Strict structured input/output schemas, bounded JSON, explicit tool names; no arbitrary commands, caller-selected client ID, arbitrary media or CRUD.
 | Tool | Scope | Semantics |
 | --- | --- | --- |
