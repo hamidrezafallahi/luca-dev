@@ -139,7 +139,7 @@ public static class ServiceIdentityHosting
         {
             return Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
             {
-                [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidScope,
+                [OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.InvalidScope,
                 [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "An explicit permitted article scope is required."
             }), new[] { OpenIddictServerAspNetCoreDefaults.AuthenticationScheme });
         }

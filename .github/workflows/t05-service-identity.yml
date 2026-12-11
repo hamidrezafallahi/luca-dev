@@ -43,20 +43,23 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet restore BackEnd/OnlineShop.sln
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Build before EF tooling (show compiler diagnostics)
+        run: dotnet build BackEnd/OnlineShop.sln --no-restore --verbosity normal
       - name: Scaffold migration candidate if absent (review and commit before merge)
         run: |
           if [ ! -f BackEnd/Infrastructure/Migrations/ServiceIdentity/ServiceIdentityDbContextModelSnapshot.cs ]; then
-            dotnet ef migrations add InitialServiceIdentity --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations/ServiceIdentity
+            dotnet ef migrations add InitialServiceIdentity --no-build --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations/ServiceIdentity
           fi
+      - name: Build including generated migration
+        run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - name: Apply only the identity migration to disposable PostgreSQL
         run: |
-          dotnet ef migrations script --idempotent --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output service-identity.sql
-          dotnet ef database update --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+          dotnet ef migrations script --no-build --idempotent --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output service-identity.sql
+          dotnet ef database update --no-build --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - uses: actions/upload-artifact@v4
         with:
           name: t05-service-identity-migration-review
           path: |
             BackEnd/Infrastructure/Migrations/ServiceIdentity/
             service-identity.sql
-      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~CatalogApiKeyTests"
