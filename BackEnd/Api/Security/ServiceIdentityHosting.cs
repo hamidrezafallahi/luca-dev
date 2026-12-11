@@ -61,7 +61,7 @@ public static class ServiceIdentityHosting
                 options.SetConfigurationEndpointUris(new Uri(issuer, ".well-known/openid-configuration"));
                 options.SetJsonWebKeySetEndpointUris(new Uri(issuer, "jwks"));
                 options.AllowClientCredentialsFlow();
-                options.RegisterScopes(ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope);
+                options.RegisterScopes(ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope);
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(5));
 
                 if (environment.IsDevelopment())
@@ -98,6 +98,8 @@ public static class ServiceIdentityHosting
                 ServiceIdentityPolicies.ReadScope);
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.DraftPolicy,
                 ServiceIdentityPolicies.DraftScope);
+            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.PublishPolicy,
+                ServiceIdentityPolicies.PublishScope);
         });
         return true;
     }

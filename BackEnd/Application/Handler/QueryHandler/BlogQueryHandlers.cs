@@ -9,7 +9,8 @@ using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 public class BlogQueryHandler(
             IBlogRepository _repo,
-             IEntityConfigRepository _configRepo) :
+             IEntityConfigRepository _configRepo,
+             IHttpContextAccessor _accessor) :
         IRequestHandler<GetBlogsQuery, ServiceResult<ListDto<BlogDto>>>,
         IRequestHandler<GetBlogs4selectOptionQuery, ServiceResult<ListDto<SelectOptionDto>>>,
         IRequestHandler<GetBlogByIdQuery, ServiceResult<BlogDto?>>,
@@ -19,15 +20,19 @@ public class BlogQueryHandler(
 
 
 
+    private bool CanReadDrafts => _accessor.HttpContext?.User is { } user &&
+        user.Identity?.IsAuthenticated == true &&
+        (user.IsInRole("SuperAdmin") || user.IsInRole("Admin") || user.IsInRole("ContentEditor"));
+
     public async Task<ServiceResult<ListDto<BlogDto>>> Handle(GetBlogsQuery request, CancellationToken cancellationToken)
     {
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
  
         IQueryable<Blog> query;
-        var includeInactive = request.ByConfig == true
+        var includeInactive = CanReadDrafts && (request.ByConfig == true
             || !request.OnlyActives.HasValue
-            || request.OnlyActives == false;
+            || request.OnlyActives == false);
 
         if (request.Q is not null && request.Q.Length > 0)
         {
@@ -86,7 +91,7 @@ public class BlogQueryHandler(
         }).ToList();
         dynamic? config = null;
 
-        if (request.ByConfig == true)
+        if (CanReadDrafts && request.ByConfig == true)
         {
             config = await _configRepo.GetByEntityNameAsync("blogs");
         }
@@ -194,7 +199,8 @@ public class BlogQueryHandler(
     }
     public async Task<ServiceResult<BlogDto?>> Handle(GetBlogByIdQuery request, CancellationToken cancellationToken)
     {
-        var x =  _repo.Query(b => b.Id == request.Id).Include(x => x.Author)
+        var canReadDrafts = CanReadDrafts;
+        var x =  _repo.Query(b => b.Id == request.Id && (b.IsActive || canReadDrafts)).Include(x => x.Author)
                    .FirstOrDefault();
 
         if (x == null)
@@ -268,7 +274,7 @@ public class BlogQueryHandler(
     }
     public async Task<ServiceResult<IEnumerable<SlugDto>>> Handle(GetAllBlogsSlugsQuery request, CancellationToken cancellationToken)
     {
-        var query = request.IncludeInactive
+        var query = request.IncludeInactive && CanReadDrafts
             ? _repo.Query(b => !b.IsDeleted)
             : _repo.Query(b => b.IsActive && !b.IsDeleted);
 

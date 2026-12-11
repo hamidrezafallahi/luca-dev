@@ -125,7 +125,7 @@ public sealed class ServiceIdentityPostgresTests
         Assert.False(missing.IsSuccessStatusCode);
         using var ungranted = await Exchange(clientId, secret, ServiceIdentityPolicies.DraftScope);
         Assert.False(ungranted.IsSuccessStatusCode);
-        using var unknown = await Exchange(clientId, secret, "articles.publish");
+        using var unknown = await Exchange(clientId, secret, "articles.delete");
         Assert.False(unknown.IsSuccessStatusCode);
         using var omitted = await Exchange(clientId, secret, null);
         Assert.False(omitted.IsSuccessStatusCode);

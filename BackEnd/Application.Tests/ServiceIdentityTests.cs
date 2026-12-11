@@ -23,7 +23,7 @@ public class ServiceIdentityTests
     }
 
     [Theory]
-    [InlineData("articles.publish")]
+    [InlineData("articles.delete")]
     [InlineData("users.admin")]
     [InlineData("offline_access")]
     public void Descriptor_rejects_unimplemented_scopes(string scope)

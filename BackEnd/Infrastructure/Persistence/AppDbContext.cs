@@ -23,6 +23,7 @@ namespace OnlineShop.Infrastructure.Persistence
         public DbSet<CartItem> CartItems => Set<CartItem>();
         public DbSet<ProductImage> ProductImages => Set<ProductImage>();
         public DbSet<Blog> Blogs => Set<Blog>();
+        public DbSet<StudioArticleLink> StudioArticleLinks => Set<StudioArticleLink>();
         public DbSet<Role> Roles => Set<Role>();
         public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
         public DbSet<Tag> Tags => Set<Tag>();

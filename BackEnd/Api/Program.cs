@@ -249,7 +249,11 @@ public class Program
         app.MapHealthChecks("/health");
         app.MapControllers();
         if (serviceIdentityEnabled)
+        {
             app.MapServiceIdentityEndpoints();
+            if (app.Configuration.GetValue<bool>("StudioContent:Enabled"))
+                Api.Integrations.StudioContentEndpoints.Map(app);
+        }
         app.Run();
     }
 }
