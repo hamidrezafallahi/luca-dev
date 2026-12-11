@@ -17,7 +17,10 @@ public static class ArticleApprovalAuthority
     private static string N(long value) => value.ToString(CultureInfo.InvariantCulture);
     private static string Prefix(string client) => $"ContentIntegration:ApprovalAuthorities:{client}:";
 
+    // Keep an independent requirement even when operators remove/rotate the public key.
+    // Key loss must not silently downgrade a delegated client to site-admin approval.
     public static bool IsConfigured(IConfiguration config, string client) =>
+        config.GetValue<bool>($"ContentIntegration:RequiredDelegatedApprovalClients:{client}") ||
         config.GetSection(Prefix(client).TrimEnd(':')).Exists();
 
     public static string? Audience(IConfiguration config)

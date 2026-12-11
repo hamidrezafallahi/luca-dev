@@ -182,7 +182,11 @@ public sealed class ArticleIntegrationPostgresTests
         author.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "ContentEditor"), 0);
         author.ChangePassword("test-only-not-a-real-password-hash", 0);
         author.SetSlug("delegated-" + suffix, 0);
-        db.Users.Add(author);
+        var admin = User.Create("Delegated Admin", "delegated-admin-" + suffix + "@example.test", "09000000009", "");
+        admin.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "Admin"), 0);
+        admin.ChangePassword("test-only-not-a-real-password-hash", 0);
+        admin.SetSlug("delegated-admin-" + suffix, 0);
+        db.Users.AddRange(author, admin);
         await db.SaveChangesAsync();
         using var rsa = RSA.Create(2048);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -193,6 +197,7 @@ public sealed class ArticleIntegrationPostgresTests
             ["ContentIntegration:PublicBaseUrl"] = "https://example.test/",
             ["ServiceIdentity:Issuer"] = "https://api.example.test/api/service-identity/",
             ["ContentIntegration:Authors:studio-signed"] = author.Id.ToString(),
+            ["ContentIntegration:RequiredDelegatedApprovalClients:studio-signed"] = "true",
             ["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key",
             ["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
         }).Build();
@@ -221,6 +226,16 @@ public sealed class ArticleIntegrationPostgresTests
             Sign(approval with { DraftVersion = "1" }), Sign(approval with { KeyId = "unknown" }) })
             Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);
         var signed = Sign(approval);
+        // Removing the key during revocation must not enable human-approval fallback.
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = null;
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = null;
+        Assert.True(ArticleApprovalAuthority.IsConfigured(config, "studio-signed"));
+        Assert.Null(ArticleApprovalAuthority.KeyId(config, "studio-signed"));
+        Assert.Equal(403, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key";
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem();
         config["ContentIntegration:DelegatedApprovalEnabled"] = "false";
         Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
         config["ContentIntegration:DelegatedApprovalEnabled"] = "true";
