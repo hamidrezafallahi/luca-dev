@@ -33,6 +33,16 @@ public class ServiceIdentityTests
     }
 
     [Fact]
+    public void Publish_permission_requires_explicit_grant()
+    {
+        var descriptor = ServiceClientProvisioning.CreateDescriptor("studio-publish",
+            new string('x', 43), [ServiceIdentityPolicies.PublishScope]);
+        Assert.Contains(Permissions.Prefixes.Scope + ServiceIdentityPolicies.PublishScope, descriptor.Permissions);
+        Assert.DoesNotContain(Permissions.Prefixes.Scope + ServiceIdentityPolicies.DraftScope, descriptor.Permissions);
+        Assert.DoesNotContain(Permissions.Prefixes.Scope + ServiceIdentityPolicies.ReadScope, descriptor.Permissions);
+    }
+
+    [Fact]
     public void Descriptor_rejects_short_secrets_and_empty_scopes()
     {
         Assert.Throws<InvalidOperationException>(() => ServiceClientProvisioning.CreateDescriptor(

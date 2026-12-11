@@ -8,11 +8,15 @@ using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 public class BlogTagQueryHandler(IBlogTagRepository _repo,
-             IEntityConfigRepository _configRepo)
+             IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor)
         : IRequestHandler<GetAllBlogTagsQuery, ServiceResult<ListDto<BlogTagDto>>>,
         IRequestHandler<GetBlogTagByIdQuery, ServiceResult<BlogTagDto>>
  
 {
+    private bool CanReadDrafts => _accessor.HttpContext?.User is { } user &&
+        user.Identity?.IsAuthenticated == true &&
+        (user.IsInRole("SuperAdmin") || user.IsInRole("Admin") || user.IsInRole("ContentEditor"));
+
        public async Task<ServiceResult<ListDto<BlogTagDto>>> Handle(GetAllBlogTagsQuery request,CancellationToken cancellationToken)
         {
             int pageNumber = request.page ?? 1;
@@ -28,6 +32,7 @@ public class BlogTagQueryHandler(IBlogTagRepository _repo,
         {
             query = _repo.Query(b => b.IsActive).Include(x => x.Tag).Include(x=>x.Blog);
         }
+            if (!CanReadDrafts) query = query.Where(t => t.Blog.IsActive && !t.Blog.IsDeleted);
             int totalCount = await query.CountAsync(cancellationToken);
             var pagedEntity = await query.Where(pt => !pt.IsDeleted)
                 .Include(pt => pt.Tag)
@@ -43,7 +48,7 @@ public class BlogTagQueryHandler(IBlogTagRepository _repo,
                 TagName = x.Tag?.Name ?? string.Empty
             }).ToList();
             dynamic? config = null;
-            if (request.ByConfig == true)
+            if (CanReadDrafts && request.ByConfig == true)
             {
                 config = await _configRepo.GetByEntityNameAsync("BlogTags");
             }
@@ -60,10 +65,11 @@ public class BlogTagQueryHandler(IBlogTagRepository _repo,
         }
        public async Task<ServiceResult<BlogTagDto>> Handle(GetBlogTagByIdQuery request, CancellationToken cancellationToken)
         {
+            var canReadDrafts = CanReadDrafts;
             var BlogTag = await _repo
                 .Query()
                 .Include(pot => pot.Tag)
-                .FirstOrDefaultAsync(pot => pot.Id == request.Id, cancellationToken);
+                .FirstOrDefaultAsync(pot => pot.Id == request.Id && (canReadDrafts || (pot.Blog.IsActive && !pot.Blog.IsDeleted)), cancellationToken);
 
             if (BlogTag == null)
                 return ServiceResult<BlogTagDto>.Failed("برچسب مقالهٔ موردنظر پیدا نشد.");

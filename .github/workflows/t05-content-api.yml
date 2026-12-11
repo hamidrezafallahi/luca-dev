@@ -1,0 +1,78 @@
+# T05.1.2 only: disposable PostgreSQL; no deployment or production secrets.
+name: T05 Content API
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'BackEnd/Application/StudioContent/**'
+      - 'BackEnd/Domain/Entities/StudioArticleLink.cs'
+      - 'BackEnd/Infrastructure/Persistence/**'
+      - 'BackEnd/Infrastructure/Migrations/**'
+      - 'BackEnd/Api/Integrations/**'
+      - 'BackEnd/Api/Program.cs'
+      - 'BackEnd/Api/Security/ServiceIdentity*.cs'
+      - 'BackEnd/Application/Handler/QueryHandler/Blog*QueryHandler*.cs'
+      - 'BackEnd/Application.Tests/StudioContent*Tests.cs'
+      - '.github/workflows/t05-content-api.yml'
+permissions:
+  contents: read
+jobs:
+  article-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: t05_ci
+          POSTGRES_PASSWORD: t05-disposable-ci
+          POSTGRES_DB: studio_content_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U t05_ci -d studio_content_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      T05_CONTENT_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=studio_content_ci;Username=t05_ci;Password=t05-disposable-ci
+      Jwt__Key: t05-disposable-ci-signing-key-not-for-production-123456789012345678901234567890
+      Jwt__Issuer: t05-local
+      Jwt__Audience: t05-local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore BackEnd/OnlineShop.sln
+      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
+      - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Scaffold migration candidate if absent
+        run: |
+          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks.cs' >/dev/null; then
+            dotnet ef migrations add AddStudioArticleLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
+            touch t05-migration-not-committed
+          fi
+      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
+      - name: Generate SQL for review
+        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t05-content-migration-review
+          path: |
+            BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks*.cs
+            BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
+            t05-content-migration.sql
+          if-no-files-found: error
+      - name: Apply shop migrations only to disposable PostgreSQL
+        run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~StudioContentTests|FullyQualifiedName~StudioContentPostgresTests"
+      - name: Require migration files committed before merge
+        run: |
+          if [ -f t05-migration-not-committed ]; then
+            echo "Migration was generated as a CI artifact only. Review and commit it before merge."
+            exit 1
+          fi
+          git ls-files 'BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks.cs' | grep -q AddStudioArticleLinks

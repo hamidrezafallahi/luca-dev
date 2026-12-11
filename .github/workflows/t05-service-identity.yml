@@ -6,6 +6,8 @@ on:
     paths:
       - 'BackEnd/Api/Security/Service*.cs'
       - 'BackEnd/Api/Program.cs'
+      - 'BackEnd/Api/Integrations/**'
+      - 'BackEnd/Application/StudioContent/**'
       - 'BackEnd/Api/Api.csproj'
       - 'BackEnd/Application/Application.csproj'
       - 'BackEnd/Infrastructure/Infrastructure.csproj'
