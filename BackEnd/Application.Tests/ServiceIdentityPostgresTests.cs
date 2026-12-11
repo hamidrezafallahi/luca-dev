@@ -72,6 +72,7 @@ public sealed class ServiceIdentityPostgresTests
         app.MapServiceIdentityEndpoints();
         app.MapGet("/legacy-admin", () => "legacy").RequireAuthorization(new AuthorizeAttribute { Roles = "Admin" });
         app.MapGet("/draft-probe", () => "draft-scope").RequireAuthorization(ServiceIdentityPolicies.DraftPolicy);
+        app.MapGet("/publish-probe", () => "publish-scope").RequireAuthorization(ServiceIdentityPolicies.PublishPolicy);
         await app.StartAsync();
 
         using var http = app.GetTestClient();
@@ -125,7 +126,9 @@ public sealed class ServiceIdentityPostgresTests
         Assert.False(missing.IsSuccessStatusCode);
         using var ungranted = await Exchange(clientId, secret, ServiceIdentityPolicies.DraftScope);
         Assert.False(ungranted.IsSuccessStatusCode);
-        using var unknown = await Exchange(clientId, secret, "articles.publish");
+        using var deniedPublishGrant = await Exchange(clientId, secret, ServiceIdentityPolicies.PublishScope);
+        Assert.False(deniedPublishGrant.IsSuccessStatusCode);
+        using var unknown = await Exchange(clientId, secret, "articles.delete");
         Assert.False(unknown.IsSuccessStatusCode);
         using var omitted = await Exchange(clientId, secret, null);
         Assert.False(omitted.IsSuccessStatusCode);
@@ -133,6 +136,8 @@ public sealed class ServiceIdentityPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
         using var forbiddenDraft = await Get("/draft-probe", token);
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenDraft.StatusCode);
+        using var forbiddenPublish = await Get("/publish-probe", token);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenPublish.StatusCode);
         using var forbiddenLegacy = await Get("/legacy-admin", token);
         Assert.Equal(HttpStatusCode.Unauthorized, forbiddenLegacy.StatusCode);
 

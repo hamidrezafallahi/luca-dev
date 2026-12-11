@@ -11,10 +11,12 @@ public static class ServiceIdentityPolicies
     public const string Audience = "luca-content-api";
     public const string ReadScope = "articles.read";
     public const string DraftScope = "articles.draft.write";
+    public const string PublishScope = "articles.publish";
+    public const string PublishPolicy = "ServiceArticlesPublish";
     public const string ReadPolicy = "ServiceArticlesRead";
     public const string DraftPolicy = "ServiceArticlesDraftWrite";
 
-    public static bool IsKnownScope(string scope) => scope is ReadScope or DraftScope;
+    public static bool IsKnownScope(string scope) => scope is ReadScope or DraftScope or PublishScope;
 
     public static bool HasServiceScope(ClaimsPrincipal principal, string scope) =>
         principal.Identity?.IsAuthenticated == true &&

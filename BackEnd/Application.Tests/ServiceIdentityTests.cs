@@ -23,13 +23,23 @@ public class ServiceIdentityTests
     }
 
     [Theory]
-    [InlineData("articles.publish")]
+    [InlineData("articles.delete")]
     [InlineData("users.admin")]
     [InlineData("offline_access")]
     public void Descriptor_rejects_unimplemented_scopes(string scope)
     {
         Assert.Throws<InvalidOperationException>(() => ServiceClientProvisioning.CreateDescriptor(
             "studio-test", new string('x', 43), [scope]));
+    }
+
+    [Fact]
+    public void Publish_permission_requires_explicit_grant()
+    {
+        var descriptor = ServiceClientProvisioning.CreateDescriptor("studio-publish",
+            new string('x', 43), [ServiceIdentityPolicies.PublishScope]);
+        Assert.Contains(Permissions.Prefixes.Scope + ServiceIdentityPolicies.PublishScope, descriptor.Permissions);
+        Assert.DoesNotContain(Permissions.Prefixes.Scope + ServiceIdentityPolicies.DraftScope, descriptor.Permissions);
+        Assert.DoesNotContain(Permissions.Prefixes.Scope + ServiceIdentityPolicies.ReadScope, descriptor.Permissions);
     }
 
     [Fact]
