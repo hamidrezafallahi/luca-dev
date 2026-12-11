@@ -116,6 +116,8 @@ public class BlogsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden)
+            return StatusCode(403, result);
 
         return Ok(result);
     }

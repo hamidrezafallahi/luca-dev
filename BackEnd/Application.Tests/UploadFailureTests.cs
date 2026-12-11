@@ -526,7 +526,7 @@ public class UploadFailureTests
         new(table.Repository<ICategoryRepository>(), SignedIn(), uploader, table);
 
     private static BlogCommandHandler Blogs(Table<Blog> table, FakeUploader uploader) =>
-        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table);
+        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table, null!);
 
     private static SlideCommandHandler Slides(Table<Slide> table, FakeUploader uploader) =>
         new(

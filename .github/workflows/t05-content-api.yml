@@ -16,6 +16,9 @@ on:
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Security/ServiceIdentity*.cs'
       - 'BackEnd/Application/Handler/QueryHandler/Blog*QueryHandler*.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BlogCommandsHandler.cs'
+      - 'BackEnd/Api/Controllers/BlogsController.cs'
+      - 'BackEnd/Application.Tests/UploadFailureTests.cs'
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
       - '.github/workflows/t05-content-api.yml'
 permissions:
@@ -87,7 +90,7 @@ jobs:
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests"
       - name: Require reviewed committed delegated migration
         run: |
           if [ -f t05-approval-migration-not-committed ]; then

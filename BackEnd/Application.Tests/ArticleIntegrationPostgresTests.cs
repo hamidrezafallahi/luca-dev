@@ -1,4 +1,5 @@
 using Application.Queries;
+using Application.Commands;
 using Application.Capabilities.Catalog;
 using OnlineShop.Infrastructure.Repositories;
 using Application.Capabilities.Content;
@@ -96,6 +97,26 @@ public sealed class ArticleIntegrationPostgresTests
             [new Claim(ClaimTypes.Role, "Admin")], "legacy"));
         Assert.True((await blogQueries.Handle(new GetBlogByIdQuery { Id = id }, ct)).IsSuccess);
 
+        // The legacy endpoint's ContentEditor/Admin roles must not bypass integration approval.
+        var legacy = new BlogCommandHandler(new BlogRepository(db), null!, http, null!, null!,
+            new ArticleIntegrationStore(db));
+        foreach (var actor in new[] { author, admin })
+        {
+            http.HttpContext!.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString()),
+                 new Claim(ClaimTypes.Role, actor == author ? "ContentEditor" : "Admin")], "legacy"));
+            var denied = await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = true }, ct);
+            Assert.True(denied.IsForbidden);
+            Assert.False((await db.Blogs.SingleAsync(b => b.Id == id)).IsActive);
+        }
+        // Unlinked ordinary blogs keep their existing activation semantics.
+        var ordinary = ArticleValidation.ToBlog(ArticleValidation.NormalizeDraft(
+            ArticleIntegrationTests.Draft("ordinary-" + suffix)), author.Id);
+        db.Blogs.Add(ordinary);
+        await db.SaveChangesAsync();
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = ordinary.Id, IsActive = true }, ct)).IsSuccess);
+        Assert.True(ordinary.IsActive);
+
         var publish = new PublishArticleDraft("studio-a", "publish-1-" + suffix, id, revision);
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
@@ -140,8 +161,9 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.NotNull(audit.PublishedAt);
 
         // An external human unpublish is reported as changed, not a second successful publication.
-        blog.SetActive(false, admin.Id);
-        await db.SaveChangesAsync();
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = false }, ct)).IsSuccess);
+        Assert.False(blog.IsActive);
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = true }, ct)).IsForbidden);
         var changed = JsonSerializer.SerializeToElement((await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct)).Payload);
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
