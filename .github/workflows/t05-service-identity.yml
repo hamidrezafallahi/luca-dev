@@ -7,6 +7,7 @@ on:
       - 'BackEnd/Api/Security/Service*.cs'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Api.csproj'
+      - 'BackEnd/Application/Application.csproj'
       - 'BackEnd/Infrastructure/Infrastructure.csproj'
       - 'BackEnd/Infrastructure/Persistence/ServiceIdentityDbContext.cs'
       - 'BackEnd/Infrastructure/Migrations/ServiceIdentity/**'
@@ -41,7 +42,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet restore BackEnd/OnlineShop.sln
-      - run: dotnet tool install --global dotnet-ef --version 10.0.13
+      - run: dotnet tool install --global dotnet-ef --version 10.0.16
       - name: Scaffold migration candidate if absent (review and commit before merge)
         run: |
           if [ ! -f BackEnd/Infrastructure/Migrations/ServiceIdentity/ServiceIdentityDbContextModelSnapshot.cs ]; then

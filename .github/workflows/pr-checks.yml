@@ -22,4 +22,5 @@ jobs:
           cache: yarn
           cache-dependency-path: FrontEnd/yarn.lock
       - run: yarn install --frozen-lockfile
+      - run: npx --no-install next typegen
       - run: npx --no-install tsc --noEmit -p tsconfig.json

@@ -11,7 +11,7 @@ Status: **draft / validation blocked; do not merge yet**. First implementation s
 - Security caution: master push triggers production deployment; do not merge an unvalidated branch. Do not enable on production or reuse production connections/credentials in local tests.
 
 ## Local validation / handoff
-Prerequisites: .NET 10 SDK, matching dotnet-ef 10.0.13, disposable dedicated PostgreSQL database, local development HTTPS configured. Existing shop DB config required for full host and must point to a disposable local shop DB. No secrets in command history, commits or chat. Run from repo root:
+Prerequisites: .NET 10 SDK, matching dotnet-ef 10.0.16, disposable dedicated PostgreSQL database, local development HTTPS configured. Existing shop DB config required for full host and must point to a disposable local shop DB. No secrets in command history, commits or chat. Run from repo root:
 
 ```powershell
 dotnet restore BackEnd/OnlineShop.sln
@@ -40,3 +40,6 @@ Use actual local HTTPS URL with valid certificate, form POST token endpoint with
 
 ### Scoped CI / integration tests
 Set T05_TEST_CONNECTION only for the disposable, already migrated loopback database named service_identity_ci (not a shop DB). The new test is visibly skipped otherwise. Run the same filtered tests with FullyQualifiedName~ServiceIdentityPostgresTests included. The dedicated T05 PR workflow does not use deployment secrets, publish or deploy. Download its migration artifact, review and add the generated migration files on the branch; verify the subsequent CI run uses the committed files. No tests were run in this chat runtime.
+
+## CI follow-up (2026-12-11)
+Initial backend job 149837808210 failed at restore (NU1605: OpenIddict EF requires Relational >=10.0.15; explicit EF Core 10.0.13). Align EF Core/Design across Api, Application, Infrastructure and dotnet-ef at 10.0.16. Pin Microsoft.Bcl.Cryptography 10.0.16 to address GHSA-jhxf-6qff-p2jg observed during restore. Existing ImageSharp advisory GHSA-v76p-62qx-wwq2 requires separate reachability/licensing remediation; not suppressed here. Frontend job 149837808490 failed before feature-specific testing: clean checkout lacks next-env.d.ts; add Next.js 15.5 next typegen before tsc. Five story PNGs are tracked; two legacy MainLanding images (backGrandMainLanding.jpg and Rectangle.png) are absent from the tree. Type generation fixes missing declarations, not missing binary assets; no invented assets or visual changes. Verify actual frontend build/reachability of legacy component separately. Both jobs also emitted existing checkout cleanup gitlink warning; not the failing step. No test passes claimed, migration still pending. Sources: https://www.nuget.org/packages/OpenIddict.EntityFrameworkCore/7.10.1 ; https://github.com/advisories/GHSA-jhxf-6qff-p2jg ; https://nextjs.org/blog/next-15-5 .
