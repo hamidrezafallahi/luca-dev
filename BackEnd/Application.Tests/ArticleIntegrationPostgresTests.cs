@@ -26,6 +26,15 @@ public sealed class ArticleIntegrationPostgresFactAttribute : FactAttribute
     }
 }
 
+public sealed class ArticleIntegrationPostgresTheoryAttribute : TheoryAttribute
+{
+    public ArticleIntegrationPostgresTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")))
+            Skip = "T05_CONTENT_TEST_CONNECTION not supplied; disposable PostgreSQL test not run.";
+    }
+}
+
 public sealed class ArticleIntegrationPostgresTests
 {
     [ArticleIntegrationPostgresFact]
@@ -168,8 +177,10 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }
-    [ArticleIntegrationPostgresFact]
-    public async Task Delegated_approval_is_bound_to_client_revision_destination_and_one_publication()
+    [ArticleIntegrationPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delegated_approval_is_bound_to_client_revision_destination_and_one_publication(bool mcp)
     {
         var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
         var parsed = new NpgsqlConnectionStringBuilder(connection);
@@ -198,6 +209,7 @@ public sealed class ArticleIntegrationPostgresTests
             ["ServiceIdentity:Issuer"] = "https://api.example.test/api/service-identity/",
             ["ContentIntegration:Authors:studio-signed"] = author.Id.ToString(),
             ["ContentIntegration:RequiredDelegatedApprovalClients:studio-signed"] = "true",
+            ["ServiceIdentity:WorkloadMcpClients:studio-signed"] = mcp ? "true" : "false",
             ["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key",
             ["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
         }).Build();
@@ -216,12 +228,13 @@ public sealed class ArticleIntegrationPostgresTests
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var approval = new SignedArticleApproval("test-key", "approval-" + suffix, "owner-1", 1,
             receipt.GetProperty("draft_version").GetString(), now, now + 90, null);
-        SignedArticleApproval Sign(SignedArticleApproval a, string audience = "https://api.example.test", string? operation = null) =>
+        var expectedAudience = mcp ? "https://api.example.test/mcp/service" : "https://api.example.test";
+        SignedArticleApproval Sign(SignedArticleApproval a, string? audience = null, string? operation = null) =>
             a with { Signature = Convert.ToBase64String(rsa.SignData(
-                ArticleApprovalAuthority.Message(audience, link, operation ?? key, a), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+                ArticleApprovalAuthority.Message(audience ?? expectedAudience, link, operation ?? key, a), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
         var command = new PublishArticleDraft("studio-signed", key, id, rev);
         Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
-        foreach (var bad in new[] { Sign(approval, "https://other.example.test"), Sign(approval, operation: "publish-other"),
+        foreach (var bad in new[] { Sign(approval, "https://other.example.test"), Sign(approval, mcp ? "https://api.example.test" : "https://api.example.test/mcp/service"), Sign(approval, operation: "publish-other"),
             Sign(approval) with { ApproverId = "other" }, Sign(approval with { IssuedAt = now - 121, ExpiresAt = now - 1 }),
             Sign(approval with { DraftVersion = "1" }), Sign(approval with { KeyId = "unknown" }) })
             Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);

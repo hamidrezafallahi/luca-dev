@@ -15,6 +15,8 @@ on:
       - 'BackEnd/Infrastructure/Persistence/ServiceIdentityDbContext.cs'
       - 'BackEnd/Infrastructure/Migrations/ServiceIdentity/**'
       - 'BackEnd/Application.Tests/ServiceIdentity*Tests.cs'
+      - 'BackEnd/Application.Tests/AgentInterfaceTests.cs'
+      - 'BackEnd/Application.Tests/ArticleIntegrationTests.cs'
       - '.github/workflows/t05-service-identity.yml'
 permissions:
   contents: read
@@ -62,4 +64,4 @@ jobs:
           path: |
             BackEnd/Infrastructure/Migrations/ServiceIdentity/
             service-identity.sql
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~CatalogApiKeyTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~ServiceIdentityMcpTests|FullyQualifiedName~CatalogApiKeyTests"
