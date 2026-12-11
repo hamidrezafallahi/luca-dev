@@ -1,0 +1,56 @@
+using System.Text.Json.Serialization;
+using MediatR;
+using OnlineShop.Domain.Entities;
+
+namespace Application.Capabilities.Content;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ArticleLocalized(
+    string? Title, string? Intro, string? Body, string? Conclusion,
+    string? Excerpt,
+    [property: JsonPropertyName("meta_description")] string? MetaDescription,
+    [property: JsonPropertyName("meta_keywords")] string? MetaKeywords);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ArticleTranslations(ArticleLocalized? Fa, ArticleLocalized? En);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ArticleDraftInput(
+    string? Protocol, string? Status, string? Slug,
+    [property: JsonPropertyName("content_id")] string? ContentId, int Revision,
+    [property: JsonPropertyName("intent_id")] string? IntentId,
+    [property: JsonPropertyName("content_hash")] string? ContentHash,
+    ArticleTranslations? Translations);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ArticleRevisionInput(
+    int Revision,
+    [property: JsonPropertyName("content_hash")] string? ContentHash,
+    [property: JsonPropertyName("snapshot_hash")] string? SnapshotHash,
+    [property: JsonPropertyName("intent_id")] string? IntentId,
+    [property: JsonPropertyName("client_id")] string? ClientId);
+
+public sealed record ArticleOutcome(int StatusCode, object Payload)
+{
+    public static ArticleOutcome Error(int status, string code) => new(status, new { error = code });
+    public static ArticleOutcome Ok(object data) => new(200, data);
+}
+
+public sealed record CreateArticleDraft(string ClientId, string Key, ArticleDraftInput Input) : IRequest<ArticleOutcome>;
+public sealed record PublishArticleDraft(string ClientId, string Key, int BlogId, ArticleRevisionInput Input) : IRequest<ArticleOutcome>;
+public sealed record ApproveArticleDraft(int AdminId, int BlogId, ArticleRevisionInput Input) : IRequest<ArticleOutcome>;
+public sealed record GetArticleIntegrationHealth(string ClientId, string[] Scopes) : IRequest<ArticleOutcome>;
+public sealed record PreviewArticleDraft(int AdminId, int BlogId) : IRequest<ArticleOutcome>;
+public sealed record GetArticleOperation(string ClientId, string Key) : IRequest<ArticleOutcome>;
+
+public interface IArticleIntegrationStore
+{
+    IQueryable<Blog> Blogs { get; }
+    IQueryable<User> Users { get; }
+    IQueryable<BlogTag> BlogTags { get; }
+    IQueryable<ArticleIntegrationLink> Links { get; }
+    void Add(Blog blog);
+    void Add(ArticleIntegrationLink link);
+    Task SaveAsync(CancellationToken ct);
+    Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct);
+}

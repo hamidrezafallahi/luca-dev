@@ -1,5 +1,5 @@
 using System.Data;
-using Application.StudioContent;
+using Application.Capabilities.Content;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OnlineShop.Domain.Common;
@@ -7,17 +7,17 @@ using OnlineShop.Domain.Entities;
 
 namespace OnlineShop.Infrastructure.Persistence;
 
-public sealed class StudioArticleStore(AppDbContext db) : IStudioArticleStore
+public sealed class ArticleIntegrationStore(AppDbContext db) : IArticleIntegrationStore
 {
     public IQueryable<Blog> Blogs => db.Blogs;
     public IQueryable<User> Users => db.Users;
     public IQueryable<BlogTag> BlogTags => db.BlogTags;
-    public IQueryable<StudioArticleLink> Links => db.StudioArticleLinks;
+    public IQueryable<ArticleIntegrationLink> Links => db.ArticleIntegrationLinks;
     public void Add(Blog blog) => db.Blogs.Add(blog);
-    public void Add(StudioArticleLink link) => db.StudioArticleLinks.Add(link);
+    public void Add(ArticleIntegrationLink link) => db.ArticleIntegrationLinks.Add(link);
     public async Task SaveAsync(CancellationToken ct) => await db.SaveChangesAsync(ct);
 
-    public async Task<StudioOutcome> WriteAsync(Func<Task<StudioOutcome>> operation, CancellationToken ct)
+    public async Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct)
     {
         // Blog and receipt share the same transaction. PostgreSQL serializable isolation detects
         // conflicting concurrent writes, including legacy human edits. Never blindly replay a write.
@@ -34,7 +34,7 @@ public sealed class StudioArticleStore(AppDbContext db) : IStudioArticleStore
         {
             await tx.RollbackAsync(CancellationToken.None);
             db.ChangeTracker.Clear();
-            return StudioOutcome.Error(409, "concurrent_conflict_reconcile");
+            return ArticleOutcome.Error(409, "concurrent_conflict_reconcile");
         }
     }
 }

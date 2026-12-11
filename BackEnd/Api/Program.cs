@@ -180,6 +180,7 @@ public class Program
                 policy.RequireRole("SuperAdmin", "Admin", "ContentEditor");
             });
         });
+        var agentMcpEnabled = global::Api.AgentInterface.AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment);
         var serviceIdentityEnabled = builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment);
         var allowedOrigins = builder.Configuration
             .GetSection("Cors:AllowedOrigins")
@@ -207,6 +208,7 @@ public class Program
         if (ServiceIdentityHosting.TryRunProvisioningAsync(app).GetAwaiter().GetResult())
             return;
         app.UseForwardedHeaders();
+        if (agentMcpEnabled) global::Api.AgentInterface.AgentInterfaceHosting.UseTransportGuard(app);
 
         var swaggerEnabled = app.Environment.IsDevelopment() ||
             builder.Configuration.GetValue<bool>("Swagger:Enabled");
@@ -248,11 +250,12 @@ public class Program
         }
         app.MapHealthChecks("/health");
         app.MapControllers();
+        if (agentMcpEnabled) global::Api.AgentInterface.AgentInterfaceHosting.MapPilot(app);
         if (serviceIdentityEnabled)
         {
             app.MapServiceIdentityEndpoints();
-            if (app.Configuration.GetValue<bool>("StudioContent:Enabled"))
-                Api.Integrations.StudioContentEndpoints.Map(app);
+            if (app.Configuration.GetValue<bool>("ContentIntegration:Enabled"))
+                Api.Integrations.ContentIntegrationEndpoints.Map(app);
         }
         app.Run();
     }

@@ -1,15 +1,15 @@
-using Application.StudioContent;
+using Application.Capabilities.Content;
 using OnlineShop.Domain.Entities;
 using Xunit;
-using static Application.StudioContent.StudioContentValidation;
+using static Application.Capabilities.Content.ArticleValidation;
 
 namespace Application.Tests;
 
-public sealed class StudioContentTests
+public sealed class ArticleIntegrationTests
 {
-    internal static StudioDraftInput Draft(string suffix) => new(Protocol, "draft", "studio-" + suffix,
+    internal static ArticleDraftInput Draft(string suffix) => new(Protocol, "draft", "studio-" + suffix,
         "content-" + suffix, 1, "intent-" + suffix, new string('a', 64),
-        new StudioTranslations(new StudioLocalized("عنوان آزمایشی", new string('i', 90),
+        new ArticleTranslations(new ArticleLocalized("عنوان آزمایشی", new string('i', 90),
             "<h2>FAQ</h2><p>" + new string('b', 600) + "</p><p><a href=\"/products/example\">link</a></p>",
             new string('c', 70), "excerpt", new string('d', 90), "a,b,c"), null));
 
@@ -56,7 +56,7 @@ public sealed class StudioContentTests
     public void Approval_expires_and_is_one_use()
     {
         var now = DateTime.UtcNow;
-        var link = StudioArticleLink.Create("client", "content", 1, "intent",
+        var link = ArticleIntegrationLink.Create("client", "content", 1, "intent",
             new string('a', 64), new string('b', 64), new string('c', 64), "draft-1", 42, now);
         Assert.False(link.CanPublish(now));
         link.Approve(7, now, now);

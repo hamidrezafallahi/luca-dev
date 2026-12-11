@@ -4,15 +4,19 @@ on:
   pull_request:
     branches: [master]
     paths:
-      - 'BackEnd/Application/StudioContent/**'
-      - 'BackEnd/Domain/Entities/StudioArticleLink.cs'
+      - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Domain/Entities/ArticleIntegrationLink.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'
       - 'BackEnd/Api/Integrations/**'
+      - 'BackEnd/Api/AgentInterface/**'
+      - 'BackEnd/Application/Capabilities/Catalog/**'
+      - 'BackEnd/Application.Tests/AgentInterfaceTests.cs'
+      - 'BackEnd/Api/Api.csproj'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Security/ServiceIdentity*.cs'
       - 'BackEnd/Application/Handler/QueryHandler/Blog*QueryHandler*.cs'
-      - 'BackEnd/Application.Tests/StudioContent*Tests.cs'
+      - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
       - '.github/workflows/t05-content-api.yml'
 permissions:
   contents: read
@@ -51,8 +55,8 @@ jobs:
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
       - name: Scaffold migration candidate if absent
         run: |
-          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks.cs' >/dev/null; then
-            dotnet ef migrations add AddStudioArticleLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
+          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks.cs' >/dev/null; then
+            dotnet ef migrations add AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
             touch t05-migration-not-committed
           fi
       - run: dotnet build BackEnd/OnlineShop.sln --no-restore
@@ -62,17 +66,17 @@ jobs:
         with:
           name: t05-content-migration-review
           path: |
-            BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks*.cs
+            BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
             t05-content-migration.sql
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~StudioContentTests|FullyQualifiedName~StudioContentPostgresTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests"
       - name: Require migration files committed before merge
         run: |
           if [ -f t05-migration-not-committed ]; then
             echo "Migration was generated as a CI artifact only. Review and commit it before merge."
             exit 1
           fi
-          git ls-files 'BackEnd/Infrastructure/Migrations/*_AddStudioArticleLinks.cs' | grep -q AddStudioArticleLinks
+          git ls-files 'BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks.cs' | grep -q AddArticleIntegrationLinks

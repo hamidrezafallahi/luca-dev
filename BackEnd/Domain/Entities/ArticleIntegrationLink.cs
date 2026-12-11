@@ -2,9 +2,9 @@ namespace OnlineShop.Domain.Entities;
 
 /// <summary>Permanent client ownership, immutable imported revision, approval and operation receipt.
 /// Legacy Blog audit actor 0 means system; the real service actor is ClientId here.</summary>
-public sealed class StudioArticleLink
+public sealed class ArticleIntegrationLink
 {
-    private StudioArticleLink() { }
+    private ArticleIntegrationLink() { }
     public int Id { get; private set; }
     public string ClientId { get; private set; } = null!;
     public string ExternalId { get; private set; } = null!;
@@ -24,7 +24,7 @@ public sealed class StudioArticleLink
     public string? PublishKey { get; private set; }
     public DateTime? PublishedAt { get; private set; }
 
-    public static StudioArticleLink Create(string clientId, string externalId, int revision,
+    public static ArticleIntegrationLink Create(string clientId, string externalId, int revision,
         string intentId, string contentHash, string snapshotHash, string requestHash,
         string draftKey, int blogId, DateTime now) => new()
     {

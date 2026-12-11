@@ -6,13 +6,13 @@ using System.Xml.Linq;
 using Application.Dtos;
 using OnlineShop.Domain.Entities;
 
-namespace Application.StudioContent;
+namespace Application.Capabilities.Content;
 
 /// <summary>Strict XML-compatible HTML subset, rejected rather than silently sanitized.
 /// The storefront renders these fields as HTML. No script, event handlers, remote URLs or arbitrary attributes.</summary>
-public static partial class StudioContentValidation
+public static partial class ArticleValidation
 {
-    public const string Protocol = "studio-article-v2";
+    public const string Protocol = "content-article-v2";
     private static readonly HashSet<string> Tags = new(StringComparer.Ordinal)
     { "p", "h2", "h3", "h4", "ul", "ol", "li", "strong", "em", "b", "i", "blockquote", "br", "a" };
 
@@ -71,12 +71,12 @@ public static partial class StudioContentValidation
         return s;
     }
 
-    private static StudioLocalized Normalize(StudioLocalized? value) => new(
+    private static ArticleLocalized Normalize(ArticleLocalized? value) => new(
         Plain(value?.Title, 200), StrictHtml(value?.Intro, 1000), StrictHtml(value?.Body, 60000),
         StrictHtml(value?.Conclusion, 2000), Plain(value?.Excerpt, 160),
         Plain(value?.MetaDescription, 160), Plain(value?.MetaKeywords, 250));
 
-    public static StudioDraftInput NormalizeDraft(StudioDraftInput input)
+    public static ArticleDraftInput NormalizeDraft(ArticleDraftInput input)
     {
         if (input.Protocol != Protocol || input.Status != "draft" || input.Revision <= 0 ||
             !Identifier(input.ContentId) || !Identifier(input.IntentId) || !Hash(input.ContentHash) ||
@@ -87,10 +87,10 @@ public static partial class StudioContentValidation
         var en = input.Translations.En is null ? null : Normalize(input.Translations.En);
         if (string.IsNullOrEmpty(fa.Title) || (en is not null && (string.IsNullOrEmpty(en.Title) || string.IsNullOrEmpty(en.Body))))
             throw new ArgumentException("Missing locale title or body.");
-        return input with { Translations = new StudioTranslations(fa, en) };
+        return input with { Translations = new ArticleTranslations(fa, en) };
     }
 
-    public static Blog ToBlog(StudioDraftInput input, int author)
+    public static Blog ToBlog(ArticleDraftInput input, int author)
     {
         var fa = input.Translations!.Fa!;
         var en = input.Translations.En;
@@ -108,7 +108,7 @@ public static partial class StudioContentValidation
         b.Slug, b.AuthorId, b.ThumbnailFile
     });
 
-    public static bool Matches(StudioArticleLink link, StudioRevisionInput input) =>
+    public static bool Matches(ArticleIntegrationLink link, ArticleRevisionInput input) =>
         input.Revision == link.Revision && input.ContentHash == link.ContentHash &&
         input.SnapshotHash == link.SnapshotHash && input.IntentId == link.IntentId && input.ClientId == link.ClientId;
 

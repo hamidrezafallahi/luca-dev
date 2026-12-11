@@ -1,5 +1,5 @@
 using Application.Queries;
-using Application.StudioContent;
+using Application.Capabilities.Content;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -13,18 +13,18 @@ using Xunit;
 
 namespace Application.Tests;
 
-public sealed class StudioContentPostgresFactAttribute : FactAttribute
+public sealed class ArticleIntegrationPostgresFactAttribute : FactAttribute
 {
-    public StudioContentPostgresFactAttribute()
+    public ArticleIntegrationPostgresFactAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")))
             Skip = "T05_CONTENT_TEST_CONNECTION not supplied; disposable PostgreSQL test not run.";
     }
 }
 
-public sealed class StudioContentPostgresTests
+public sealed class ArticleIntegrationPostgresTests
 {
-    [StudioContentPostgresFact]
+    [ArticleIntegrationPostgresFact]
     public async Task Draft_approval_publish_and_reconciliation_are_owned_and_atomic()
     {
         var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
@@ -48,18 +48,18 @@ public sealed class StudioContentPostgresTests
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["StudioContent:Enabled"] = "true",
-            ["StudioContent:PublishEnabled"] = "true",
-            ["StudioContent:PublicBaseUrl"] = "https://example.test/",
-            ["StudioContent:Authors:studio-a"] = author.Id.ToString(),
-            ["StudioContent:Authors:studio-b"] = author.Id.ToString()
+            ["ContentIntegration:Enabled"] = "true",
+            ["ContentIntegration:PublishEnabled"] = "true",
+            ["ContentIntegration:PublicBaseUrl"] = "https://example.test/",
+            ["ContentIntegration:Authors:studio-a"] = author.Id.ToString(),
+            ["ContentIntegration:Authors:studio-b"] = author.Id.ToString()
         }).Build();
 
-        var input = StudioContentTests.Draft(suffix);
-        StudioContentHandler Handler(AppDbContext context) => new(new StudioArticleStore(context),
+        var input = ArticleIntegrationTests.Draft(suffix);
+        ArticleCapabilityHandler Handler(AppDbContext context) => new(new ArticleIntegrationStore(context),
             new BlogContentQualityService(new BlogRepository(context)), config);
         var handler = Handler(db);
-        var command = new CreateStudioDraft("studio-a", "draft-1-" + suffix, input);
+        var command = new CreateArticleDraft("studio-a", "draft-1-" + suffix, input);
         var ct = CancellationToken.None;
 
         // Two independent contexts race on exactly the same idempotency key.
@@ -72,7 +72,7 @@ public sealed class StudioContentPostgresTests
         Assert.Equal(200, replay.StatusCode);
         var receipt = JsonSerializer.SerializeToElement(replay.Payload);
         var id = int.Parse(receipt.GetProperty("id").GetString()!);
-        var revision = new StudioRevisionInput(input.Revision, input.ContentHash,
+        var revision = new ArticleRevisionInput(input.Revision, input.ContentHash,
             receipt.GetProperty("snapshot_hash").GetString(), input.IntentId, "studio-a");
         Assert.Equal("draft", receipt.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, receipt.GetProperty("url").ValueKind);
@@ -93,17 +93,17 @@ public sealed class StudioContentPostgresTests
             [new Claim(ClaimTypes.Role, "Admin")], "legacy"));
         Assert.True((await blogQueries.Handle(new GetBlogByIdQuery { Id = id }, ct)).IsSuccess);
 
-        var publish = new PublishStudioDraft("studio-a", "publish-1-" + suffix, id, revision);
-        Assert.Equal(404, (await handler.Handle(new GetStudioOperation("studio-b", command.Key), ct)).StatusCode);
+        var publish = new PublishArticleDraft("studio-a", "publish-1-" + suffix, id, revision);
+        Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
         Assert.Equal(403, (await handler.Handle(publish, ct)).StatusCode);
-        Assert.Equal(403, (await handler.Handle(new PreviewStudioDraft(author.Id, id), ct)).StatusCode);
-        var preview = await handler.Handle(new PreviewStudioDraft(admin.Id, id), ct);
+        Assert.Equal(403, (await handler.Handle(new PreviewArticleDraft(author.Id, id), ct)).StatusCode);
+        var preview = await handler.Handle(new PreviewArticleDraft(admin.Id, id), ct);
         Assert.Equal(200, preview.StatusCode);
         Assert.Equal("studio-a", JsonSerializer.SerializeToElement(preview.Payload).GetProperty("receipt").GetProperty("client_id").GetString());
-        Assert.Equal(403, (await handler.Handle(new ApproveStudioDraft(author.Id, id, revision), ct)).StatusCode);
-        Assert.Equal(409, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision with { SnapshotHash = "wrong" }), ct)).StatusCode);
-        Assert.Equal(200, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision), ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(new ApproveArticleDraft(author.Id, id, revision), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, revision with { SnapshotHash = "wrong" }), ct)).StatusCode);
+        Assert.Equal(200, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, revision), ct)).StatusCode);
 
         // Changing the article after approval blocks publication, even with the original approval hash.
         var blog = await db.Blogs.SingleAsync(b => b.Id == id);
@@ -117,10 +117,10 @@ public sealed class StudioContentPostgresTests
 
         // Restoring the original text still requires fresh approval because the edit timestamp changed.
         Assert.Equal(409, (await handler.Handle(publish, ct)).StatusCode);
-        Assert.Equal(200, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision), ct)).StatusCode);
-        config["StudioContent:PublishEnabled"] = "false";
+        Assert.Equal(200, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, revision), ct)).StatusCode);
+        config["ContentIntegration:PublishEnabled"] = "false";
         Assert.Equal(403, (await handler.Handle(publish, ct)).StatusCode);
-        config["StudioContent:PublishEnabled"] = "true";
+        config["ContentIntegration:PublishEnabled"] = "true";
         var published = await handler.Handle(publish, ct);
         Assert.Equal(200, published.StatusCode);
         var live = JsonSerializer.SerializeToElement(published.Payload);
@@ -128,10 +128,10 @@ public sealed class StudioContentPostgresTests
         Assert.Equal("https://example.test/fa/blog/" + input.Slug, live.GetProperty("url").GetString());
         Assert.Equal(200, (await handler.Handle(publish, ct)).StatusCode);
         Assert.Equal(409, (await handler.Handle(publish with { Key = "publish-other-" + suffix }, ct)).StatusCode);
-        var op = await handler.Handle(new GetStudioOperation("studio-a", publish.Key), ct);
+        var op = await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct);
         Assert.Equal("published", JsonSerializer.SerializeToElement(op.Payload).GetProperty("status").GetString());
-        Assert.Equal(404, (await handler.Handle(new GetStudioOperation("studio-b", publish.Key), ct)).StatusCode);
-        var audit = await db.StudioArticleLinks.SingleAsync(x => x.BlogId == id);
+        Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", publish.Key), ct)).StatusCode);
+        var audit = await db.ArticleIntegrationLinks.SingleAsync(x => x.BlogId == id);
         Assert.Equal("studio-a", audit.ClientId);
         Assert.Equal(admin.Id, audit.ApprovedBy);
         Assert.NotNull(audit.PublishedAt);
@@ -139,7 +139,7 @@ public sealed class StudioContentPostgresTests
         // An external human unpublish is reported as changed, not a second successful publication.
         blog.SetActive(false, admin.Id);
         await db.SaveChangesAsync();
-        var changed = JsonSerializer.SerializeToElement((await handler.Handle(new GetStudioOperation("studio-a", publish.Key), ct)).Payload);
+        var changed = JsonSerializer.SerializeToElement((await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct)).Payload);
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }

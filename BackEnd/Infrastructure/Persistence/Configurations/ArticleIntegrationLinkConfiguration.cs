@@ -4,11 +4,11 @@ using OnlineShop.Domain.Entities;
 
 namespace OnlineShop.Infrastructure.Persistence.Configurations;
 
-public sealed class StudioArticleLinkConfiguration : IEntityTypeConfiguration<StudioArticleLink>
+public sealed class ArticleIntegrationLinkConfiguration : IEntityTypeConfiguration<ArticleIntegrationLink>
 {
-    public void Configure(EntityTypeBuilder<StudioArticleLink> b)
+    public void Configure(EntityTypeBuilder<ArticleIntegrationLink> b)
     {
-        b.ToTable("StudioArticleLinks");
+        b.ToTable("ArticleIntegrationLinks");
         b.HasKey(x => x.Id);
         b.Property(x => x.ClientId).HasMaxLength(64).IsRequired();
         b.Property(x => x.ExternalId).HasMaxLength(128).IsRequired();
@@ -22,7 +22,7 @@ public sealed class StudioArticleLinkConfiguration : IEntityTypeConfiguration<St
         b.HasIndex(x => new { x.ClientId, x.DraftKey }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.PublishKey }).IsUnique();
         b.HasIndex(x => x.BlogId).IsUnique();
-        b.HasOne(x => x.Blog).WithOne().HasForeignKey<StudioArticleLink>(x => x.BlogId)
+        b.HasOne(x => x.Blog).WithOne().HasForeignKey<ArticleIntegrationLink>(x => x.BlogId)
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

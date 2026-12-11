@@ -49,7 +49,7 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
             services.AddScoped<IJwtService, JwtService>();
             services.AddScoped<IBlogRepository, BlogRepository>();
-            services.AddScoped<Application.StudioContent.IStudioArticleStore, OnlineShop.Infrastructure.Persistence.StudioArticleStore>();
+            services.AddScoped<global::Application.Capabilities.Content.IArticleIntegrationStore, global::OnlineShop.Infrastructure.Persistence.ArticleIntegrationStore>();
             services.AddScoped<IBrandRepository, BrandRepository>();
             services.AddScoped<ICartItemRepository, CartItemRepository>();
             services.AddScoped<ICartRepository, CartRepository>();
