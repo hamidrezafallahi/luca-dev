@@ -53,12 +53,19 @@ jobs:
       - run: dotnet restore BackEnd/OnlineShop.sln
       - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Scaffold delegated approval migration candidate if absent
+        run: |
+          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval.cs' >/dev/null; then
+            dotnet ef migrations add AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
+            touch t05-approval-migration-not-committed
+          fi
+      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - name: Verify committed migration and model drift
         run: |
           git ls-files 'BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks.cs' | grep -q AddArticleIntegrationLinks
           dotnet ef migrations has-pending-model-changes --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - name: Generate SQL for review
-        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
+        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground 20261211124737_AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
       - name: Guard migration scope
         run: |
           if grep -Eq '^(UPDATE|DELETE FROM|ALTER TABLE|DROP TABLE) ' t05-content-migration.sql; then
@@ -66,10 +73,14 @@ jobs:
             exit 1
           fi
           grep -q 'CREATE TABLE "ArticleIntegrationLinks"' t05-content-migration.sql
+      - name: Generate delegated approval delta
+        run: dotnet ef migrations script 20261211124737_AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-delegated-approval.sql
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
           path: |
+            BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval*.cs
+            t05-delegated-approval.sql
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
             t05-content-migration.sql
@@ -77,3 +88,18 @@ jobs:
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests"
+      - name: Require reviewed committed delegated migration
+        run: |
+          if [ -f t05-approval-migration-not-committed ]; then
+            echo "Review and commit delegated approval migration before merge."
+            exit 1
+          fi
+          if grep -Eq '^(UPDATE|DELETE FROM|DROP TABLE|DROP INDEX|CREATE TABLE) ' t05-delegated-approval.sql; then
+            echo "Unexpected changes in delegated approval migration."
+            exit 1
+          fi
+          if grep '^ALTER TABLE ' t05-delegated-approval.sql | grep -v '^ALTER TABLE "ArticleIntegrationLinks" ADD '; then
+            echo "Unexpected table alteration."
+            exit 1
+          fi
+          grep -q 'ADD "ExternalApprovalId"' t05-delegated-approval.sql

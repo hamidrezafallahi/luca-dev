@@ -21,16 +21,22 @@ public sealed class ArticleIntegrationLink
     public DateTime? ApprovedAt { get; private set; }
     public DateTime? ApprovedBlogUpdatedAt { get; private set; }
     public DateTime? ApprovalExpiresAt { get; private set; }
+    public long? ImportedBlogVersion { get; private set; }
+    public string? ExternalApprovalId { get; private set; }
+    public string? ExternalApproverId { get; private set; }
+    public string? ApprovalKeyId { get; private set; }
+    public int? ExternalPolicyRevision { get; private set; }
+    public string? ApprovalSignatureHash { get; private set; }
     public string? PublishKey { get; private set; }
     public DateTime? PublishedAt { get; private set; }
 
     public static ArticleIntegrationLink Create(string clientId, string externalId, int revision,
         string intentId, string contentHash, string snapshotHash, string requestHash,
-        string draftKey, int blogId, DateTime now) => new()
+        string draftKey, int blogId, DateTime now, long? importedBlogVersion = null) => new()
     {
         ClientId = clientId, ExternalId = externalId, Revision = revision, IntentId = intentId,
         ContentHash = contentHash, SnapshotHash = snapshotHash, RequestHash = requestHash,
-        DraftKey = draftKey, BlogId = blogId, CreatedAt = now
+        DraftKey = draftKey, BlogId = blogId, CreatedAt = now, ImportedBlogVersion = importedBlogVersion
     };
 
     public void Approve(int userId, DateTime now, DateTime? blogUpdatedAt)
@@ -45,6 +51,24 @@ public sealed class ArticleIntegrationLink
     public bool CanPublish(DateTime now) =>
         !PublishedAt.HasValue && ApprovedBy.HasValue && ApprovalExpiresAt.HasValue &&
         ApprovalExpiresAt.Value > now;
+
+    public void PublishDelegated(string key, DateTime now, DateTime expiresAt,
+        string approvalId, string approverId, string keyId, int policyRevision, string signatureHash)
+    {
+        if (PublishedAt.HasValue || expiresAt <= now || policyRevision <= 0)
+            throw new InvalidOperationException("Invalid delegated approval.");
+        ApprovedBy = null;
+        ApprovedAt = now;
+        ApprovalExpiresAt = expiresAt;
+        ApprovedBlogUpdatedAt = Blog.UpdatedAt;
+        ExternalApprovalId = approvalId;
+        ExternalApproverId = approverId;
+        ApprovalKeyId = keyId;
+        ExternalPolicyRevision = policyRevision;
+        ApprovalSignatureHash = signatureHash;
+        PublishKey = key;
+        PublishedAt = now;
+    }
 
     public void Publish(string key, DateTime now)
     {

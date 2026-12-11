@@ -28,7 +28,19 @@ public sealed record ArticleRevisionInput(
     [property: JsonPropertyName("content_hash")] string? ContentHash,
     [property: JsonPropertyName("snapshot_hash")] string? SnapshotHash,
     [property: JsonPropertyName("intent_id")] string? IntentId,
-    [property: JsonPropertyName("client_id")] string? ClientId);
+    [property: JsonPropertyName("client_id")] string? ClientId,
+    [property: JsonPropertyName("approval")] SignedArticleApproval? Approval = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SignedArticleApproval(
+    [property: JsonPropertyName("key_id")] string? KeyId,
+    [property: JsonPropertyName("approval_id")] string? ApprovalId,
+    [property: JsonPropertyName("approver_id")] string? ApproverId,
+    [property: JsonPropertyName("policy_revision")] int PolicyRevision,
+    [property: JsonPropertyName("draft_version")] string? DraftVersion,
+    [property: JsonPropertyName("issued_at")] long IssuedAt,
+    [property: JsonPropertyName("expires_at")] long ExpiresAt,
+    [property: JsonPropertyName("signature")] string? Signature);
 
 public sealed record ArticleOutcome(int StatusCode, object Payload)
 {

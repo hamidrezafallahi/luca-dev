@@ -10,6 +10,7 @@ using Npgsql;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Infrastructure.Persistence;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
 
@@ -145,6 +146,73 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }
+    [ArticleIntegrationPostgresFact]
+    public async Task Delegated_approval_is_bound_to_client_revision_destination_and_one_publication()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var suffix = Guid.NewGuid().ToString("N");
+        var author = User.Create("Delegated Author", "delegated-" + suffix + "@example.test", "09000000003", "");
+        author.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "ContentEditor"), 0);
+        author.ChangePassword("test-only-not-a-real-password-hash", 0);
+        author.SetSlug("delegated-" + suffix, 0);
+        db.Users.Add(author);
+        await db.SaveChangesAsync();
+        using var rsa = RSA.Create(2048);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ContentIntegration:Enabled"] = "true",
+            ["ContentIntegration:PublishEnabled"] = "true",
+            ["ContentIntegration:DelegatedApprovalEnabled"] = "true",
+            ["ContentIntegration:PublicBaseUrl"] = "https://example.test/",
+            ["ServiceIdentity:Issuer"] = "https://api.example.test/api/service-identity/",
+            ["ContentIntegration:Authors:studio-signed"] = author.Id.ToString(),
+            ["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key",
+            ["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
+        }).Build();
+        var handler = new ArticleCapabilityHandler(new ArticleIntegrationStore(db),
+            new BlogContentQualityService(new BlogRepository(db)), config);
+        var ct = CancellationToken.None;
+        var input = ArticleIntegrationTests.Draft(suffix);
+        var draft = await handler.Handle(new CreateArticleDraft("studio-signed", "draft-" + suffix, input), ct);
+        Assert.Equal(201, draft.StatusCode);
+        db.ChangeTracker.Clear();
+        var receipt = JsonSerializer.SerializeToElement(draft.Payload);
+        var id = int.Parse(receipt.GetProperty("id").GetString()!);
+        var link = await db.ArticleIntegrationLinks.Include(x => x.Blog).SingleAsync(x => x.BlogId == id);
+        var rev = new ArticleRevisionInput(input.Revision, input.ContentHash, link.SnapshotHash, input.IntentId, "studio-signed");
+        var key = "publish-" + suffix;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var approval = new SignedArticleApproval("test-key", "approval-" + suffix, "owner-1", 1,
+            receipt.GetProperty("draft_version").GetString(), now, now + 90, null);
+        SignedArticleApproval Sign(SignedArticleApproval a, string audience = "https://api.example.test", string? operation = null) =>
+            a with { Signature = Convert.ToBase64String(rsa.SignData(
+                ArticleApprovalAuthority.Message(audience, link, operation ?? key, a), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+        var command = new PublishArticleDraft("studio-signed", key, id, rev);
+        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
+        foreach (var bad in new[] { Sign(approval, "https://other.example.test"), Sign(approval, operation: "publish-other"),
+            Sign(approval) with { ApproverId = "other" }, Sign(approval with { IssuedAt = now - 121, ExpiresAt = now - 1 }),
+            Sign(approval with { DraftVersion = "1" }), Sign(approval with { KeyId = "unknown" }) })
+            Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);
+        var signed = Sign(approval);
+        config["ContentIntegration:DelegatedApprovalEnabled"] = "false";
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        config["ContentIntegration:DelegatedApprovalEnabled"] = "true";
+        Assert.Equal(200, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        Assert.True(link.Blog.IsActive);
+        Assert.Null(link.ApprovedBy);
+        Assert.Equal(approval.ApprovalId, link.ExternalApprovalId);
+        Assert.Equal(approval.ApproverId, link.ExternalApproverId);
+        Assert.Equal("test-key", link.ApprovalKeyId);
+        Assert.NotNull(link.ApprovalSignatureHash);
+        Assert.Equal(200, (await handler.Handle(command, ct)).StatusCode); // receipt only; no repeat write
+        Assert.Equal(409, (await handler.Handle(command with { Key = "publish-other-" + suffix, Input = rev with { Approval = signed } }, ct)).StatusCode);
+    }
+
     [ArticleIntegrationPostgresFact]
     public async Task Public_catalog_capability_filters_hidden_entities_and_bounds_results()
     {

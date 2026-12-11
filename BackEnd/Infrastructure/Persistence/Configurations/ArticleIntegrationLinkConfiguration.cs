@@ -18,6 +18,11 @@ public sealed class ArticleIntegrationLinkConfiguration : IEntityTypeConfigurati
         b.Property(x => x.RequestHash).HasMaxLength(64).IsRequired();
         b.Property(x => x.DraftKey).HasMaxLength(128).IsRequired();
         b.Property(x => x.PublishKey).HasMaxLength(128);
+        b.Property(x => x.ExternalApprovalId).HasMaxLength(128);
+        b.Property(x => x.ExternalApproverId).HasMaxLength(128);
+        b.Property(x => x.ApprovalKeyId).HasMaxLength(64);
+        b.Property(x => x.ApprovalSignatureHash).HasMaxLength(64);
+        b.HasIndex(x => new { x.ClientId, x.ExternalApprovalId }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.ExternalId, x.Revision }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.DraftKey }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.PublishKey }).IsUnique();
