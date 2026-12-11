@@ -20,20 +20,29 @@ public static class ArticleApprovalAuthority
     // Keep an independent requirement even when operators remove/rotate the public key.
     // Key loss must not silently downgrade a delegated client to site-admin approval.
     public static bool IsConfigured(IConfiguration config, string client) =>
+        IsMcpClient(config, client) ||
         config.GetValue<bool>($"ContentIntegration:RequiredDelegatedApprovalClients:{client}") ||
         config.GetSection(Prefix(client).TrimEnd(':')).Exists();
 
-    public static string? Audience(IConfiguration config)
+    public const string McpPath = "/mcp/service";
+    public static bool IsMcpClient(IConfiguration config, string client) =>
+        Identifier(client) && config.GetValue<bool>($"ServiceIdentity:WorkloadMcpClients:{client}");
+
+    public static string? McpResource(IConfiguration config) =>
+        Audience(config) is { } origin ? origin + McpPath : null;
+
+    public static string? Audience(IConfiguration config, string? client = null)
     {
         if (!Uri.TryCreate(config["ServiceIdentity:Issuer"], UriKind.Absolute, out var uri) ||
             uri.Scheme != "https" || uri.AbsolutePath != "/api/service-identity/" ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
-        return uri.GetLeftPart(UriPartial.Authority);
+        var origin = uri.GetLeftPart(UriPartial.Authority);
+        return client is not null && IsMcpClient(config, client) ? origin + McpPath : origin;
     }
 
     public static string? KeyId(IConfiguration config, string client)
     {
-        if (!config.GetValue<bool>("ContentIntegration:DelegatedApprovalEnabled") || Audience(config) is null)
+        if (!config.GetValue<bool>("ContentIntegration:DelegatedApprovalEnabled") || Audience(config, client) is null)
             return null;
         var id = config[Prefix(client) + "KeyId"];
         if (!Identifier(id) || id!.Length > 64) return null;
@@ -64,7 +73,7 @@ public static class ArticleApprovalAuthority
     {
         signatureHash = "";
         var keyId = KeyId(config, link.ClientId);
-        var audience = Audience(config);
+        var audience = Audience(config, link.ClientId);
         if (approval is null || keyId is null || audience is null || approval.KeyId != keyId ||
             !Identifier(approval.ApprovalId) || !Identifier(approval.ApproverId) ||
             approval.PolicyRevision <= 0 || link.ImportedBlogVersion is null ||

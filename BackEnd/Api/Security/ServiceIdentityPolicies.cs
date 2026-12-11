@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using global::Application.Capabilities.Content;
 using OpenIddict.Abstractions;
 using OpenIddict.Validation.AspNetCore;
 using System.Security.Claims;
@@ -16,6 +17,10 @@ public static class ServiceIdentityPolicies
     public const string ReadPolicy = "ServiceArticlesRead";
     public const string DraftPolicy = "ServiceArticlesDraftWrite";
 
+    public const string McpReadPolicy = "WorkloadMcpRead";
+    public const string McpDraftPolicy = "WorkloadMcpDraft";
+    public const string McpPublishPolicy = "WorkloadMcpPublish";
+
     public static bool IsKnownScope(string scope) => scope is ReadScope or DraftScope or PublishScope;
 
     public static bool HasServiceScope(ClaimsPrincipal principal, string scope) =>
@@ -23,19 +28,19 @@ public static class ServiceIdentityPolicies
         !string.IsNullOrWhiteSpace(principal.GetClaim(Claims.Subject)) &&
         principal.HasScope(scope);
 
-    public static void AddPolicy(AuthorizationOptions options, string name, string scope) =>
+    public static void AddPolicy(AuthorizationOptions options, string name, string scope, bool mcp = false) =>
         options.AddPolicy(name, policy =>
         {
             policy.AddAuthenticationSchemes(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
             policy.RequireAuthenticatedUser();
-            policy.AddRequirements(new ServiceScopeRequirement(scope));
+            policy.AddRequirements(new ServiceScopeRequirement(scope, mcp));
         });
 }
 
-public sealed record ServiceScopeRequirement(string Scope) : IAuthorizationRequirement;
+public sealed record ServiceScopeRequirement(string Scope, bool Mcp = false) : IAuthorizationRequirement;
 
 /// <summary>Check current client permissions as well as the token scope (revocation and scope changes).</summary>
-public sealed class ServiceScopeHandler(IOpenIddictApplicationManager applications)
+public sealed class ServiceScopeHandler(IOpenIddictApplicationManager applications, IConfiguration config)
     : AuthorizationHandler<ServiceScopeRequirement>
 {
     protected override async Task HandleRequirementAsync(
@@ -45,8 +50,16 @@ public sealed class ServiceScopeHandler(IOpenIddictApplicationManager applicatio
             !ServiceIdentityPolicies.HasServiceScope(context.User, requirement.Scope))
             return;
 
-        var client = await applications.FindByClientIdAsync(context.User.GetClaim(Claims.Subject)!);
-        if (client is null)
+        var clientId = context.User.GetClaim(Claims.Subject)!;
+        var dedicated = ArticleApprovalAuthority.IsMcpClient(config, clientId);
+        var expected = requirement.Mcp ? ArticleApprovalAuthority.McpResource(config) : ServiceIdentityPolicies.Audience;
+        if (expected is null || dedicated != requirement.Mcp ||
+            !context.User.GetAudiences().SequenceEqual(new[] { expected }, StringComparer.Ordinal) ||
+            (requirement.Mcp && !config.GetValue<bool>("AgentInterface:ServiceEnabled"))) return;
+
+        var client = await applications.FindByClientIdAsync(clientId);
+        if (client is null || (requirement.Mcp &&
+            !await applications.HasPermissionAsync(client, Permissions.Prefixes.Resource + expected)))
             return;
 
         if (await applications.HasPermissionAsync(client, Permissions.Endpoints.Token) &&

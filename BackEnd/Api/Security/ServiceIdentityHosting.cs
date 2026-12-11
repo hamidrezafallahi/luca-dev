@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using global::Application.Capabilities.Content;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
@@ -44,6 +45,8 @@ public static class ServiceIdentityHosting
             issuer.UserInfo.Length != 0 || issuer.Query.Length != 0 || issuer.Fragment.Length != 0)
             throw new InvalidOperationException("Configure an HTTPS issuer ending in /api/service-identity/.");
 
+        var mcpResource = ArticleApprovalAuthority.McpResource(configuration)!;
+        var mcpEnabled = configuration.GetValue<bool>("AgentInterface:ServiceEnabled");
         services.AddDbContext<ServiceIdentityDbContext>(options =>
             ServiceIdentityDbContext.Configure(options, connection));
 
@@ -58,7 +61,9 @@ public static class ServiceIdentityHosting
             {
                 options.SetIssuer(issuer);
                 options.SetTokenEndpointUris(new Uri(issuer, "token"));
-                options.SetConfigurationEndpointUris(new Uri(issuer, ".well-known/openid-configuration"));
+                options.SetConfigurationEndpointUris(new Uri(issuer, ".well-known/openid-configuration"),
+                    new Uri(issuer.GetLeftPart(UriPartial.Authority) + "/.well-known/oauth-authorization-server/api/service-identity/"));
+                if (mcpEnabled) options.RegisterResources(mcpResource);
                 options.SetJsonWebKeySetEndpointUris(new Uri(issuer, "jwks"));
                 options.AllowClientCredentialsFlow();
                 options.RegisterScopes(ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope);
@@ -86,6 +91,7 @@ public static class ServiceIdentityHosting
             {
                 options.UseLocalServer();
                 options.AddAudiences(ServiceIdentityPolicies.Audience);
+                if (mcpEnabled) options.AddAudiences(mcpResource);
                 options.EnableTokenEntryValidation();
                 options.UseAspNetCore();
             });
@@ -100,6 +106,9 @@ public static class ServiceIdentityHosting
                 ServiceIdentityPolicies.DraftScope);
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.PublishPolicy,
                 ServiceIdentityPolicies.PublishScope);
+            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpReadPolicy, ServiceIdentityPolicies.ReadScope, mcp: true);
+            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpDraftPolicy, ServiceIdentityPolicies.DraftScope, mcp: true);
+            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpPublishPolicy, ServiceIdentityPolicies.PublishScope, mcp: true);
         });
         return true;
     }
@@ -146,11 +155,23 @@ public static class ServiceIdentityHosting
             }), new[] { OpenIddictServerAspNetCoreDefaults.AuthenticationScheme });
         }
 
+        var config = context.RequestServices.GetRequiredService<IConfiguration>();
+        var mcp = ArticleApprovalAuthority.IsMcpClient(config, request.ClientId);
+        var resource = mcp ? ArticleApprovalAuthority.McpResource(config) : ServiceIdentityPolicies.Audience;
+        var requestedResources = request.GetResources();
+        if (resource is null || (mcp ? !config.GetValue<bool>("AgentInterface:ServiceEnabled") ||
+                !requestedResources.SequenceEqual(new[] { resource }, StringComparer.Ordinal) : !requestedResources.IsEmpty))
+            return Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
+            {
+                [OpenIddictServerAspNetCoreConstants.Properties.Error] = "invalid_target",
+                [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "Request the explicitly granted resource."
+            }), new[] { OpenIddictServerAspNetCoreDefaults.AuthenticationScheme });
+
         // Service client identifier is deliberately NOT a numeric user id and carries no human roles.
         var identity = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType);
         identity.SetClaim(Claims.Subject, request.ClientId);
         identity.SetScopes(scopes);
-        identity.SetResources(ServiceIdentityPolicies.Audience);
+        identity.SetResources(resource);
         loggerFactory.CreateLogger("ServiceIdentity").LogInformation(
             "Service token requested for authenticated client {ClientId}", request.ClientId);
         return Results.SignIn(new ClaimsPrincipal(identity),

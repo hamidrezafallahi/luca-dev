@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using global::Application.Capabilities.Content;
 using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -8,7 +9,7 @@ namespace Api.Security;
 public static class ServiceClientProvisioning
 {
     public static OpenIddictApplicationDescriptor CreateDescriptor(string clientId, string secret,
-        IEnumerable<string> scopes)
+        IEnumerable<string> scopes, string? resource = null)
     {
         ValidateId(clientId);
         ValidateSecret(secret);
@@ -24,6 +25,14 @@ public static class ServiceClientProvisioning
         };
         descriptor.Permissions.Add(Permissions.Endpoints.Token);
         descriptor.Permissions.Add(Permissions.GrantTypes.ClientCredentials);
+        if (resource is not null)
+        {
+            if (!Uri.TryCreate(resource, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+                uri.AbsolutePath != ArticleApprovalAuthority.McpPath || uri.Query.Length != 0 ||
+                uri.Fragment.Length != 0 || uri.UserInfo.Length != 0 || uri.AbsoluteUri != resource)
+                throw new InvalidOperationException("Invalid workload MCP resource.");
+            descriptor.Permissions.Add(Permissions.Prefixes.Resource + resource);
+        }
         foreach (var scope in permitted)
             descriptor.Permissions.Add(Permissions.Prefixes.Scope + scope);
         return descriptor;
@@ -42,8 +51,12 @@ public static class ServiceClientProvisioning
         {
             if (existing is not null)
                 throw new InvalidOperationException("Client already exists; use rotate or a new ID.");
+            var mcp = ArticleApprovalAuthority.IsMcpClient(configuration, clientId);
+            var resource = mcp ? ArticleApprovalAuthority.McpResource(configuration) : null;
+            if (mcp && (resource is null || !configuration.GetValue<bool>("AgentInterface:ServiceEnabled")))
+                throw new InvalidOperationException("Workload MCP must be configured before provisioning.");
             var descriptor = CreateDescriptor(clientId, ReadSecret(),
-                configuration.GetSection("ServiceIdentity:Provision:Scopes").Get<string[]>() ?? []);
+                configuration.GetSection("ServiceIdentity:Provision:Scopes").Get<string[]>() ?? [], resource);
             await applications.CreateAsync(descriptor);
         }
         else

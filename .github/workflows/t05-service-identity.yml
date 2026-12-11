@@ -7,6 +7,7 @@ on:
       - 'BackEnd/Api/Security/Service*.cs'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Integrations/**'
+      - 'BackEnd/Api/AgentInterface/**'
       - 'BackEnd/Application/Capabilities/Content/**'
       - 'BackEnd/Api/Api.csproj'
       - 'BackEnd/Application/Application.csproj'
