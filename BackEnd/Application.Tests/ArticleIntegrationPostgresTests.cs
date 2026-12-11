@@ -227,15 +227,19 @@ public sealed class ArticleIntegrationPostgresTests
             Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);
         var signed = Sign(approval);
         // Removing the key during revocation must not enable human-approval fallback.
-        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = null;
-        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = null;
-        Assert.True(ArticleApprovalAuthority.IsConfigured(config, "studio-signed"));
-        Assert.Null(ArticleApprovalAuthority.KeyId(config, "studio-signed"));
-        Assert.Equal(403, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
-        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
-        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
-        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key";
-        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem();
+        // Rebuild without the entire subtree: assigning null to existing in-memory
+        // keys can leave child keys discoverable by GetSection().Exists().
+        var revokedConfig = new ConfigurationBuilder().AddInMemoryCollection(config.AsEnumerable()
+            .Where(x => !x.Key.StartsWith("ContentIntegration:ApprovalAuthorities", StringComparison.OrdinalIgnoreCase)))
+            .Build();
+        Assert.False(revokedConfig.GetSection("ContentIntegration:ApprovalAuthorities:studio-signed").Exists());
+        Assert.True(ArticleApprovalAuthority.IsConfigured(revokedConfig, "studio-signed"));
+        Assert.Null(ArticleApprovalAuthority.KeyId(revokedConfig, "studio-signed"));
+        var revokedHandler = new ArticleCapabilityHandler(new ArticleIntegrationStore(db),
+            new BlogContentQualityService(new BlogRepository(db)), revokedConfig);
+        Assert.Equal(403, (await revokedHandler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
+        Assert.Equal(403, (await revokedHandler.Handle(command, ct)).StatusCode);
+        Assert.Equal(403, (await revokedHandler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
         config["ContentIntegration:DelegatedApprovalEnabled"] = "false";
         Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
         config["ContentIntegration:DelegatedApprovalEnabled"] = "true";
