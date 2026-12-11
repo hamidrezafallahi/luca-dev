@@ -1,4 +1,7 @@
 # T05.1.2 — Luca Content Integration API
+
+> **Migration status:** historical REST baseline; owner-approved [MCP-first target and retirement gate](T05-MCP-FIRST.md). Do not build new REST consumers or delete the adapter before MCP acceptance.
+
 Date: 2026-12-11. Status: **draft implementation; not ready to merge**. Baseline master 247c04e915314c1f32dd32899547c3b122558eae (T05.1.1 migration PR #2 merged, 11/11 scoped tests). No production changes, publication, database update or credentials. Existing master push triggers deployment and shop startup runs pending AppDbContext migrations, so review generated SQL before merge.
 
 ## Scope and decisions
