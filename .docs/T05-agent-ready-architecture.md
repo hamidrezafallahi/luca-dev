@@ -20,3 +20,5 @@ API-first, capability-oriented, protocol-adapter architecture. Each site owns it
 
 ## Validation / blockers
 Prior PR #3 content CI failed on DI namespace; fixed explicitly. No .NET SDK or executable custom Codex agents in chat; independent review and new CI pending. No new schema migration committed yet; CI generates artifact then deliberately fails merge gate until reviewed/committed. No deployment, no production data, no actual purchase/publication, no Studio changes. Existing ImageSharp advisory tracked separately. T05 remains open.
+
+Follow-up: PostgreSQL integration test now seeds two public products, inactive/deleted products, inactive category/brand, then verifies the actual catalog handler and result limit. It runs with the existing disposable content test database, not production.

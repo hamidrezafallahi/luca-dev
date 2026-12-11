@@ -1,4 +1,6 @@
 using Application.Queries;
+using Application.Capabilities.Catalog;
+using OnlineShop.Infrastructure.Repositories;
 using Application.Capabilities.Content;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
@@ -143,4 +145,46 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }
+    [ArticleIntegrationPostgresFact]
+    public async Task Public_catalog_capability_filters_hidden_entities_and_bounds_results()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var term = "catalog-" + Guid.NewGuid().ToString("N");
+        var category = Category.Create(term, "", term, "", false, true, null, 0, term);
+        var hiddenCategory = Category.Create(term + "-hidden", "", term + "-hidden", "", false, true, null, 0, term + "-hidden");
+        hiddenCategory.SetActive(false, 0);
+        var brand = Brand.Create(term, "", 0, term);
+        var hiddenBrand = Brand.Create(term + "-hidden", "", 0, term + "-hidden");
+        hiddenBrand.SetActive(false, 0);
+        db.Categories.AddRange(category, hiddenCategory);
+        db.Brands.AddRange(brand, hiddenBrand);
+        await db.SaveChangesAsync();
+        Product Make(string suffix, int categoryId, int brandId) =>
+            Product.Create(term + suffix, "", categoryId, brandId, 0, term + suffix);
+        var visible = Make("-visible", category.Id, brand.Id);
+        var visibleSecond = Make("-visible-second", category.Id, brand.Id);
+        var inactive = Make("-inactive", category.Id, brand.Id);
+        inactive.SetActive(false, 0);
+        var deleted = Make("-deleted", category.Id, brand.Id);
+        deleted.Delete(0);
+        var badCategory = Make("-hidden-category", hiddenCategory.Id, brand.Id);
+        var badBrand = Make("-hidden-brand", category.Id, hiddenBrand.Id);
+        db.Products.AddRange(visible, visibleSecond, inactive, deleted, badCategory, badBrand);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var handler = new SearchPublicProductsHandler(new ProductRepository(db));
+        var result = await handler.Handle(new SearchPublicProducts(term, 20), CancellationToken.None);
+        Assert.True(result.Ok);
+        Assert.Equal(new[] { visible.Id, visibleSecond.Id }.OrderBy(x => x).ToArray(),
+            result.Products.Select(x => x.Id).ToArray());
+        var limited = await handler.Handle(new SearchPublicProducts(term, 1), CancellationToken.None);
+        Assert.Single(limited.Products);
+        Assert.False((await handler.Handle(new SearchPublicProducts(term, 21), CancellationToken.None)).Ok);
+    }
+
 }
