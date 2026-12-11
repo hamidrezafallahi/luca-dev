@@ -45,13 +45,10 @@ jobs:
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
       - name: Build before EF tooling (show compiler diagnostics)
         run: dotnet build BackEnd/OnlineShop.sln --no-restore --verbosity normal
-      - name: Scaffold migration candidate if absent (review and commit before merge)
+      - name: Verify committed identity migrations and model snapshot
         run: |
-          if [ ! -f BackEnd/Infrastructure/Migrations/ServiceIdentity/ServiceIdentityDbContextModelSnapshot.cs ]; then
-            dotnet ef migrations add InitialServiceIdentity --no-build --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations/ServiceIdentity
-          fi
-      - name: Build including generated migration
-        run: dotnet build BackEnd/OnlineShop.sln --no-restore
+          test -f BackEnd/Infrastructure/Migrations/ServiceIdentity/ServiceIdentityDbContextModelSnapshot.cs
+          dotnet ef migrations has-pending-model-changes --no-build --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - name: Apply only the identity migration to disposable PostgreSQL
         run: |
           dotnet ef migrations script --no-build --idempotent --context ServiceIdentityDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output service-identity.sql

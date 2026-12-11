@@ -1,6 +1,6 @@
 # T05.1.1 — Service identity pilot (2026-12-11)
 
-Status: **draft / validation blocked; do not merge yet**. First implementation slice on feature/t05-service-identity. No production, shared DB or existing user writes performed.
+Status: **initial pilot merged; migration follow-up pending CI and staging verification**. First implementation slice on feature/t05-service-identity. No production, shared DB or existing user writes performed.
 
 ## Decisions and boundaries
 
@@ -46,3 +46,6 @@ Initial backend job 149837808210 failed at restore (NU1605: OpenIddict EF requir
 
 ## CI follow-up 2 (2026-12-11)
 Run 48742884761 / job 149839205129: restore and dotnet-ef installation succeeded; migration scaffolding failed at its implicit build with only "Build failed. Use dotnet build to see the errors." No migration or tests ran. Frontend check passed per PR status. Move explicit solution build before EF invocation to expose compiler diagnostics, scaffold with --no-build, rebuild including generated migration, then script/apply with --no-build. Static review found unqualified Errors.InvalidScope may bind to sibling Api.Errors namespace rather than OpenIddictConstants.Errors; qualify it explicitly. This is a source-level fix, not a confirmed diagnosis of the hidden compiler error. Await new CI evidence; no merge or deployment. Existing ImageSharp warning remains.
+
+## CI evidence and migration follow-up (2026-12-11)
+PR #1 merged at e87e9cc27deb574a39edbd8cf38d1db489287a9a. Successful run https://github.com/hamidrezafallahi/luca-dev/actions/runs/48743294206: restore, both solution builds, migration generation/application on disposable PostgreSQL and all 11 targeted tests (0 failed, 0 skipped). Frontend check also passed. Artifact 16499948931 was retrieved and SQL reviewed: four OpenIddict tables plus dedicated EF migration history, indexes and foreign keys; no shop-table edits. Commit the generated migration, designer and model snapshot from that artifact (UTF-8 BOM omitted). CI now requires the committed snapshot and checks model drift instead of silently generating migrations. Follow-up CI and local/staging full-host test remain pending. The pilot stays disabled by default; no production enablement, credentials or migrations. Existing ImageSharp advisory remains a separate unresolved issue. T05.1.1 remains open until follow-up acceptance.
