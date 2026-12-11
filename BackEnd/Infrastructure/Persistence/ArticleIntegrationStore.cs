@@ -29,12 +29,25 @@ public sealed class ArticleIntegrationStore(AppDbContext db) : IArticleIntegrati
             else await tx.RollbackAsync(ct);
             return result;
         }
-        catch (Exception ex) when (ex is ConflictException ||
-            ex is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.DeadlockDetected })
+        catch (Exception ex) when (IsWriteConflict(ex))
         {
             await tx.RollbackAsync(CancellationToken.None);
             db.ChangeTracker.Clear();
             return ArticleOutcome.Error(409, "concurrent_conflict_reconcile");
         }
     }
+    private static bool IsWriteConflict(Exception exception)
+    {
+        // Npgsql execution strategy may wrap a DbUpdateException in InvalidOperationException.
+        // Only known conflicts are translated. Other transient/connection failures remain ambiguous.
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is ConflictException ||
+                current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or
+                    PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.DeadlockDetected })
+                return true;
+        }
+        return false;
+    }
+
 }
