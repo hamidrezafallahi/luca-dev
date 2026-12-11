@@ -110,7 +110,7 @@ public static partial class StudioContentValidation
 
     public static bool Matches(StudioArticleLink link, StudioRevisionInput input) =>
         input.Revision == link.Revision && input.ContentHash == link.ContentHash &&
-        input.SnapshotHash == link.SnapshotHash && input.IntentId == link.IntentId;
+        input.SnapshotHash == link.SnapshotHash && input.IntentId == link.IntentId && input.ClientId == link.ClientId;
 
     public static BlogContentQualityRequestDto Quality(Blog b, int? excludeId = null) => new()
     {

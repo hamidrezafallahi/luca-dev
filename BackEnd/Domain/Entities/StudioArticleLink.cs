@@ -19,6 +19,7 @@ public sealed class StudioArticleLink
     public DateTime CreatedAt { get; private set; }
     public int? ApprovedBy { get; private set; }
     public DateTime? ApprovedAt { get; private set; }
+    public DateTime? ApprovedBlogUpdatedAt { get; private set; }
     public DateTime? ApprovalExpiresAt { get; private set; }
     public string? PublishKey { get; private set; }
     public DateTime? PublishedAt { get; private set; }
@@ -32,11 +33,12 @@ public sealed class StudioArticleLink
         DraftKey = draftKey, BlogId = blogId, CreatedAt = now
     };
 
-    public void Approve(int userId, DateTime now)
+    public void Approve(int userId, DateTime now, DateTime? blogUpdatedAt)
     {
         if (PublishedAt.HasValue || userId <= 0) throw new InvalidOperationException("Invalid approval.");
         ApprovedBy = userId;
         ApprovedAt = now;
+        ApprovedBlogUpdatedAt = blogUpdatedAt;
         ApprovalExpiresAt = now.AddMinutes(30);
     }
 

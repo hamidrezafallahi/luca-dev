@@ -27,7 +27,8 @@ public sealed record StudioRevisionInput(
     int Revision,
     [property: JsonPropertyName("content_hash")] string? ContentHash,
     [property: JsonPropertyName("snapshot_hash")] string? SnapshotHash,
-    [property: JsonPropertyName("studio_intent_id")] string? IntentId);
+    [property: JsonPropertyName("studio_intent_id")] string? IntentId,
+    [property: JsonPropertyName("client_id")] string? ClientId);
 
 public sealed record StudioOutcome(int StatusCode, object Payload)
 {
@@ -38,6 +39,8 @@ public sealed record StudioOutcome(int StatusCode, object Payload)
 public sealed record CreateStudioDraft(string ClientId, string Key, StudioDraftInput Input) : IRequest<StudioOutcome>;
 public sealed record PublishStudioDraft(string ClientId, string Key, int BlogId, StudioRevisionInput Input) : IRequest<StudioOutcome>;
 public sealed record ApproveStudioDraft(int AdminId, int BlogId, StudioRevisionInput Input) : IRequest<StudioOutcome>;
+public sealed record GetStudioHealth(string ClientId, string[] Scopes) : IRequest<StudioOutcome>;
+public sealed record PreviewStudioDraft(int AdminId, int BlogId) : IRequest<StudioOutcome>;
 public sealed record GetStudioOperation(string ClientId, string Key) : IRequest<StudioOutcome>;
 
 public interface IStudioArticleStore

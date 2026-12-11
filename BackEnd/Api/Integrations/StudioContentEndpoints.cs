@@ -19,12 +19,9 @@ public static class StudioContentEndpoints
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return await next(context);
         });
-        group.MapGet("/health", (ClaimsPrincipal user, IConfiguration config) => Results.Ok(new
-        {
-            ok = true, protocol = StudioContentValidation.Protocol, site_label = "Luca",
-            scopes = user.GetScopes(), publish_enabled = config.GetValue<bool>("StudioContent:PublishEnabled"),
-            approval_mode = "site_admin", media_supported = false
-        })).RequireAuthorization(ServiceIdentityPolicies.ReadPolicy);
+        group.MapGet("/health", async (HttpContext http, ISender sender, CancellationToken ct) =>
+            Result(await sender.Send(new GetStudioHealth(Client(http), http.User.GetScopes().ToArray()), ct)))
+            .RequireAuthorization(ServiceIdentityPolicies.ReadPolicy);
         group.MapPost("/articles", async (HttpContext http, ISender sender, StudioDraftInput input, CancellationToken ct) =>
             Result(await sender.Send(new CreateStudioDraft(Client(http), Key(http), input), ct)))
             .RequireAuthorization(ServiceIdentityPolicies.DraftPolicy).WithMetadata(new RequestSizeLimitAttribute(1048576));
@@ -34,6 +31,12 @@ public static class StudioContentEndpoints
         group.MapGet("/operations/{key}", async (string key, HttpContext http, ISender sender, CancellationToken ct) =>
             Result(await sender.Send(new GetStudioOperation(Client(http), key), ct)))
             .RequireAuthorization(ServiceIdentityPolicies.ReadPolicy);
+        group.MapGet("/admin/articles/{id:int}", async (int id, HttpContext http, ISender sender, CancellationToken ct) =>
+        {
+            if (!int.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId) || adminId <= 0)
+                return Results.Unauthorized();
+            return Result(await sender.Send(new PreviewStudioDraft(adminId, id), ct));
+        }).RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = "Bearer", Roles = "SuperAdmin,Admin" });
         group.MapPost("/admin/articles/{id:int}/approve", async (int id, HttpContext http, ISender sender, StudioRevisionInput input, CancellationToken ct) =>
         {
             if (!int.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var adminId) || adminId <= 0)

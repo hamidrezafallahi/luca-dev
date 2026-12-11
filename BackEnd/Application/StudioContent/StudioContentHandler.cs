@@ -9,7 +9,8 @@ namespace Application.StudioContent;
 
 public sealed class StudioContentHandler(IStudioArticleStore store, IBlogContentQualityService quality, IConfiguration config) :
     IRequestHandler<CreateStudioDraft, StudioOutcome>, IRequestHandler<PublishStudioDraft, StudioOutcome>,
-    IRequestHandler<ApproveStudioDraft, StudioOutcome>, IRequestHandler<GetStudioOperation, StudioOutcome>
+    IRequestHandler<ApproveStudioDraft, StudioOutcome>, IRequestHandler<GetStudioOperation, StudioOutcome>,
+    IRequestHandler<GetStudioHealth, StudioOutcome>, IRequestHandler<PreviewStudioDraft, StudioOutcome>
 {
     private bool Enabled => config.GetValue<bool>("StudioContent:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("StudioContent:PublishEnabled");
@@ -49,7 +50,7 @@ public sealed class StudioContentHandler(IStudioArticleStore store, IBlogContent
         {
             id = link.BlogId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             protocol = Protocol, status, url = published ? Url(link.Blog) : null,
-            content_id = link.ExternalId, revision = link.Revision,
+            client_id = link.ClientId, content_id = link.ExternalId, revision = link.Revision,
             studio_intent_id = link.IntentId, content_hash = link.ContentHash,
             snapshot_hash = link.SnapshotHash, draft_key = link.DraftKey, publish_key = link.PublishKey,
             approved_until = link.ApprovalExpiresAt, published_at = link.PublishedAt
@@ -98,7 +99,7 @@ public sealed class StudioContentHandler(IStudioArticleStore store, IBlogContent
             if (link is null) return NotFound();
             if (!Matches(link, request.Input) || link.Blog.IsActive || link.PublishedAt.HasValue ||
                 !await Unchanged(link, ct)) return Conflict("revision_changed");
-            link.Approve(request.AdminId, DateTime.UtcNow);
+            link.Approve(request.AdminId, DateTime.UtcNow, link.Blog.UpdatedAt);
             await store.SaveAsync(ct);
             return await Receipt(link, ct);
         }, ct);
@@ -122,6 +123,8 @@ public sealed class StudioContentHandler(IStudioArticleStore store, IBlogContent
                 return Conflict("revision_changed");
             if (!link.CanPublish(DateTime.UtcNow) || !await IsAdmin(link.ApprovedBy!.Value, ct))
                 return StudioOutcome.Error(403, "approval_required");
+            if (link.ApprovedBlogUpdatedAt != link.Blog.UpdatedAt)
+                return Conflict("approval_stale");
             if (Author(request.ClientId) != link.Blog.AuthorId || !await IsAuthor(link.Blog.AuthorId, ct))
                 return StudioOutcome.Error(403, "author_not_configured");
             if (Url(link.Blog) is null) return StudioOutcome.Error(503, "public_url_not_configured");
@@ -134,6 +137,40 @@ public sealed class StudioContentHandler(IStudioArticleStore store, IBlogContent
             await store.SaveAsync(ct);
             return await Receipt(link, ct);
         }, ct);
+    }
+
+    public async Task<StudioOutcome> Handle(GetStudioHealth request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        // Confirm that the ledger exists and is queryable. No write verification is implied.
+        _ = await store.Links.AsNoTracking().AnyAsync(ct);
+        var author = Author(request.ClientId);
+        return StudioOutcome.Ok(new
+        {
+            ok = true, protocol = Protocol, site_label = "Luca", scopes = request.Scopes,
+            draft_configured = author > 0 && await IsAuthor(author, ct),
+            publish_enabled = Publishing, approval_mode = "site_admin", media_supported = false
+        });
+    }
+
+    public async Task<StudioOutcome> Handle(PreviewStudioDraft request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        if (!await IsAdmin(request.AdminId, ct)) return StudioOutcome.Error(403, "admin_required");
+        var link = await store.Links.AsNoTracking().Include(x => x.Blog)
+            .SingleOrDefaultAsync(x => x.BlogId == request.BlogId, ct);
+        if (link is null) return NotFound();
+        var b = link.Blog;
+        return StudioOutcome.Ok(new
+        {
+            receipt = (await Receipt(link, ct)).Payload,
+            current_snapshot_hash = Snapshot(b), slug = b.Slug, author_id = b.AuthorId,
+            translations = new StudioTranslations(
+                new StudioLocalized(b.TitleFa, b.IntroFa, b.ContentFa, b.ConclusionFa,
+                    b.ExcerptFa, b.MetaDescriptionFa, b.MetaKeywordsFa),
+                new StudioLocalized(b.TitleEn, b.IntroEn, b.ContentEn, b.ConclusionEn,
+                    b.ExcerptEn, b.MetaDescriptionEn, b.MetaKeywordsEn))
+        });
     }
 
     public async Task<StudioOutcome> Handle(GetStudioOperation request, CancellationToken ct)

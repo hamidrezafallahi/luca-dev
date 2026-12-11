@@ -73,7 +73,7 @@ public sealed class StudioContentPostgresTests
         var receipt = JsonSerializer.SerializeToElement(replay.Payload);
         var id = int.Parse(receipt.GetProperty("id").GetString()!);
         var revision = new StudioRevisionInput(input.Revision, input.ContentHash,
-            receipt.GetProperty("snapshot_hash").GetString(), input.IntentId);
+            receipt.GetProperty("snapshot_hash").GetString(), input.IntentId, "studio-a");
         Assert.Equal("draft", receipt.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, receipt.GetProperty("url").ValueKind);
         Assert.Equal(1, await db.Blogs.CountAsync(b => b.Slug == input.Slug));
@@ -97,6 +97,10 @@ public sealed class StudioContentPostgresTests
         Assert.Equal(404, (await handler.Handle(new GetStudioOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
         Assert.Equal(403, (await handler.Handle(publish, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(new PreviewStudioDraft(author.Id, id), ct)).StatusCode);
+        var preview = await handler.Handle(new PreviewStudioDraft(admin.Id, id), ct);
+        Assert.Equal(200, preview.StatusCode);
+        Assert.Equal("studio-a", JsonSerializer.SerializeToElement(preview.Payload).GetProperty("receipt").GetProperty("client_id").GetString());
         Assert.Equal(403, (await handler.Handle(new ApproveStudioDraft(author.Id, id, revision), ct)).StatusCode);
         Assert.Equal(409, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision with { SnapshotHash = "wrong" }), ct)).StatusCode);
         Assert.Equal(200, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision), ct)).StatusCode);
@@ -111,6 +115,9 @@ public sealed class StudioContentPostgresTests
         blog.Update(admin.Id, titleFa: oldTitle);
         await db.SaveChangesAsync();
 
+        // Restoring the original text still requires fresh approval because the edit timestamp changed.
+        Assert.Equal(409, (await handler.Handle(publish, ct)).StatusCode);
+        Assert.Equal(200, (await handler.Handle(new ApproveStudioDraft(admin.Id, id, revision), ct)).StatusCode);
         config["StudioContent:PublishEnabled"] = "false";
         Assert.Equal(403, (await handler.Handle(publish, ct)).StatusCode);
         config["StudioContent:PublishEnabled"] = "true";

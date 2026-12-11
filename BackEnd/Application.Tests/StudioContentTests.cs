@@ -59,11 +59,11 @@ public sealed class StudioContentTests
         var link = StudioArticleLink.Create("client", "content", 1, "intent",
             new string('a', 64), new string('b', 64), new string('c', 64), "draft-1", 42, now);
         Assert.False(link.CanPublish(now));
-        link.Approve(7, now);
+        link.Approve(7, now, now);
         Assert.True(link.CanPublish(now.AddMinutes(29)));
         Assert.False(link.CanPublish(now.AddMinutes(30)));
         link.Publish("publish-1", now.AddMinutes(1));
         Assert.False(link.CanPublish(now.AddMinutes(2)));
-        Assert.Throws<InvalidOperationException>(() => link.Approve(7, now.AddMinutes(2)));
+        Assert.Throws<InvalidOperationException>(() => link.Approve(7, now.AddMinutes(2), now));
     }
 }
