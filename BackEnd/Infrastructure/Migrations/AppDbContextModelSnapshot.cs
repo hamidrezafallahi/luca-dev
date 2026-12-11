@@ -887,6 +887,14 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime?>("ApprovalExpiresAt")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("ApprovalKeyId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ApprovalSignatureHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime?>("ApprovedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -917,10 +925,24 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ExternalApprovalId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ExternalApproverId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<int?>("ExternalPolicyRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("ImportedBlogVersion")
+                        .HasColumnType("bigint");
 
                     b.Property<string>("IntentId")
                         .IsRequired()
@@ -953,6 +975,9 @@ namespace Infrastructure.Migrations
                         .IsUnique();
 
                     b.HasIndex("ClientId", "DraftKey")
+                        .IsUnique();
+
+                    b.HasIndex("ClientId", "ExternalApprovalId")
                         .IsUnique();
 
                     b.HasIndex("ClientId", "PublishKey")
