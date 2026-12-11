@@ -60,13 +60,31 @@ public static class ArticleApprovalAuthority
         catch (Exception ex) when (ex is ArgumentException or CryptographicException) { return false; }
     }
 
-    public static byte[] Message(string audience, ArticleIntegrationLink link, string publishKey, SignedArticleApproval approval) =>
-        Encoding.UTF8.GetBytes(string.Join("\n", new[] {
-            Protocol, audience, link.ClientId, N(link.BlogId), link.ExternalId, N(link.Revision),
+    // The receipt and signature verifier must derive the same public destination.
+    public static string? PublicUrl(IConfiguration config, Blog blog)
+    {
+        if (!Uri.TryCreate(config["ContentIntegration:PublicBaseUrl"], UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || uri.AbsolutePath != "/" || uri.UserInfo.Length != 0 ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
+        return new Uri(uri, "fa/blog/" + blog.Slug).AbsoluteUri;
+    }
+
+    public const string McpApprovalProtocol = "content-approval-v2";
+    public static byte[] Message(string audience, ArticleIntegrationLink link, string publishKey,
+        SignedArticleApproval approval, string? publicUrl = null)
+    {
+        var mcp = audience.EndsWith(McpPath, StringComparison.Ordinal);
+        // No v1 fallback for the dedicated MCP audience.
+        if (mcp && (string.IsNullOrEmpty(publicUrl) || publicUrl.Contains('\r') || publicUrl.Contains('\n')))
+            throw new ArgumentException("Missing MCP public destination.");
+        var fields = new[] {
+            mcp ? McpApprovalProtocol : Protocol, audience, link.ClientId, N(link.BlogId), link.ExternalId, N(link.Revision),
             link.IntentId, link.ContentHash, link.SnapshotHash, link.DraftKey, publishKey,
             approval.DraftVersion, approval.ApprovalId, approval.ApproverId, N(approval.PolicyRevision),
             N(approval.IssuedAt), N(approval.ExpiresAt), approval.KeyId
-        }));
+        };
+        return Encoding.UTF8.GetBytes(string.Join("\n", mcp ? fields.Append(publicUrl) : fields));
+    }
 
     public static bool Verify(IConfiguration config, ArticleIntegrationLink link, string publishKey,
         SignedArticleApproval? approval, DateTime now, out string signatureHash)
@@ -74,7 +92,9 @@ public static class ArticleApprovalAuthority
         signatureHash = "";
         var keyId = KeyId(config, link.ClientId);
         var audience = Audience(config, link.ClientId);
-        if (approval is null || keyId is null || audience is null || approval.KeyId != keyId ||
+        var mcp = IsMcpClient(config, link.ClientId);
+        var publicUrl = mcp ? PublicUrl(config, link.Blog) : null;
+        if ((mcp && publicUrl is null) || approval is null || keyId is null || audience is null || approval.KeyId != keyId ||
             !Identifier(approval.ApprovalId) || !Identifier(approval.ApproverId) ||
             approval.PolicyRevision <= 0 || link.ImportedBlogVersion is null ||
             approval.DraftVersion != N(link.ImportedBlogVersion.Value) ||
@@ -92,7 +112,7 @@ public static class ArticleApprovalAuthority
         {
             var signature = Convert.FromBase64String(approval.Signature);
             if (Convert.ToBase64String(signature) != approval.Signature ||
-                !key.VerifyData(Message(audience, link, publishKey, approval), signature,
+                !key.VerifyData(Message(audience, link, publishKey, approval, publicUrl), signature,
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) return false;
             signatureHash = Convert.ToHexString(SHA256.HashData(signature)).ToLowerInvariant();
             return true;

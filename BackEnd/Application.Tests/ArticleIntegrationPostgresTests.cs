@@ -231,7 +231,8 @@ public sealed class ArticleIntegrationPostgresTests
         var expectedAudience = mcp ? "https://api.example.test/mcp/service" : "https://api.example.test";
         SignedArticleApproval Sign(SignedArticleApproval a, string? audience = null, string? operation = null) =>
             a with { Signature = Convert.ToBase64String(rsa.SignData(
-                ArticleApprovalAuthority.Message(audience ?? expectedAudience, link, operation ?? key, a), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+                ArticleApprovalAuthority.Message(audience ?? expectedAudience, link, operation ?? key, a,
+                    "https://example.test/fa/blog/" + link.Blog.Slug), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
         var command = new PublishArticleDraft("studio-signed", key, id, rev);
         Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
         foreach (var bad in new[] { Sign(approval, "https://other.example.test"), Sign(approval, mcp ? "https://api.example.test" : "https://api.example.test/mcp/service"), Sign(approval, operation: "publish-other"),
@@ -239,6 +240,20 @@ public sealed class ArticleIntegrationPostgresTests
             Sign(approval with { DraftVersion = "1" }), Sign(approval with { KeyId = "unknown" }) })
             Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);
         var signed = Sign(approval);
+        if (mcp)
+        {
+            // Same API resource, key, slug, approval and operation; only public
+            // origin drifts. Deny before consuming approval or activating Blog.
+            config["ContentIntegration:PublicBaseUrl"] = "https://other.example.test/";
+            try
+            {
+                Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+                Assert.False(link.Blog.IsActive);
+                Assert.Null(link.PublishKey);
+                Assert.Null(link.ExternalApprovalId);
+            }
+            finally { config["ContentIntegration:PublicBaseUrl"] = "https://example.test/"; }
+        }
         // Removing the key during revocation must not enable human-approval fallback.
         // Rebuild without the entire subtree: assigning null to existing in-memory
         // keys can leave child keys discoverable by GetSection().Exists().

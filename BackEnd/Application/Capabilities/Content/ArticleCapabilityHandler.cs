@@ -33,13 +33,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     private async Task<bool> Unchanged(ArticleIntegrationLink link, CancellationToken ct) =>
         !link.Blog.IsDeleted && Snapshot(link.Blog) == link.SnapshotHash &&
         !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
-    private string? Url(Blog b)
-    {
-        if (!Uri.TryCreate(config["ContentIntegration:PublicBaseUrl"], UriKind.Absolute, out var uri) ||
-            uri.Scheme != "https" || uri.AbsolutePath != "/" || uri.UserInfo.Length != 0 ||
-            uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
-        return new Uri(uri, "fa/blog/" + b.Slug).AbsoluteUri;
-    }
+    private string? Url(Blog b) => ArticleApprovalAuthority.PublicUrl(config, b);
     private async Task<ArticleOutcome> Receipt(ArticleIntegrationLink link, CancellationToken ct)
     {
         var unchanged = await Unchanged(link, ct);
