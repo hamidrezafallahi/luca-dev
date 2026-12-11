@@ -136,7 +136,7 @@ public static class ServiceIdentityHosting
         }).RequireAuthorization(ServiceIdentityPolicies.ReadPolicy);
     }
 
-    private static IResult IssueToken(HttpContext context, ILoggerFactory loggerFactory)
+    private static async Task<IResult> IssueToken(HttpContext context, ILoggerFactory loggerFactory)
     {
         var request = context.GetOpenIddictServerRequest();
         if (request is null)
@@ -157,9 +157,16 @@ public static class ServiceIdentityHosting
 
         var config = context.RequestServices.GetRequiredService<IConfiguration>();
         var mcp = ArticleApprovalAuthority.IsMcpClient(config, request.ClientId);
-        var resource = mcp ? ArticleApprovalAuthority.McpResource(config) : ServiceIdentityPolicies.Audience;
+        var mcpResource = ArticleApprovalAuthority.McpResource(config);
+        var applications = context.RequestServices.GetRequiredService<IOpenIddictApplicationManager>();
+        var client = await applications.FindByClientIdAsync(request.ClientId, context.RequestAborted);
+        var hasMcpGrant = client is not null && mcpResource is not null &&
+            await applications.HasPermissionAsync(client, Permissions.Prefixes.Resource + mcpResource, context.RequestAborted);
+        var resource = mcp ? mcpResource : ServiceIdentityPolicies.Audience;
         var requestedResources = request.GetResources();
-        if (resource is null || (mcp ? !config.GetValue<bool>("AgentInterface:ServiceEnabled") ||
+        // A persistent resource grant and independent operator marker must agree.
+        // Losing either one must not silently issue legacy REST credentials.
+        if (client is null || mcp != hasMcpGrant || resource is null || (mcp ? !config.GetValue<bool>("AgentInterface:ServiceEnabled") ||
                 !requestedResources.SequenceEqual(new[] { resource }, StringComparer.Ordinal) : !requestedResources.IsEmpty))
             return Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
             {

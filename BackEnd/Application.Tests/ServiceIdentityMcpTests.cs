@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using ModelContextProtocol.Client;
+using ModelContextProtocol;
 using OpenIddict.Abstractions;
 using Npgsql;
 using System.Net;
@@ -129,6 +130,8 @@ public sealed class ServiceIdentityMcpTests
         Assert.NotEqual(true, health.IsError);
         Assert.Equal(WorkloadContentTools.Profile, health.StructuredContent!.Value.GetProperty("profile").GetString());
         Assert.Equal(reader, health.StructuredContent.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        Assert.Equal(reader, health.StructuredContent.Value.GetProperty("client_id").GetString());
+        Assert.Equal(resource, health.StructuredContent.Value.GetProperty("resource").GetString());
         // Direct tool calls with insufficient scope cannot reach the business handler.
         using var direct = await Raw("/mcp/service", readToken, "tools/call",
             ",\"params\":{\"name\":\"publish_article\",\"arguments\":{}}");
@@ -150,6 +153,37 @@ public sealed class ServiceIdentityMcpTests
                 snapshot_hash = new string('b',64), intent_id = "fixture" } } });
         Assert.True(unsigned.IsError);
         Assert.Equal(403, unsigned.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        // Validly shaped signed arguments must not dispatch when the caller lacks publish scope,
+        // and caller-supplied identity must not substitute for the authenticated client.
+        var approval = new SignedArticleApproval("fixture", "fixture-approval", "fixture-owner", 1, "1", 1, 2, "fixture-not-a-valid-signature");
+        Dictionary<string, object?> Signed(string? assertedClient) => new() { ["request"] = new { idempotency_key = "publish-" + suffix,
+            article_id = 1, input = JsonSerializer.SerializeToElement(new ArticleRevisionInput(1, new string('a',64),
+                new string('b',64), "fixture", assertedClient, approval), new JsonSerializerOptions(JsonSerializerDefaults.Web)) } };
+        try
+        {
+            var forbidden = await readMcp.CallToolAsync("publish_article", Signed(null));
+            Assert.True(forbidden.IsError);
+            Assert.DoesNotContain("fake-publish-dispatched", JsonSerializer.Serialize(forbidden));
+        }
+        catch (McpException) { /* SDK reports absent/unauthorized tool at protocol level. */ }
+        var spoofed = await writeMcp.CallToolAsync("publish_article", Signed(reader));
+        Assert.True(spoofed.IsError);
+        Assert.Equal(422, spoofed.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var dispatched = await writeMcp.CallToolAsync("publish_article", Signed(null));
+        // Fake handler only: real RSA is checked in ArticleIntegrationPostgresTests.
+        Assert.NotEqual(true, dispatched.IsError);
+        Assert.Equal(writer, dispatched.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var absent = await writeMcp.CallToolAsync("get_operation_status", new Dictionary<string, object?>
+            { ["request"] = new { operation_key = "publish-" + suffix } });
+        Assert.True(absent.IsError);
+        Assert.Equal(404, absent.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+
+        // Removing the operator marker is not a downgrade to REST when the DB grant remains.
+        builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
+        using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
+        Assert.False(fallback.IsSuccessStatusCode);
+        using var missingMarker = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Forbidden, missingMarker.StatusCode);
         // Remove the resource permission while token is still valid. No read/list/call allowed.
         await using (var scope = app.Services.CreateAsyncScope())
         {
@@ -179,7 +213,7 @@ public sealed class WorkloadMcpFakeHandler :
     public Task<ArticleOutcome> Handle(CreateArticleDraft q, CancellationToken ct) =>
         Task.FromResult(new ArticleOutcome(201, new { client_id = q.ClientId, draft_key = q.Key }));
     public Task<ArticleOutcome> Handle(PublishArticleDraft q, CancellationToken ct) =>
-        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-publish-dispatched" }));
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-publish-dispatched", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

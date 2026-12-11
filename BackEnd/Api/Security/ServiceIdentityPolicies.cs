@@ -58,9 +58,11 @@ public sealed class ServiceScopeHandler(IOpenIddictApplicationManager applicatio
             (requirement.Mcp && !config.GetValue<bool>("AgentInterface:ServiceEnabled"))) return;
 
         var client = await applications.FindByClientIdAsync(clientId);
-        if (client is null || (requirement.Mcp &&
-            !await applications.HasPermissionAsync(client, Permissions.Prefixes.Resource + expected)))
-            return;
+        if (client is null) return;
+        var resource = ArticleApprovalAuthority.McpResource(config);
+        var hasMcpGrant = resource is not null &&
+            await applications.HasPermissionAsync(client, Permissions.Prefixes.Resource + resource);
+        if (hasMcpGrant != requirement.Mcp) return;
 
         if (await applications.HasPermissionAsync(client, Permissions.Endpoints.Token) &&
             await applications.HasPermissionAsync(client, Permissions.GrantTypes.ClientCredentials) &&

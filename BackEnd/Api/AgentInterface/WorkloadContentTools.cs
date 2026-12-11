@@ -22,7 +22,8 @@ public sealed record McpPublishRequest([property: JsonPropertyName("idempotency_
     [property: JsonPropertyName("article_id")] int ArticleId, ArticleRevisionInput? Input);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record McpOperationRequest([property: JsonPropertyName("operation_key")] string? OperationKey);
-public sealed record McpArticleResult(string Profile, [property: JsonPropertyName("status_code")] int StatusCode, JsonElement Payload);
+public sealed record McpArticleResult(string Profile, [property: JsonPropertyName("status_code")] int StatusCode, JsonElement Payload,
+    [property: JsonPropertyName("client_id")] string? ClientId, string? Resource);
 
 /// <summary>Explicit workload tools. No user identity, arbitrary command dispatch or direct DB writes.</summary>
 public static class WorkloadContentTools
@@ -66,10 +67,12 @@ public static class WorkloadContentTools
     }
     private static HttpContext? Http(IServiceProvider services) =>
         services.GetRequiredService<IHttpContextAccessor>().HttpContext;
-    private static CallToolResult Result(ArticleOutcome outcome)
+    private static CallToolResult Result(ArticleOutcome outcome, ClaimsPrincipal? user = null, HttpContext? http = null)
     {
         var payload = JsonSerializer.SerializeToElement(outcome.Payload, Json);
-        var envelope = JsonSerializer.SerializeToElement(new McpArticleResult(Profile, outcome.StatusCode, payload), Json);
+        var envelope = JsonSerializer.SerializeToElement(new McpArticleResult(Profile, outcome.StatusCode, payload,
+            user?.GetClaim(Claims.Subject), http is null ? null : ArticleApprovalAuthority.McpResource(
+                http.RequestServices.GetRequiredService<IConfiguration>())), Json);
         return new CallToolResult { IsError = outcome.StatusCode >= 400, StructuredContent = envelope,
             Content = [new TextContentBlock { Text = envelope.GetRawText() }] };
     }
@@ -88,7 +91,7 @@ public static class WorkloadContentTools
         foreach (var item in Allowed.DistinctBy(x => x.Scope))
             if (await Authorized(http, item.Policy) is not null) scopes.Add(item.Scope);
         return Result(await services.GetRequiredService<ISender>().Send(
-            new GetArticleIntegrationHealth(user.GetClaim(Claims.Subject)!, scopes.ToArray()), cancellationToken));
+            new GetArticleIntegrationHealth(user.GetClaim(Claims.Subject)!, scopes.ToArray()), cancellationToken), user, http);
     }
 
     [McpServerTool(Name = "create_article_draft", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
@@ -100,7 +103,7 @@ public static class WorkloadContentTools
         if (user is null) return Denied();
         if (request?.Input is null || !ArticleValidation.Key(request.IdempotencyKey, "draft-")) return Invalid();
         return Result(await services.GetRequiredService<ISender>().Send(
-            new CreateArticleDraft(user.GetClaim(Claims.Subject)!, request.IdempotencyKey!, request.Input), cancellationToken));
+            new CreateArticleDraft(user.GetClaim(Claims.Subject)!, request.IdempotencyKey!, request.Input), cancellationToken), user, Http(services));
     }
 
     [McpServerTool(Name = "publish_article", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false,
@@ -116,7 +119,7 @@ public static class WorkloadContentTools
             (request.Input.ClientId is not null && request.Input.ClientId != client)) return Invalid();
         if (request.Input.Approval is null) return Result(ArticleOutcome.Error(403, "signed_approval_required"));
         return Result(await services.GetRequiredService<ISender>().Send(new PublishArticleDraft(
-            client, request.IdempotencyKey!, request.ArticleId, request.Input with { ClientId = client }), cancellationToken));
+            client, request.IdempotencyKey!, request.ArticleId, request.Input with { ClientId = client }), cancellationToken), user, Http(services));
     }
 
     [McpServerTool(Name = "get_operation_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
@@ -128,6 +131,6 @@ public static class WorkloadContentTools
         if (user is null) return Denied();
         if (request is null || !(ArticleValidation.Key(request.OperationKey, "draft-") || ArticleValidation.Key(request.OperationKey, "publish-"))) return Invalid();
         return Result(await services.GetRequiredService<ISender>().Send(
-            new GetArticleOperation(user.GetClaim(Claims.Subject)!, request.OperationKey!), cancellationToken));
+            new GetArticleOperation(user.GetClaim(Claims.Subject)!, request.OperationKey!), cancellationToken), user, Http(services));
     }
 }
