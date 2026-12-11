@@ -180,6 +180,7 @@ public class Program
                 policy.RequireRole("SuperAdmin", "Admin", "ContentEditor");
             });
         });
+        var serviceIdentityEnabled = builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment);
         var allowedOrigins = builder.Configuration
             .GetSection("Cors:AllowedOrigins")
             .Get<string[]>()?
@@ -202,6 +203,9 @@ public class Program
         });
 
         var app = builder.Build();
+        // Operator-only provisioning exits before shop database initialization or web serving.
+        if (ServiceIdentityHosting.TryRunProvisioningAsync(app).GetAwaiter().GetResult())
+            return;
         app.UseForwardedHeaders();
 
         var swaggerEnabled = app.Environment.IsDevelopment() ||
@@ -244,6 +248,8 @@ public class Program
         }
         app.MapHealthChecks("/health");
         app.MapControllers();
+        if (serviceIdentityEnabled)
+            app.MapServiceIdentityEndpoints();
         app.Run();
     }
 }
