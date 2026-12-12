@@ -53,6 +53,45 @@ public sealed class AgentInterfaceTests
         Assert.Empty(services);
     }
 
+    [Theory]
+    [InlineData(Environments.Production, false, false)]
+    [InlineData(Environments.Production, true, true)]
+    [InlineData("Custom", true, false)]
+    public void Runtime_activation_requires_explicit_production_gate(string environment, bool optIn, bool accepted)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentInterface:Enabled"] = "true",
+            ["AgentInterface:ProductionEnabled"] = optIn.ToString(),
+            ["AgentInterface:PublicOrigin"] = "https://localhost/"
+        }).Build();
+        if (accepted)
+            Assert.True(AgentInterfaceHosting.AddPilot(services, config, builder.Environment));
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => AgentInterfaceHosting.AddPilot(services, config, builder.Environment));
+            Assert.Empty(services);
+        }
+    }
+
+    [Fact]
+    public void Production_opt_in_alone_does_not_enable_resources_or_allow_http()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AgentInterface:ProductionEnabled"] = "true"
+        }).Build();
+        Assert.False(AgentInterfaceHosting.AddPilot(services, config, builder.Environment));
+        Assert.Empty(services);
+        config["AgentInterface:Enabled"] = "true";
+        config["AgentInterface:PublicOrigin"] = "http://localhost/";
+        Assert.Throws<InvalidOperationException>(() => AgentInterfaceHosting.AddPilot(services, config, builder.Environment));
+    }
+
     [Fact]
     public async Task Remote_mcp_and_rest_share_catalog_handler_and_expose_only_public_read_tools()
     {

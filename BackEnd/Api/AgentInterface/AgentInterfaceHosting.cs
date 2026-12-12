@@ -19,8 +19,9 @@ public static class AgentInterfaceHosting
         var serviceEnabled = config.GetValue<bool>("AgentInterface:ServiceEnabled");
         var customerEnabled = config.GetValue<bool>("AgentInterface:CustomerEnabled");
         if (!publicEnabled && !serviceEnabled && !customerEnabled) return false;
-        if (!env.IsDevelopment() && !env.IsStaging())
-            throw new InvalidOperationException("Agent interface pilot is limited to Development/Staging.");
+        if (!env.IsDevelopment() && !env.IsStaging() &&
+            !(env.IsProduction() && config.GetValue<bool>("AgentInterface:ProductionEnabled")))
+            throw new InvalidOperationException("Agent interface requires Development/Staging or explicit Production activation.");
         if (publicEnabled) _ = ExpectedOrigin(config);
         if (customerEnabled && !config.GetValue<bool>("ServiceIdentity:Enabled"))
             throw new InvalidOperationException("Customer MCP requires service identity host.");

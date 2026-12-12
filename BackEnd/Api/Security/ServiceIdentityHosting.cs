@@ -29,9 +29,11 @@ public static class ServiceIdentityHosting
             return false;
         }
 
-        // This slice is a local/staging pilot. Production enablement requires a separate reviewed gate.
-        if (!environment.IsDevelopment() && !environment.IsStaging())
-            throw new InvalidOperationException("Service identity pilot is restricted to Development or Staging.");
+        // A separate operator gate is required in Production; the feature flags still
+        // control each resource. Unknown/custom environments remain unsupported.
+        if (!environment.IsDevelopment() && !environment.IsStaging() &&
+            !(environment.IsProduction() && configuration.GetValue<bool>("AgentInterface:ProductionEnabled")))
+            throw new InvalidOperationException("Service identity requires Development/Staging or explicit Production activation.");
 
         var connection = configuration.GetConnectionString("ServiceIdentity");
         if (string.IsNullOrWhiteSpace(connection))
@@ -54,6 +56,17 @@ public static class ServiceIdentityHosting
         var customerEnabled = configuration.GetValue<bool>("AgentInterface:CustomerEnabled");
         var customerResource = customerEnabled ? CustomerOAuth.Resource(configuration) : null;
         if (customerEnabled) _ = CustomerOAuth.ConsentOrigin(configuration);
+        // Resolve persistent certificates before registration so incomplete non-development
+        // configuration fails during host construction rather than on the first token request.
+        X509Certificate2? signing = null;
+        X509Certificate2? encryption = null;
+        if (!environment.IsDevelopment())
+        {
+            signing = LoadCertificate(configuration, "Signing");
+            encryption = LoadCertificate(configuration, "Encryption");
+            if (signing.Thumbprint == encryption.Thumbprint)
+                throw new InvalidOperationException("Signing and encryption certificates must differ.");
+        }
         services.AddDbContext<ServiceIdentityDbContext>(options =>
             ServiceIdentityDbContext.Configure(options, connection));
 
@@ -93,12 +106,8 @@ public static class ServiceIdentityHosting
                 }
                 else
                 {
-                    // Staging must use stable, distinct RSA keys mounted as secrets.
-                    var signing = LoadCertificate(configuration, "Signing");
-                    var encryption = LoadCertificate(configuration, "Encryption");
-                    if (signing.Thumbprint == encryption.Thumbprint)
-                        throw new InvalidOperationException("Signing and encryption certificates must differ.");
-                    options.AddSigningCertificate(signing).AddEncryptionCertificate(encryption);
+                    // Staging and Production use stable, distinct RSA keys mounted as secrets.
+                    options.AddSigningCertificate(signing!).AddEncryptionCertificate(encryption!);
                 }
 
                 options.UseAspNetCore().EnableTokenEndpointPassthrough();
@@ -137,9 +146,18 @@ public static class ServiceIdentityHosting
         var path = configuration[$"ServiceIdentity:{name}CertificatePath"];
         if (string.IsNullOrWhiteSpace(path))
             throw new InvalidOperationException($"{name} certificate path is required.");
-        return X509CertificateLoader.LoadPkcs12FromFile(path,
+        var certificate = X509CertificateLoader.LoadPkcs12FromFile(path,
             configuration[$"ServiceIdentity:{name}CertificatePassword"],
             X509KeyStorageFlags.EphemeralKeySet);
+        using var key = certificate.GetRSAPrivateKey();
+        var now = DateTime.UtcNow;
+        if (key is null || key.KeySize < 2048 || certificate.NotBefore.ToUniversalTime() > now ||
+            certificate.NotAfter.ToUniversalTime() <= now)
+        {
+            certificate.Dispose();
+            throw new InvalidOperationException($"{name} certificate must have a current RSA private key of at least 2048 bits.");
+        }
+        return certificate;
     }
 
     public static void MapServiceIdentityEndpoints(this WebApplication app)
