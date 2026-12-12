@@ -542,6 +542,231 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal("test-key-rotated", persistedAfter.ApprovalKeyId);
     }
 
+    private sealed class FailSecondLifecycleSave(IArticleIntegrationStore inner) : IArticleIntegrationStore
+    {
+        private int saves;
+        public IQueryable<Blog> Blogs => inner.Blogs;
+        public IQueryable<User> Users => inner.Users;
+        public IQueryable<BlogTag> BlogTags => inner.BlogTags;
+        public IQueryable<ArticleIntegrationLink> Links => inner.Links;
+        public void Add(Blog blog) => inner.Add(blog);
+        public void Add(ArticleIntegrationLink link) => inner.Add(link);
+        public Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct) =>
+            inner.WriteAsync(operation, ct);
+        public async Task SaveAsync(CancellationToken ct)
+        {
+            if (++saves == 2) throw new InvalidOperationException("Synthetic failure after first lifecycle save.");
+            await inner.SaveAsync(ct);
+        }
+    }
+
+    [ArticleIntegrationPostgresFact]
+    public async Task Lifecycle_replacement_preserves_public_slug_and_requires_exact_new_approval()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options;
+        await using var db = new AppDbContext(options);
+        var suffix = Guid.NewGuid().ToString("N");
+        var client = "life-" + suffix;
+        var other = "other-" + suffix;
+        var author = User.Create("Lifecycle Author", "life-" + suffix + "@example.test", "09000000003", "");
+        author.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "ContentEditor"), 0);
+        author.ChangePassword("test-only-not-a-real-password-hash", 0);
+        author.SetSlug("life-" + suffix, 0);
+        db.Users.Add(author);
+        await db.SaveChangesAsync();
+        using var rsa = RSA.Create(2048);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ContentIntegration:Enabled"] = "true",
+            ["ContentIntegration:PublishEnabled"] = "true",
+            ["ContentIntegration:DelegatedApprovalEnabled"] = "true",
+            ["ContentIntegration:PublicBaseUrl"] = "https://example.test/",
+            ["ServiceIdentity:Issuer"] = "https://api.example.test/api/service-identity/",
+            [$"ContentIntegration:Authors:{client}"] = author.Id.ToString(),
+            [$"ServiceIdentity:WorkloadMcpClients:{client}"] = "true",
+            [$"ServiceIdentity:WorkloadMcpClients:{other}"] = "true",
+            [$"ContentIntegration:ExtendedMcpRevisionClients:{client}"] = "true",
+            [$"ContentIntegration:ExtendedMcpLifecycleClients:{other}"] = "true",
+            [$"ContentIntegration:ApprovalAuthorities:{client}:KeyId"] = "fixture-key",
+            [$"ContentIntegration:ApprovalAuthorities:{client}:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
+        }).Build();
+        ArticleCapabilityHandler Handler(AppDbContext context) => new(new ArticleIntegrationStore(context),
+            new BlogContentQualityService(new BlogRepository(context)), config);
+        var handler = Handler(db);
+        var ct = CancellationToken.None;
+        const string audience = "https://api.example.test/mcp/service";
+        JsonElement Payload(ArticleOutcome result) => JsonSerializer.SerializeToElement(result.Payload);
+        int Id(ArticleOutcome result) => int.Parse(Payload(result).GetProperty("id").GetString()!);
+        ArticleRevisionInput Revision(ArticleIntegrationLink link) =>
+            new(link.Revision, link.ContentHash, link.SnapshotHash, link.IntentId, client);
+        async Task<ArticleIntegrationLink> Link(int id) => await db.ArticleIntegrationLinks.AsNoTracking().Include(x => x.Blog)
+            .SingleAsync(x => x.BlogId == id, ct);
+        SignedArticleApproval Approval(ArticleIntegrationLink link, string label)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return new("fixture-key", label + "-" + suffix, "human-fixture", 1,
+                link.ImportedBlogVersion!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), now, now + 90, null);
+        }
+        SignedArticleApproval Sign(SignedArticleApproval approval, byte[] message) =>
+            approval with { Signature = Convert.ToBase64String(rsa.SignData(message, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+        SignedArticleApproval SignLifecycle(ArticleIntegrationLink target, string key, ArticleIntegrationLink? live, string url, string label)
+        {
+            var approval = Approval(target, label);
+            return Sign(approval, ArticleApprovalAuthority.LifecycleMessage(audience, target, key, approval, url, live));
+        }
+        string Version(ArticleIntegrationLink link) => ArticleApprovalAuthority.BlogVersion(link.Blog).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var input = ArticleIntegrationTests.Draft(suffix);
+        var baseDraft = await handler.Handle(new CreateArticleDraft(client, "draft-" + suffix, input), ct);
+        Assert.Equal(201, baseDraft.StatusCode);
+        var original = await Link(Id(baseDraft));
+        var oldKey = "publish-" + suffix;
+        var originalUrl = "https://example.test/fa/blog/" + input.Slug;
+        var oldApproval = Approval(original, "original-approval");
+        oldApproval = Sign(oldApproval, ArticleApprovalAuthority.Message(audience, original, oldKey, oldApproval, originalUrl));
+        var oldPublish = new PublishArticleDraft(client, oldKey, original.BlogId, Revision(original) with { Approval = oldApproval });
+        Assert.Equal(200, (await handler.Handle(oldPublish, ct)).StatusCode);
+        original = await Link(original.BlogId);
+
+        var nextInput = input with { Revision = 2, Slug = "next-" + suffix, IntentId = "next-" + suffix,
+            ContentHash = new string('b',64),
+            Translations = new ArticleTranslations(input.Translations!.Fa! with { Title = "Revised " + suffix }, null) };
+        var nextDraft = await handler.Handle(new CreateOwnedArticleRevision(client, "revision-" + suffix,
+            original.BlogId, 1, original.SnapshotHash, nextInput), ct);
+        Assert.Equal(201, nextDraft.StatusCode);
+        var target = await Link(Id(nextDraft));
+        Assert.Equal(403, (await handler.Handle(new PreviewOwnedArticlePublication(client, target.BlogId), ct)).StatusCode);
+        config[$"ContentIntegration:ExtendedMcpLifecycleClients:{client}"] = "true";
+        Assert.Equal(404, (await handler.Handle(new PreviewOwnedArticlePublication(other, target.BlogId), ct)).StatusCode);
+        var preview = await handler.Handle(new PreviewOwnedArticlePublication(client, target.BlogId), ct);
+        Assert.Equal(200, preview.StatusCode);
+        Assert.Equal(originalUrl, Payload(preview).GetProperty("destination").GetString());
+        Assert.Equal(original.BlogId, Payload(preview).GetProperty("replaced_article_id").GetInt32());
+        Assert.Equal(Version(original), Payload(preview).GetProperty("live_version").GetString());
+        var replacementKey = "replace-" + suffix;
+        var replace = new PublishOwnedArticleRevision(client, replacementKey, target.BlogId, Revision(target),
+            original.BlogId, original.SnapshotHash, Version(original));
+        Assert.Equal(403, (await handler.Handle(replace, ct)).StatusCode);
+        var signed = SignLifecycle(target, replacementKey, original, originalUrl, "replace-approval");
+        replace = replace with { Input = replace.Input with { Approval = signed } };
+        Assert.Equal(409, (await handler.Handle(replace with { LiveVersion = "1" }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(replace with { ReplacedArticleId = null, LiveSnapshotHash = null, LiveVersion = null }, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(replace with { Input = replace.Input with { Approval = oldApproval } }, ct)).StatusCode);
+        var oldProtocol = Approval(target, "old-protocol");
+        oldProtocol = Sign(oldProtocol, ArticleApprovalAuthority.Message(audience, target, replacementKey, oldProtocol, originalUrl));
+        Assert.Equal(403, (await handler.Handle(replace with { Input = replace.Input with { Approval = oldProtocol } }, ct)).StatusCode);
+        config["ContentIntegration:PublicBaseUrl"] = "https://changed.example.test/";
+        Assert.Equal(403, (await handler.Handle(replace, ct)).StatusCode);
+        config["ContentIntegration:PublicBaseUrl"] = "https://example.test/";
+        Assert.True((await Link(original.BlogId)).Blog.IsActive);
+        Assert.False((await Link(target.BlogId)).Blog.IsActive);
+        Assert.Null((await Link(target.BlogId)).PublishKey);
+        Assert.Null((await Link(original.BlogId)).SupersededByArticleId);
+
+        // Force a failure after the first real SaveChanges (the old slug has
+        // been released inside the transaction). Disposal must roll back BOTH
+        // the retirement and the new approval evidence.
+        await using (var rollbackDb = new AppDbContext(options))
+        {
+            var failing = new ArticleCapabilityHandler(new FailSecondLifecycleSave(new ArticleIntegrationStore(rollbackDb)),
+                new BlogContentQualityService(new BlogRepository(rollbackDb)), config);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => failing.Handle(replace, ct));
+        }
+        Assert.True((await Link(original.BlogId)).Blog.IsActive);
+        Assert.Equal(input.Slug, (await Link(original.BlogId)).Blog.Slug);
+        Assert.Null((await Link(original.BlogId)).SupersededByArticleId);
+        Assert.False((await Link(target.BlogId)).Blog.IsActive);
+        Assert.Null((await Link(target.BlogId)).ExternalApprovalId);
+        Assert.Null((await Link(target.BlogId)).LifecycleRequestHash);
+        Assert.Equal(404, (await handler.Handle(new GetArticleOperation(client, replacementKey), ct)).StatusCode);
+
+        // Competing separately signed operations: one replacement only.
+        await using var dbA = new AppDbContext(options);
+        await using var dbB = new AppDbContext(options);
+        var rivalKey = "replace-rival-" + suffix;
+        var rival = replace with { Key = rivalKey, Input = replace.Input with
+            { Approval = SignLifecycle(target, rivalKey, original, originalUrl, "rival-approval") } };
+        var results = await Task.WhenAll(Handler(dbA).Handle(replace, ct), Handler(dbB).Handle(rival, ct));
+        Assert.Single(results.Where(x => x.StatusCode == 200));
+        Assert.Single(results.Where(x => x.StatusCode == 409));
+        var winner = results[0].StatusCode == 200 ? replace : rival;
+        db.ChangeTracker.Clear();
+        var retired = await Link(original.BlogId);
+        var published = await Link(target.BlogId);
+        Assert.False(retired.Blog.IsActive);
+        Assert.True(published.Blog.IsActive);
+        Assert.Equal(target.BlogId, retired.SupersededByArticleId);
+        Assert.Equal(original.BlogId, published.ReplacedArticleId);
+        Assert.Equal(input.Slug, published.Blog.Slug);
+        Assert.NotEqual(input.Slug, retired.Blog.Slug);
+        Assert.True(ArticleValidation.SnapshotMatches(retired));
+        Assert.True(ArticleValidation.SnapshotMatches(published));
+        Assert.Equal(original.SnapshotHash, retired.SnapshotHash);
+        Assert.Equal(target.SnapshotHash, published.SnapshotHash);
+        Assert.Equal(originalUrl, Payload(await handler.Handle(new GetArticleOperation(client, winner.Key), ct)).GetProperty("url").GetString());
+        Assert.Equal("changed", Payload(await handler.Handle(new GetArticleOperation(client, oldKey), ct)).GetProperty("status").GetString());
+        Assert.Equal(200, (await handler.Handle(winner, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(winner with { LiveVersion = "1" }, ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetArticleOperation(other, winner.Key), ct)).StatusCode);
+
+        var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        var queries = new BlogQueryHandler(new BlogRepository(db), null!, http);
+        var publicArticle = await queries.Handle(new GetBlogBySlugQuery { Slug = input.Slug! }, ct);
+        Assert.True(publicArticle.IsSuccess);
+        Assert.Equal(target.BlogId, publicArticle.Data!.Id);
+        Assert.Equal("Revised " + suffix, publicArticle.Data.TitleFa);
+        Assert.False((await queries.Handle(new GetBlogBySlugQuery { Slug = retired.Blog.Slug }, ct)).IsSuccess);
+
+        // A second replacement keeps the same canonical URL and verifies the
+        // earlier remapped snapshot without changing either immutable receipt.
+        var thirdInput = nextInput with { Revision = 3, Slug = "third-" + suffix, IntentId = "third-" + suffix };
+        var thirdDraft = await handler.Handle(new CreateOwnedArticleRevision(client, "revision-third-" + suffix,
+            published.BlogId, published.Revision, published.SnapshotHash, thirdInput), ct);
+        Assert.Equal(201, thirdDraft.StatusCode);
+        var thirdTarget = await Link(Id(thirdDraft));
+        var thirdKey = "replace-third-" + suffix;
+        var thirdSigned = SignLifecycle(thirdTarget, thirdKey, published, originalUrl, "third-approval");
+        var thirdPublish = new PublishOwnedArticleRevision(client, thirdKey, thirdTarget.BlogId,
+            Revision(thirdTarget) with { Approval = thirdSigned }, published.BlogId, published.SnapshotHash, Version(published));
+        Assert.Equal(200, (await handler.Handle(thirdPublish, ct)).StatusCode);
+        Assert.True(ArticleValidation.SnapshotMatches(await Link(published.BlogId)));
+        Assert.True(ArticleValidation.SnapshotMatches(await Link(thirdTarget.BlogId)));
+        Assert.Equal(input.Slug, (await Link(thirdTarget.BlogId)).Blog.Slug);
+        Assert.False((await Link(published.BlogId)).Blog.IsActive);
+        Assert.Equal("changed", Payload(await handler.Handle(new GetArticleOperation(client, winner.Key), ct)).GetProperty("status").GetString());
+        Assert.Equal(originalUrl, Payload(await handler.Handle(new GetArticleOperation(client, thirdKey), ct)).GetProperty("url").GetString());
+
+        // First publication of a managed revision with no previous live version.
+        var initialInput = ArticleIntegrationTests.Draft("initial-" + suffix);
+        var initial = await handler.Handle(new CreateArticleDraft(client, "draft-initial-" + suffix, initialInput), ct);
+        Assert.Equal(201, initial.StatusCode);
+        var initialLink = await Link(Id(initial));
+        var firstInput = initialInput with { Revision = 2, Slug = "first-" + suffix, IntentId = "first-" + suffix };
+        var firstDraft = await handler.Handle(new CreateOwnedArticleRevision(client, "revision-first-" + suffix,
+            initialLink.BlogId, 1, initialLink.SnapshotHash, firstInput), ct);
+        Assert.Equal(201, firstDraft.StatusCode);
+        var firstTarget = await Link(Id(firstDraft));
+        var firstPreview = await handler.Handle(new PreviewOwnedArticlePublication(client, firstTarget.BlogId), ct);
+        Assert.Equal(200, firstPreview.StatusCode);
+        Assert.Equal(JsonValueKind.Null, Payload(firstPreview).GetProperty("replaced_article_id").ValueKind);
+        var firstKey = "replace-first-" + suffix;
+        var firstUrl = "https://example.test/fa/blog/" + firstInput.Slug;
+        var firstSigned = SignLifecycle(firstTarget, firstKey, null, firstUrl, "first-approval");
+        var firstPublish = new PublishOwnedArticleRevision(client, firstKey, firstTarget.BlogId,
+            Revision(firstTarget) with { Approval = firstSigned }, null, null, null);
+        Assert.Equal(200, (await handler.Handle(firstPublish, ct)).StatusCode);
+        Assert.False((await Link(initialLink.BlogId)).Blog.IsActive);
+        Assert.True((await Link(firstTarget.BlogId)).Blog.IsActive);
+        config[$"ContentIntegration:ExtendedMcpLifecycleClients:{client}"] = null;
+        Assert.Equal(403, (await handler.Handle(firstPublish, ct)).StatusCode);
+        Assert.Equal(200, (await handler.Handle(new GetArticleOperation(client, firstKey), ct)).StatusCode);
+    }
+
     [ArticleIntegrationPostgresFact]
     public async Task Public_catalog_capability_filters_hidden_entities_and_bounds_results()
     {

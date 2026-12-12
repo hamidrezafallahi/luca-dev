@@ -53,6 +53,23 @@ public sealed class ArticleIntegrationTests
     }
 
     [Fact]
+    public void Lifecycle_signature_message_has_distinct_domain_and_explicit_null_predecessor()
+    {
+        var link = ArticleIntegrationLink.Create("client", "content", 2, "intent",
+            new string('a',64), new string('b',64), new string('c',64), "revision-key", 42, DateTime.UtcNow, 123);
+        var approval = new SignedArticleApproval("key", "approval", "human", 1, "123", 100, 190, null);
+        const string audience = "https://api.example.test/mcp/service";
+        const string destination = "https://example.test/fa/blog/original";
+        var expected = string.Join("\n", new[] {
+            "content-lifecycle-approval-v1", "content-approval-v2", audience, "client", "42", "content", "2",
+            "intent", new string('a',64), new string('b',64), "revision-key", "replace-key",
+            "123", "approval", "human", "1", "100", "190", "key", destination, "none", "none", "none", "none"
+        });
+        Assert.Equal(expected, System.Text.Encoding.UTF8.GetString(
+            ArticleApprovalAuthority.LifecycleMessage(audience, link, "replace-key", approval, destination, null)));
+    }
+
+    [Fact]
     public void Approval_expires_and_is_one_use()
     {
         var now = DateTime.UtcNow;

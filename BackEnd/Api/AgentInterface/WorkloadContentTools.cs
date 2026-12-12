@@ -39,6 +39,12 @@ public sealed record McpOwnedRevisionRequest([property: JsonPropertyName("idempo
     [property: JsonPropertyName("base_article_id")] int BaseArticleId,
     [property: JsonPropertyName("base_revision")] int BaseRevision,
     [property: JsonPropertyName("base_snapshot_hash")] string? BaseSnapshotHash, ArticleDraftInput? Input);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record McpLifecyclePublishRequest([property: JsonPropertyName("idempotency_key")] string? IdempotencyKey,
+    [property: JsonPropertyName("article_id")] int ArticleId, ArticleRevisionInput? Input,
+    [property: JsonPropertyName("replaced_article_id")] int? ReplacedArticleId = null,
+    [property: JsonPropertyName("live_snapshot_hash")] string? LiveSnapshotHash = null,
+    [property: JsonPropertyName("live_version")] string? LiveVersion = null);
 public sealed record McpArticleResult(string Profile, [property: JsonPropertyName("status_code")] int StatusCode, JsonElement Payload,
     [property: JsonPropertyName("client_id")] string? ClientId, string? Resource);
 
@@ -80,6 +86,20 @@ public static class WorkloadContentTools
         if (await ExtendedRevision(http) is not null)
             tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(nameof(CreateRevision))!,
                 target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+        if (await ExtendedLifecycle(http) is not null)
+            foreach (var method in new[] { nameof(PreviewPublication), nameof(PublishRevision) })
+                tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(method)!,
+                    target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+    }
+
+    private static async Task<ClaimsPrincipal?> ExtendedLifecycle(HttpContext? http)
+    {
+        var user = await Authorized(http, ServiceIdentityPolicies.McpPublishPolicy);
+        var reader = await Authorized(http, ServiceIdentityPolicies.McpReadPolicy);
+        if (http is null || user is null || reader is null || user.GetClaim(Claims.Subject) is not { } client ||
+            reader.GetClaim(Claims.Subject) != client) return null;
+        return ArticleApprovalAuthority.LifecycleEnabled(
+            http.RequestServices.GetRequiredService<IConfiguration>(), client) ? user : null;
     }
 
     private static async Task<ClaimsPrincipal?> ExtendedRevision(HttpContext? http)
@@ -257,6 +277,43 @@ public static class WorkloadContentTools
         // Best effort recheck; a committed write cannot be undone by subsequent revocation.
         // Do not infer absence of side effects from a denied or lost response.
         var current = await ExtendedRevision(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        return Result(outcome, user, http);
+    }
+
+    [McpServerTool(Name = "preview_owned_article_publication", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("Inspect an owned latest revision's publication plan: exact destination, current live article and version, and required lifecycle approval protocol. Does not publish.")]
+    public static async Task<CallToolResult> PreviewPublication(IServiceProvider services, McpOwnedArticleRequest? request, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedLifecycle(http);
+        if (user is null) return Denied();
+        if (request is null || request.ArticleId <= 0) return Invalid();
+        var client = user.GetClaim(Claims.Subject)!;
+        var outcome = await services.GetRequiredService<ISender>().Send(new PreviewOwnedArticlePublication(client, request.ArticleId), cancellationToken);
+        var current = await ExtendedLifecycle(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        return Result(outcome, user, http);
+    }
+
+    [McpServerTool(Name = "publish_owned_article_revision", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("Publish a latest owned managed revision only with a fresh independent lifecycle approval. Atomically replace the expected live version at its existing URL. Use replace- operation key; reconcile unknown outcomes, never blindly retry.")]
+    public static async Task<CallToolResult> PublishRevision(IServiceProvider services, McpLifecyclePublishRequest? request, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedLifecycle(http);
+        if (user is null) return Denied();
+        var client = user.GetClaim(Claims.Subject)!;
+        if (request?.Input is null || request.ArticleId <= 0 ||
+            !ArticleValidation.Key(request.IdempotencyKey, ArticleValidation.LifecycleKeyPrefix) ||
+            (request.Input.ClientId is not null && request.Input.ClientId != client)) return Invalid();
+        if (request.Input.Approval is null) return Result(ArticleOutcome.Error(403, "signed_approval_required"));
+        var outcome = await services.GetRequiredService<ISender>().Send(new PublishOwnedArticleRevision(client,
+            request.IdempotencyKey!, request.ArticleId, request.Input with { ClientId = client },
+            request.ReplacedArticleId, request.LiveSnapshotHash, request.LiveVersion), cancellationToken);
+        var current = await ExtendedLifecycle(http);
         if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
         return Result(outcome, user, http);
     }

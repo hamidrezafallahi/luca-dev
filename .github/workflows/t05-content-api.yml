@@ -119,6 +119,23 @@ jobs:
           actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
           assert actual == expected, actual
           PY
+      - name: Review article lifecycle migration scope
+        run: |
+          dotnet ef migrations script 20261212120000_AddPaymentReconciliationEvidence 20261212130000_AddArticleLifecycleEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-article-lifecycle.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-article-lifecycle.sql').read_text()
+          statements = [s.strip() for s in sql.split(';') if s.strip()]
+          expected = {
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleExpectedSlug" character varying(200)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleImportedSlug" character varying(200)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleRequestHash" character varying(64)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "ReplacedArticleId" integer',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "SupersededByArticleId" integer',
+          }
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          assert actual == expected, actual
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
@@ -126,6 +143,8 @@ jobs:
             BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval*.cs
             t05-delegated-approval.sql
             t05-payment-evidence.sql
+            t05-article-lifecycle.sql
+            BackEnd/Infrastructure/Migrations/*_AddArticleLifecycleEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddPaymentReconciliationEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs

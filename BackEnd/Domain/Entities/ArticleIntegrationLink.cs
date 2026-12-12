@@ -29,6 +29,34 @@ public sealed class ArticleIntegrationLink
     public string? ApprovalSignatureHash { get; private set; }
     public string? PublishKey { get; private set; }
     public DateTime? PublishedAt { get; private set; }
+    // Preserve the imported snapshot hash while atomically moving the public slug.
+    public string? LifecycleImportedSlug { get; private set; }
+    public string? LifecycleExpectedSlug { get; private set; }
+    public int? SupersededByArticleId { get; private set; }
+    public int? ReplacedArticleId { get; private set; }
+    public string? LifecycleRequestHash { get; private set; }
+
+    public void RecordReplacement(int? replacedArticleId, string requestHash, string? publicSlug)
+    {
+        if (PublishedAt.HasValue || LifecycleRequestHash is not null)
+            throw new InvalidOperationException("Already published.");
+        ReplacedArticleId = replacedArticleId;
+        LifecycleRequestHash = requestHash;
+        if (publicSlug is not null)
+        {
+            LifecycleImportedSlug = Blog.Slug;
+            LifecycleExpectedSlug = publicSlug;
+        }
+    }
+
+    public void RecordSupersession(int successorId, string archiveSlug)
+    {
+        if (!PublishedAt.HasValue || SupersededByArticleId.HasValue || successorId <= 0 || successorId == BlogId)
+            throw new InvalidOperationException("Invalid supersession.");
+        LifecycleImportedSlug ??= Blog.Slug;
+        LifecycleExpectedSlug = archiveSlug;
+        SupersededByArticleId = successorId;
+    }
 
     public static ArticleIntegrationLink Create(string clientId, string externalId, int revision,
         string intentId, string contentHash, string snapshotHash, string requestHash,

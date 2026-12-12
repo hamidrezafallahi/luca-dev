@@ -60,6 +60,10 @@ public sealed record GetOwnedArticleDetails(string ClientId, int BlogId, string?
 public sealed record CreateOwnedArticleRevision(string ClientId, string Key, int BaseArticleId,
     int BaseRevision, string BaseSnapshotHash, ArticleDraftInput Input) : IRequest<ArticleOutcome>;
 
+public sealed record PreviewOwnedArticlePublication(string ClientId, int BlogId) : IRequest<ArticleOutcome>;
+public sealed record PublishOwnedArticleRevision(string ClientId, string Key, int BlogId,
+    ArticleRevisionInput Input, int? ReplacedArticleId, string? LiveSnapshotHash, string? LiveVersion) : IRequest<ArticleOutcome>;
+
 public static class OwnedArticleDiscovery
 {
     public const int DefaultPageSize = 10;

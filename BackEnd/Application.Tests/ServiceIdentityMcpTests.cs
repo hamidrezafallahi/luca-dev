@@ -313,6 +313,52 @@ public sealed class ServiceIdentityMcpTests
         Assert.True(reconcileRevision.IsError);
         Assert.Equal(404, reconcileRevision.StructuredContent!.Value.GetProperty("status_code").GetInt32());
 
+        // Lifecycle is a separate opt-in, requires current publish AND read grants.
+        var lifecycleArgs = new Dictionary<string, object?> { ["request"] = new { article_id = 1 } };
+        string LifecycleCall(string name, Dictionary<string, object?> args) => ",\"params\":" +
+            JsonSerializer.Serialize(new { name, arguments = args });
+        using var disabledLifecycle = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("preview_owned_article_publication", lifecycleArgs));
+        Assert.DoesNotContain("fake-lifecycle-preview", await disabledLifecycle.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpLifecycleClients:{reader}"] = "true";
+        builder.Configuration[$"ContentIntegration:ExtendedMcpLifecycleClients:{writer}"] = "true";
+        Assert.DoesNotContain((await readMcp.ListToolsAsync()).Select(t => t.Name), x => x == "publish_owned_article_revision");
+        Assert.Equal(new[] { "content_health", "create_article_draft", "get_operation_status", "preview_owned_article_publication",
+            "publish_article", "publish_owned_article_revision" }, (await writeMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var lifecyclePreview = await writeMcp.CallToolAsync("preview_owned_article_publication", lifecycleArgs);
+        Assert.NotEqual(true, lifecyclePreview.IsError);
+        Assert.Equal(writer, lifecyclePreview.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        Dictionary<string, object?> LifecyclePublish(string? client, bool signed, string prefix = "replace-") => new()
+        {
+            ["request"] = new { idempotency_key = prefix + suffix, article_id = 1,
+                input = new { revision = 2, content_hash = new string('a',64), snapshot_hash = new string('b',64),
+                    intent_id = "fixture", client_id = client, approval = signed ? approval : null } }
+        };
+        var unsignedLifecycle = await writeMcp.CallToolAsync("publish_owned_article_revision", LifecyclePublish(null, false));
+        Assert.True(unsignedLifecycle.IsError);
+        Assert.Equal(403, unsignedLifecycle.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var forgedLifecycle = await writeMcp.CallToolAsync("publish_owned_article_revision", LifecyclePublish(reader, true));
+        Assert.True(forgedLifecycle.IsError);
+        Assert.Equal(422, forgedLifecycle.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var wrongLifecycleKey = await writeMcp.CallToolAsync("publish_owned_article_revision", LifecyclePublish(null, true, "publish-"));
+        Assert.True(wrongLifecycleKey.IsError);
+        Assert.Equal(422, wrongLifecycleKey.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        using var readerLifecycle = await Raw("/mcp/service", readToken, "tools/call",
+            LifecycleCall("publish_owned_article_revision", LifecyclePublish(null, true)));
+        Assert.DoesNotContain("fake-lifecycle-publish", await readerLifecycle.Content.ReadAsStringAsync());
+        var lifecyclePublish = await writeMcp.CallToolAsync("publish_owned_article_revision", LifecyclePublish(null, true));
+        Assert.NotEqual(true, lifecyclePublish.IsError);
+        Assert.Equal(writer, lifecyclePublish.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpLifecycleClients:{reader}"] = null;
+        builder.Configuration[$"ContentIntegration:ExtendedMcpLifecycleClients:{writer}"] = null;
+        using var removedLifecycle = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("publish_owned_article_revision", LifecyclePublish(null, true)));
+        Assert.DoesNotContain("fake-lifecycle-publish", await removedLifecycle.Content.ReadAsStringAsync());
+        var lifecycleReconcile = await writeMcp.CallToolAsync("get_operation_status", new Dictionary<string, object?>
+            { ["request"] = new { operation_key = "replace-" + suffix } });
+        Assert.True(lifecycleReconcile.IsError);
+        Assert.Equal(404, lifecycleReconcile.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+
         // Removing the operator marker is not a downgrade to REST when the DB grant remains.
         builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
         using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
@@ -415,7 +461,9 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>,
     IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>,
-    IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>
+    IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>,
+    IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>,
+    IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -436,6 +484,10 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
             content = q.BlogId == int.MaxValue ? new string('x', 410000) : "fixture" }));
     public Task<ArticleOutcome> Handle(CreateOwnedArticleRevision q, CancellationToken ct) =>
         Task.FromResult(new ArticleOutcome(201, new { marker = "fake-revision-dispatched", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(PreviewOwnedArticlePublication q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-lifecycle-preview", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(PublishOwnedArticleRevision q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-lifecycle-publish", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

@@ -31,6 +31,9 @@ public static class ArticleApprovalAuthority
     public static bool RevisionManagementEnabled(IConfiguration config, string client) =>
         IsMcpClient(config, client) && config.GetValue<bool>($"ContentIntegration:ExtendedMcpRevisionClients:{client}");
 
+    public static bool LifecycleEnabled(IConfiguration config, string client) =>
+        IsMcpClient(config, client) && config.GetValue<bool>($"ContentIntegration:ExtendedMcpLifecycleClients:{client}");
+
     public static string? McpResource(IConfiguration config) =>
         Audience(config) is { } origin ? origin + McpPath : null;
 
@@ -89,20 +92,51 @@ public static class ArticleApprovalAuthority
         return Encoding.UTF8.GetBytes(string.Join("\n", mcp ? fields.Append(publicUrl) : fields));
     }
 
+    public const string LifecycleApprovalProtocol = "content-lifecycle-approval-v1";
+    public static byte[] LifecycleMessage(string audience, ArticleIntegrationLink target, string operationKey,
+        SignedArticleApproval approval, string destination, ArticleIntegrationLink? live)
+    {
+        if (!audience.EndsWith(McpPath, StringComparison.Ordinal))
+            throw new ArgumentException("Lifecycle requires the MCP audience.");
+        var baseMessage = Encoding.UTF8.GetString(Message(audience, target, operationKey, approval, destination));
+        return Encoding.UTF8.GetBytes(string.Join("\n", LifecycleApprovalProtocol, baseMessage,
+            live is null ? "none" : N(live.BlogId), live is null ? "none" : N(live.Revision),
+            live?.SnapshotHash ?? "none", live is null ? "none" : N(BlogVersion(live.Blog))));
+    }
+
+    public static bool VerifyLifecycle(IConfiguration config, ArticleIntegrationLink target, string operationKey,
+        SignedArticleApproval? approval, DateTime now, string destination, ArticleIntegrationLink? live, out string signatureHash)
+    {
+        signatureHash = "";
+        var audience = Audience(config, target.ClientId);
+        if (!LifecycleEnabled(config, target.ClientId) || audience is null ||
+            destination != PublicUrl(config, live?.Blog ?? target.Blog)) return false;
+        return VerifyCore(config, target, operationKey, LifecycleKeyPrefix, approval, now, audience, destination,
+            a => LifecycleMessage(audience, target, operationKey, a, destination, live), out signatureHash);
+    }
+
     public static bool Verify(IConfiguration config, ArticleIntegrationLink link, string publishKey,
         SignedArticleApproval? approval, DateTime now, out string signatureHash)
     {
+        var audience = Audience(config, link.ClientId);
+        var publicUrl = IsMcpClient(config, link.ClientId) ? PublicUrl(config, link.Blog) : null;
+        return VerifyCore(config, link, publishKey, "publish-", approval, now, audience, publicUrl,
+            a => Message(audience!, link, publishKey, a, publicUrl), out signatureHash);
+    }
+
+    private static bool VerifyCore(IConfiguration config, ArticleIntegrationLink link, string keyValue, string keyPrefix,
+        SignedArticleApproval? approval, DateTime now, string? audience, string? publicUrl,
+        Func<SignedArticleApproval, byte[]> message, out string signatureHash)
+    {
         signatureHash = "";
         var keyId = KeyId(config, link.ClientId);
-        var audience = Audience(config, link.ClientId);
         var mcp = IsMcpClient(config, link.ClientId);
-        var publicUrl = mcp ? PublicUrl(config, link.Blog) : null;
         if ((mcp && publicUrl is null) || approval is null || keyId is null || audience is null || approval.KeyId != keyId ||
             !Identifier(approval.ApprovalId) || !Identifier(approval.ApproverId) ||
             approval.PolicyRevision <= 0 || link.ImportedBlogVersion is null ||
             approval.DraftVersion != N(link.ImportedBlogVersion.Value) ||
             link.ImportedBlogVersion != BlogVersion(link.Blog) ||
-            !Key(publishKey, "publish-") || approval.Signature is null ||
+            !Key(keyValue, keyPrefix) || approval.Signature is null ||
             approval.Signature.Length is < 344 or > 684) return false;
         var seconds = new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds();
         // Five seconds clock skew; assertion expires within 120s, no stale/future approval.
@@ -115,7 +149,7 @@ public static class ArticleApprovalAuthority
         {
             var signature = Convert.FromBase64String(approval.Signature);
             if (Convert.ToBase64String(signature) != approval.Signature ||
-                !key.VerifyData(Message(audience, link, publishKey, approval, publicUrl), signature,
+                !key.VerifyData(message(approval), signature,
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) return false;
             signatureHash = Convert.ToHexString(SHA256.HashData(signature)).ToLowerInvariant();
             return true;

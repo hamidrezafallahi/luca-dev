@@ -12,7 +12,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>, IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>, IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>, IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>,
+    IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>, IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>
 {
     private bool Enabled => config.GetValue<bool>("ContentIntegration:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("ContentIntegration:PublishEnabled");
@@ -33,11 +34,11 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         store.Links.Include(x => x.Blog).SingleOrDefaultAsync(x => x.ClientId == client &&
             (x.DraftKey == key || x.PublishKey == key), ct);
     private async Task<bool> Unchanged(ArticleIntegrationLink link, CancellationToken ct) =>
-        !link.Blog.IsDeleted && Snapshot(link.Blog) == link.SnapshotHash &&
+        !link.Blog.IsDeleted && SnapshotMatches(link) &&
         !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
     private string? Url(Blog b) => ArticleApprovalAuthority.PublicUrl(config, b);
     private static string Status(ArticleIntegrationLink link, bool unchanged) =>
-        !unchanged || link.Blog.IsActive != link.PublishedAt.HasValue ? "changed" :
+        !unchanged || link.SupersededByArticleId.HasValue || link.Blog.IsActive != link.PublishedAt.HasValue ? "changed" :
         link.Blog.IsActive ? "published" : "draft";
 
     private async Task<ArticleOutcome> Receipt(ArticleIntegrationLink link, CancellationToken ct) =>
@@ -164,6 +165,133 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             store.Add(link);
             await store.SaveAsync(ct);
             return new ArticleOutcome(201, (await Receipt(link, ct)).Payload);
+        }, ct);
+    }
+
+    private sealed record LifecyclePlan(ArticleIntegrationLink Target, ArticleIntegrationLink? Live, string Destination);
+    private async Task<(ArticleOutcome? Error, LifecyclePlan? Plan)> PlanPublication(string client, int id, bool tracked, CancellationToken ct)
+    {
+        if (!Publishing || !ArticleApprovalAuthority.LifecycleEnabled(config, client))
+            return (ArticleOutcome.Error(403, "revision_lifecycle_disabled"), null);
+        var owned = store.Links.Where(x => x.ClientId == client && x.BlogId == id);
+        if (!tracked) owned = owned.AsNoTracking();
+        var target = await BoundedBodies(owned).Include(x => x.Blog).SingleOrDefaultAsync(ct);
+        if (target is null)
+            return (await owned.AnyAsync(ct) ? Conflict("revision_changed") : NotFound(), null);
+        if (!Key(target.DraftKey, RevisionKeyPrefix) || target.PublishedAt.HasValue || target.Blog.IsActive ||
+            target.SupersededByArticleId.HasValue || !await Unchanged(target, ct) ||
+            target.ImportedBlogVersion != ArticleApprovalAuthority.BlogVersion(target.Blog))
+            return (Conflict("revision_changed"), null);
+        var series = Series(client, target.ExternalId);
+        if (await series.AnyAsync(x => x.Revision > target.Revision, ct))
+            return (Conflict("revision_not_latest"), null);
+        var activeIds = await series.Where(x => x.Blog.IsActive).Select(x => x.BlogId).Take(2).ToListAsync(ct);
+        if (activeIds.Count > 1) return (Conflict("multiple_live_revisions"), null);
+        ArticleIntegrationLink? live = null;
+        if (activeIds.Count == 1)
+        {
+            var active = series.Where(x => x.BlogId == activeIds[0]);
+            if (!tracked) active = active.AsNoTracking();
+            live = await BoundedBodies(active).Include(x => x.Blog).SingleOrDefaultAsync(ct);
+            if (live is null || live.Revision >= target.Revision || Status(live, await Unchanged(live, ct)) != "published")
+                return (Conflict("live_revision_changed"), null);
+        }
+        else if (await series.AnyAsync(x => x.PublishedAt.HasValue, ct))
+            return (Conflict("previously_unpublished_requires_review"), null);
+        var author = Author(client);
+        if (author <= 0 || target.Blog.AuthorId != author ||
+            (live is not null && live.Blog.AuthorId != author) || !await IsAuthor(author, ct))
+            return (ArticleOutcome.Error(403, "author_not_configured"), null);
+        var destination = Url(live?.Blog ?? target.Blog);
+        return destination is null ? (ArticleOutcome.Error(503, "public_url_not_configured"), null) :
+            (null, new LifecyclePlan(target, live, destination));
+    }
+
+    private static string LiveVersion(ArticleIntegrationLink link) =>
+        ArticleApprovalAuthority.BlogVersion(link.Blog).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public async Task<ArticleOutcome> Handle(PreviewOwnedArticlePublication request, CancellationToken ct)
+    {
+        if (!Identifier(request.ClientId) || request.BlogId <= 0) return Invalid("invalid_lifecycle_input");
+        var (error, plan) = await PlanPublication(request.ClientId, request.BlogId, false, ct);
+        if (error is not null) return error;
+        var target = plan!.Target;
+        var live = plan.Live;
+        return ArticleOutcome.Ok(new
+        {
+            receipt = (await Receipt(target, ct)).Payload,
+            destination = plan.Destination, replaced_article_id = live?.BlogId,
+            live_revision = live?.Revision, live_snapshot_hash = live?.SnapshotHash,
+            live_version = live is null ? null : LiveVersion(live),
+            approval_protocol = ArticleApprovalAuthority.LifecycleApprovalProtocol
+        });
+    }
+
+    public Task<ArticleOutcome> Handle(PublishOwnedArticleRevision request, CancellationToken ct)
+    {
+        if (!Publishing || !ArticleApprovalAuthority.LifecycleEnabled(config, request.ClientId))
+            return Task.FromResult(ArticleOutcome.Error(403, "revision_lifecycle_disabled"));
+        if (!Identifier(request.ClientId) || !Key(request.Key, LifecycleKeyPrefix) || request.BlogId <= 0 ||
+            request.Input is null || request.Input.ClientId != request.ClientId ||
+            (request.ReplacedArticleId.HasValue
+                ? request.ReplacedArticleId <= 0 || !Hash(request.LiveSnapshotHash) ||
+                    request.LiveVersion is null || request.LiveVersion.Length > 20 ||
+                    !long.TryParse(request.LiveVersion, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out _)
+                : request.LiveSnapshotHash is not null || request.LiveVersion is not null))
+            return Task.FromResult(Invalid("invalid_lifecycle_input"));
+        if (request.Input.Approval is null)
+            return Task.FromResult(ArticleOutcome.Error(403, "signed_approval_required"));
+        var requestHash = Digest(request);
+        return store.WriteAsync(async () =>
+        {
+            var prior = await ByKey(request.ClientId, request.Key, ct);
+            if (prior is not null)
+                return prior.BlogId == request.BlogId && prior.PublishKey == request.Key &&
+                    prior.LifecycleRequestHash == requestHash
+                    ? await Receipt(prior, ct) : Conflict("idempotency_key_reused");
+            var (error, plan) = await PlanPublication(request.ClientId, request.BlogId, true, ct);
+            if (error is not null) return error;
+            var target = plan!.Target;
+            var live = plan.Live;
+            if (!Matches(target, request.Input) || request.ReplacedArticleId != live?.BlogId ||
+                request.LiveSnapshotHash != live?.SnapshotHash ||
+                request.LiveVersion != (live is null ? null : LiveVersion(live)))
+                return Conflict("publication_plan_changed");
+            if (!ArticleApprovalAuthority.VerifyLifecycle(config, target, request.Key, request.Input.Approval,
+                DateTime.UtcNow, plan.Destination, live, out _))
+                return ArticleOutcome.Error(403, "invalid_signed_approval");
+            if (await store.Links.AnyAsync(x => x.ClientId == request.ClientId &&
+                x.ExternalApprovalId == request.Input.Approval.ApprovalId, ct))
+                return Conflict("approval_already_used");
+            var verdict = await quality.ValidateAsync(Quality(target.Blog, target.BlogId), ct);
+            if (!verdict.IsValid) return new ArticleOutcome(422, new { error = "content_quality", errors = verdict.Errors });
+            var archiveSlug = live is null ? null : "retired-" + Guid.NewGuid().ToString("N");
+            if (archiveSlug is not null && await store.Blogs.AnyAsync(x => x.Slug == archiveSlug, ct))
+                return Conflict("archive_slug_conflict");
+            var now = DateTime.UtcNow;
+            if (!Publishing || !ArticleApprovalAuthority.VerifyLifecycle(config, target, request.Key, request.Input.Approval,
+                now, plan.Destination, live, out var digest))
+                return ArticleOutcome.Error(403, "invalid_signed_approval");
+
+            var publicSlug = live?.Blog.Slug;
+            target.RecordReplacement(live?.BlogId, requestHash, publicSlug);
+            var approval = request.Input.Approval;
+            target.PublishDelegated(request.Key, now, DateTimeOffset.FromUnixTimeSeconds(approval.ExpiresAt).UtcDateTime,
+                approval.ApprovalId!, approval.ApproverId!, approval.KeyId!, approval.PolicyRevision, digest);
+            if (live is not null)
+            {
+                // Unique slug constraint: release the old slug first, then assign it
+                // to the successor. Both saves are inside the same serializable transaction.
+                live.RecordSupersession(target.BlogId, archiveSlug!);
+                live.Blog.Update(0, slug: archiveSlug);
+                live.Blog.SetActive(false, 0);
+                await store.SaveAsync(ct);
+                target.Blog.Update(0, slug: publicSlug);
+            }
+            target.Blog.SetActive(true, 0);
+            await store.SaveAsync(ct);
+            return await Receipt(target, ct);
         }, ct);
     }
 
@@ -340,7 +468,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             var status = "changed";
             if (links.TryGetValue(row.BlogId, out var link))
                 status = Status(link, !link.Blog.IsDeleted && !tagged.Contains(row.BlogId) &&
-                    Snapshot(link.Blog) == link.SnapshotHash);
+                    SnapshotMatches(link));
             if (request.Status is not (null or "all") && request.Status != status) continue;
             items.Add(new
             {
