@@ -93,7 +93,7 @@ public static class ServiceClientProvisioning
 
     private static void ValidateId(string id)
     {
-        if (!Regex.IsMatch(id, "^[a-z0-9][a-z0-9._-]{2,63}$", RegexOptions.CultureInvariant))
+        if (CustomerOAuth.ReservedClientId(id) || !Regex.IsMatch(id, "^[a-z0-9][a-z0-9._-]{2,63}$", RegexOptions.CultureInvariant))
             throw new InvalidOperationException("Client ID must be 3-64 lowercase letters, digits or ._-.");
     }
 

@@ -51,6 +51,7 @@ public sealed class ServiceScopeHandler(IOpenIddictApplicationManager applicatio
             return;
 
         var clientId = context.User.GetClaim(Claims.Subject)!;
+        if (CustomerOAuth.ReservedClientId(clientId) || clientId.StartsWith(CustomerOAuth.SubjectPrefix, StringComparison.Ordinal)) return;
         var dedicated = ArticleApprovalAuthority.IsMcpClient(config, clientId);
         var expected = requirement.Mcp ? ArticleApprovalAuthority.McpResource(config) : ServiceIdentityPolicies.Audience;
         if (expected is null || dedicated != requirement.Mcp ||

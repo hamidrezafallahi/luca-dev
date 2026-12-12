@@ -23,7 +23,11 @@ public static class ServiceIdentityHosting
         IConfiguration configuration, IWebHostEnvironment environment)
     {
         if (!configuration.GetValue<bool>("ServiceIdentity:Enabled"))
+        {
+            if (configuration.GetValue<bool>("AgentInterface:CustomerEnabled"))
+                throw new InvalidOperationException("Customer MCP requires the identity host.");
             return false;
+        }
 
         // This slice is a local/staging pilot. Production enablement requires a separate reviewed gate.
         if (!environment.IsDevelopment() && !environment.IsStaging())
@@ -47,6 +51,9 @@ public static class ServiceIdentityHosting
 
         var mcpResource = ArticleApprovalAuthority.McpResource(configuration)!;
         var mcpEnabled = configuration.GetValue<bool>("AgentInterface:ServiceEnabled");
+        var customerEnabled = configuration.GetValue<bool>("AgentInterface:CustomerEnabled");
+        var customerResource = customerEnabled ? CustomerOAuth.Resource(configuration) : null;
+        if (customerEnabled) _ = CustomerOAuth.ConsentOrigin(configuration);
         services.AddDbContext<ServiceIdentityDbContext>(options =>
             ServiceIdentityDbContext.Configure(options, connection));
 
@@ -66,6 +73,16 @@ public static class ServiceIdentityHosting
                 if (mcpEnabled) options.RegisterResources(mcpResource);
                 options.SetJsonWebKeySetEndpointUris(new Uri(issuer, "jwks"));
                 options.AllowClientCredentialsFlow();
+                if (customerEnabled)
+                {
+                    options.SetAuthorizationEndpointUris(new Uri(issuer, "authorize"));
+                    options.AllowAuthorizationCodeFlow();
+                    options.RequireProofKeyForCodeExchange();
+                    options.SetAuthorizationCodeLifetime(TimeSpan.FromMinutes(2));
+                    options.RegisterResources(customerResource!);
+                    options.RegisterScopes(CustomerOAuth.Scopes);
+                    options.UseAspNetCore().EnableAuthorizationEndpointPassthrough();
+                }
                 options.RegisterScopes(ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope);
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(5));
 
@@ -92,12 +109,14 @@ public static class ServiceIdentityHosting
                 options.UseLocalServer();
                 options.AddAudiences(ServiceIdentityPolicies.Audience);
                 if (mcpEnabled) options.AddAudiences(mcpResource);
+                if (customerEnabled) options.AddAudiences(customerResource!);
                 options.EnableTokenEntryValidation();
                 options.UseAspNetCore();
             });
 
         // Leave the legacy default Bearer scheme and CatalogWrite policy unchanged.
         services.AddScoped<IAuthorizationHandler, ServiceScopeHandler>();
+        if (customerEnabled) CustomerOAuth.AddAuthorization(services);
         services.AddAuthorization(options =>
         {
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.ReadPolicy,
@@ -126,6 +145,7 @@ public static class ServiceIdentityHosting
     public static void MapServiceIdentityEndpoints(this WebApplication app)
     {
         app.MapPost(TokenPath, IssueToken).AllowAnonymous();
+        if (app.Configuration.GetValue<bool>("AgentInterface:CustomerEnabled")) CustomerOAuth.MapEndpoints(app);
         app.MapGet(ProbePath, (ClaimsPrincipal user, HttpContext context, ILoggerFactory loggerFactory) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -144,8 +164,10 @@ public static class ServiceIdentityHosting
 
         // OpenIddict has authenticated the confidential client and validated the grant/scope permissions
         // before entering this pass-through endpoint. A direct, unvalidated request cannot issue tokens.
+        if (request.IsAuthorizationCodeGrantType())
+            return await CustomerOAuth.ExchangeCode(context, request);
         var scopes = request.GetScopes();
-        if (!request.IsClientCredentialsGrantType() || string.IsNullOrWhiteSpace(request.ClientId) ||
+        if (!request.IsClientCredentialsGrantType() || string.IsNullOrWhiteSpace(request.ClientId) || CustomerOAuth.ReservedClientId(request.ClientId) ||
             scopes.IsEmpty || scopes.Any(scope => !ServiceIdentityPolicies.IsKnownScope(scope)))
         {
             return Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
@@ -187,6 +209,7 @@ public static class ServiceIdentityHosting
 
     public static async Task<bool> TryRunProvisioningAsync(WebApplication app)
     {
+        if (await CustomerOAuth.TryRunProvisioningAsync(app)) return true;
         var operation = app.Configuration["t05-service-client"];
         if (string.IsNullOrEmpty(operation))
             return false;

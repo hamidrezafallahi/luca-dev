@@ -24,6 +24,12 @@ type RouteContext = {
 };
 
 async function proxyToBackend(req: NextRequest, pathParts: string[]) {
+  // The consent bridge has stricter origin, request binding and redirect controls.
+  // Never send storefront credentials through this generic proxy to its endpoints.
+  if (pathParts.some(p => p === '.' || p === '..' || /[\\/%]/.test(p)) ||
+    ['customer-oauth', 'service-identity'].includes(pathParts[0]?.toLowerCase())) {
+    return NextResponse.json({ isSuccess: false, error: 'Forbidden' }, { status: 403 });
+  }
   const path = pathParts.map(encodeURIComponent).join('/');
   const incomingUrl = new URL(req.url);
   const targetUrl = `${serverApiBaseUrl}/${path}${incomingUrl.search}`;

@@ -5,6 +5,8 @@ on:
     branches: [master]
     paths:
       - 'BackEnd/Api/Security/Service*.cs'
+      - 'BackEnd/Api/Security/CustomerOAuth.cs'
+      - 'BackEnd/Application.Tests/CustomerOAuthTests.cs'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Integrations/**'
       - 'BackEnd/Api/AgentInterface/**'
@@ -64,4 +66,4 @@ jobs:
           path: |
             BackEnd/Infrastructure/Migrations/ServiceIdentity/
             service-identity.sql
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~ServiceIdentityMcpTests|FullyQualifiedName~CatalogApiKeyTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~ServiceIdentityMcpTests|FullyQualifiedName~CatalogApiKeyTests|FullyQualifiedName~CustomerOAuthTests"
