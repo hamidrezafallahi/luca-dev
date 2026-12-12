@@ -194,13 +194,13 @@ public static class CustomerOAuth
         var config = ctx.RequestServices.GetRequiredService<IConfiguration>();
         var request = ctx.GetOpenIddictServerRequest();
         if (!CorrectOrigin(ctx, config) || request == null || !ValidAuthorizationRequest(request, config))
-            return Error(Errors.InvalidRequest);
+            return Error(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.InvalidRequest);
         var client = await CurrentClient(ctx, request.ClientId, request.GetScopes());
         var actor = await CustomerAccess.ActiveActorAsync(ctx, users);
-        if (actor == null || actor.RoleId != 6 || client == null) return Error(Errors.AccessDenied);
-        if (!ctx.Request.HasFormContentType) return Error(Errors.InvalidRequest);
+        if (actor == null || actor.RoleId != 6 || client == null) return Error(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.AccessDenied);
+        if (!ctx.Request.HasFormContentType) return Error(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.InvalidRequest);
         var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
-        if (form["decision"].Count != 1 || form["decision"][0] != "approve") return Error(Errors.AccessDenied);
+        if (form["decision"].Count != 1 || form["decision"][0] != "approve") return Error(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.AccessDenied);
         var identity = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType);
         var subject = SubjectPrefix + actor.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         identity.SetClaim(Claims.Subject, subject);
@@ -230,7 +230,7 @@ public static class CustomerOAuth
             !principal.GetResources().SequenceEqual(new[] { Resource(config) }, StringComparer.Ordinal) ||
             (!request.GetScopes().IsEmpty && !request.GetScopes().ToHashSet(StringComparer.Ordinal).SetEquals(principal.GetScopes())) ||
             await Resolve(ctx, principal, checkAudience: false) == null)
-            return Error(Errors.InvalidGrant);
+            return Error(global::OpenIddict.Abstractions.OpenIddictConstants.Errors.InvalidGrant);
         // No refresh token, user roles, login JWT or implicit scope enlargement.
         return Results.SignIn(principal, authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
