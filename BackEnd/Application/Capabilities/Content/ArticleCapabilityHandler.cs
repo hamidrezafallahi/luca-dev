@@ -12,7 +12,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>, IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>, IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>
 {
     private bool Enabled => config.GetValue<bool>("ContentIntegration:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("ContentIntegration:PublishEnabled");
@@ -61,6 +61,14 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         });
     }
 
+    private IQueryable<ArticleIntegrationLink> Series(string client, string externalId) =>
+        store.Links.Where(x => x.ClientId == client && x.ExternalId == externalId);
+
+    private async Task<bool> LifecycleBlocked(ArticleIntegrationLink link, CancellationToken ct) =>
+        Key(link.DraftKey, RevisionKeyPrefix) ||
+        await Series(link.ClientId, link.ExternalId).AnyAsync(x => x.Revision > link.Revision &&
+            x.DraftKey.StartsWith(RevisionKeyPrefix), ct);
+
     public async Task<ArticleOutcome> Handle(CreateArticleDraft request, CancellationToken ct)
     {
         if (!Enabled) return NotFound();
@@ -75,8 +83,13 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (prior is not null)
                 return prior.DraftKey == request.Key && prior.RequestHash == requestHash
                     ? await Receipt(prior, ct) : Conflict("idempotency_key_reused");
-            if (await store.Links.AnyAsync(x => x.ClientId == request.ClientId && x.ExternalId == input.ContentId &&
-                x.Revision == input.Revision, ct)) return Conflict("revision_already_exists");
+            var series = Series(request.ClientId, input.ContentId!);
+            if (await series.AnyAsync(x => x.Revision == input.Revision, ct)) return Conflict("revision_already_exists");
+            // Preserve ordinary v1 clients and existing idempotent replays. Once a series
+            // enters managed revision mode, disabling the opt-in must not reopen this bypass.
+            if (await series.AnyAsync(x => x.DraftKey.StartsWith(RevisionKeyPrefix), ct) ||
+                (ArticleApprovalAuthority.RevisionManagementEnabled(config, request.ClientId) && await series.AnyAsync(ct)))
+                return Conflict("managed_revision_required");
             var author = Author(request.ClientId);
             if (author <= 0 || !await IsAuthor(author, ct)) return ArticleOutcome.Error(403, "author_not_configured");
             var blog = ToBlog(input, author);
@@ -94,6 +107,66 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         }, ct);
     }
 
+    public async Task<ArticleOutcome> Handle(CreateOwnedArticleRevision request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        if (!Identifier(request.ClientId) || !Key(request.Key, RevisionKeyPrefix) ||
+            request.BaseArticleId <= 0 || request.BaseRevision <= 0 || request.BaseRevision == int.MaxValue ||
+            !Hash(request.BaseSnapshotHash) || request.Input is null)
+            return Invalid("invalid_revision_contract");
+        if (!ArticleApprovalAuthority.RevisionManagementEnabled(config, request.ClientId))
+            return ArticleOutcome.Error(403, "revision_management_disabled");
+
+        ArticleDraftInput input;
+        try { input = NormalizeDraft(request.Input); }
+        catch (ArgumentException) { return Invalid("invalid_article_contract_or_html"); }
+        if (input.Revision != request.BaseRevision + 1) return Invalid("invalid_revision_sequence");
+        var requestHash = Digest(new { request.BaseArticleId, request.BaseRevision, request.BaseSnapshotHash, input });
+
+        return await store.WriteAsync(async () =>
+        {
+            var prior = await ByKey(request.ClientId, request.Key, ct);
+            if (prior is not null)
+                return prior.DraftKey == request.Key && prior.RequestHash == requestHash
+                    ? await Receipt(prior, ct) : Conflict("idempotency_key_reused");
+
+            var baseQuery = store.Links.AsNoTracking().Where(x => x.ClientId == request.ClientId &&
+                x.BlogId == request.BaseArticleId);
+            var source = await BoundedBodies(baseQuery).Include(x => x.Blog).SingleOrDefaultAsync(ct);
+            if (source is null)
+                return await baseQuery.AnyAsync(ct) ? Conflict("base_revision_changed") : NotFound();
+            if (source.Revision != request.BaseRevision || source.SnapshotHash != request.BaseSnapshotHash ||
+                source.ExternalId != input.ContentId || Status(source, await Unchanged(source, ct)) == "changed" ||
+                (!source.PublishedAt.HasValue && source.ImportedBlogVersion != ArticleApprovalAuthority.BlogVersion(source.Blog)))
+                return Conflict("base_revision_changed");
+            var series = Series(request.ClientId, source.ExternalId);
+            if (await series.AnyAsync(x => x.Revision > source.Revision, ct))
+                return Conflict("base_revision_not_latest");
+            if (await series.AnyAsync(x => x.IntentId == input.IntentId, ct))
+                return Conflict("revision_intent_reused");
+
+            var author = Author(request.ClientId);
+            if (author <= 0 || author != source.Blog.AuthorId || !await IsAuthor(author, ct))
+                return ArticleOutcome.Error(403, "author_not_configured");
+            // The one-Blog-per-revision model has a unique slug. Do not edit the live
+            // Blog, transfer an approval, or change its public URL in this increment.
+            var blog = ToBlog(input, author);
+            if (await store.Blogs.AnyAsync(b => b.Slug == blog.Slug, ct)) return Conflict("slug_exists");
+            var verdict = await quality.ValidateAsync(Quality(blog), ct);
+            if (!verdict.IsValid) return new ArticleOutcome(422, new { error = "content_quality", errors = verdict.Errors });
+            if (!Enabled || !ArticleApprovalAuthority.RevisionManagementEnabled(config, request.ClientId))
+                return ArticleOutcome.Error(403, "revision_management_disabled");
+            store.Add(blog);
+            await store.SaveAsync(ct);
+            var link = ArticleIntegrationLink.Create(request.ClientId, source.ExternalId, input.Revision,
+                input.IntentId!, input.ContentHash!, Snapshot(blog), requestHash, request.Key, blog.Id, DateTime.UtcNow,
+                ArticleApprovalAuthority.BlogVersion(blog));
+            store.Add(link);
+            await store.SaveAsync(ct);
+            return new ArticleOutcome(201, (await Receipt(link, ct)).Payload);
+        }, ct);
+    }
+
     public Task<ArticleOutcome> Handle(ApproveArticleDraft request, CancellationToken ct)
     {
         if (!Publishing) return Task.FromResult(ArticleOutcome.Error(403, "publication_disabled"));
@@ -102,6 +175,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (!await IsAdmin(request.AdminId, ct)) return ArticleOutcome.Error(403, "admin_required");
             var link = await store.Links.Include(x => x.Blog).SingleOrDefaultAsync(x => x.BlogId == request.BlogId, ct);
             if (link is null) return NotFound();
+            if (await LifecycleBlocked(link, ct)) return Conflict("revision_lifecycle_required");
             if (request.Input.Approval is not null || ArticleApprovalAuthority.IsConfigured(config, link.ClientId))
                 return ArticleOutcome.Error(403, "delegated_approval_required");
             if (!Matches(link, request.Input) || link.Blog.IsActive || link.PublishedAt.HasValue ||
@@ -126,6 +200,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (prior is not null)
                 return prior.Id == link.Id && prior.PublishKey == request.Key
                     ? await Receipt(link, ct) : Conflict("idempotency_key_reused");
+            if (await LifecycleBlocked(link, ct)) return Conflict("revision_lifecycle_required");
             if (link.Blog.IsActive || link.PublishedAt.HasValue || !await Unchanged(link, ct))
                 return Conflict("revision_changed");
             var delegated = ArticleApprovalAuthority.IsConfigured(config, request.ClientId);
@@ -322,7 +397,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     public async Task<ArticleOutcome> Handle(GetArticleOperation request, CancellationToken ct)
     {
         if (!Enabled) return NotFound();
-        if (!Identifier(request.ClientId) || !(Key(request.Key, "draft-") || Key(request.Key, "publish-")))
+        if (!Identifier(request.ClientId) || !OperationKey(request.Key))
             return Invalid("invalid_client_or_key");
         var link = await ByKey(request.ClientId, request.Key, ct);
         return link is null ? NotFound() : await Receipt(link, ct);

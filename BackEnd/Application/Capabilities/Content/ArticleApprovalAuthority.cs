@@ -28,6 +28,9 @@ public static class ArticleApprovalAuthority
     public static bool IsMcpClient(IConfiguration config, string client) =>
         Identifier(client) && config.GetValue<bool>($"ServiceIdentity:WorkloadMcpClients:{client}");
 
+    public static bool RevisionManagementEnabled(IConfiguration config, string client) =>
+        IsMcpClient(config, client) && config.GetValue<bool>($"ContentIntegration:ExtendedMcpRevisionClients:{client}");
+
     public static string? McpResource(IConfiguration config) =>
         Audience(config) is { } origin ? origin + McpPath : null;
 

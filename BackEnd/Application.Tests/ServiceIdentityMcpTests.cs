@@ -272,6 +272,47 @@ public sealed class ServiceIdentityMcpTests
         using var removedExtension = await Raw("/mcp/service", readToken, "tools/call", extensionArgs);
         Assert.DoesNotContain("fake-owned-article-dispatched", await removedExtension.Content.ReadAsStringAsync());
 
+        // 11A.3: opt-in revision writes require BOTH read and draft grants.
+        var revisionInput = draft with { Revision = 2, Slug = "revision-" + suffix, IntentId = "revision-" + suffix };
+        Dictionary<string, object?> RevisionArgs(string key, int baseRevision = 1) => new()
+        {
+            ["request"] = new { idempotency_key = key, base_article_id = 1, base_revision = baseRevision,
+                base_snapshot_hash = new string('b', 64), input = JsonSerializer.SerializeToElement(revisionInput,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)) }
+        };
+        string RevisionCall(Dictionary<string, object?> args) => ",\"params\":" +
+            JsonSerializer.Serialize(new { name = "create_owned_article_revision", arguments = args });
+        using var revisionNotEnabled = await Raw("/mcp/service", fullToken, "tools/call", RevisionCall(RevisionArgs("revision-" + suffix)));
+        Assert.DoesNotContain("fake-revision-dispatched", await revisionNotEnabled.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{reader}"] = "true";
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{writer}"] = "true";
+        Assert.DoesNotContain((await readMcp.ListToolsAsync()).Select(t => t.Name), x => x == "create_owned_article_revision");
+        using var readOnlyRevision = await Raw("/mcp/service", readToken, "tools/call", RevisionCall(RevisionArgs("revision-" + suffix)));
+        Assert.DoesNotContain("fake-revision-dispatched", await readOnlyRevision.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "content_health", "create_article_draft", "create_owned_article_revision", "get_operation_status", "publish_article" },
+            (await writeMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var revised = await writeMcp.CallToolAsync("create_owned_article_revision", RevisionArgs("revision-" + suffix));
+        Assert.NotEqual(true, revised.IsError);
+        Assert.Equal(201, revised.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        Assert.Equal(writer, revised.StructuredContent.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var wrongKey = await writeMcp.CallToolAsync("create_owned_article_revision", RevisionArgs("draft-" + suffix));
+        Assert.True(wrongKey.IsError);
+        Assert.Equal(422, wrongKey.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var wrongSequence = await writeMcp.CallToolAsync("create_owned_article_revision", RevisionArgs("revision-" + suffix, 2));
+        Assert.True(wrongSequence.IsError);
+        Assert.Equal(422, wrongSequence.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var forgedRevision = RevisionCall(RevisionArgs("revision-" + suffix)).Replace("\"base_article_id\":1", "\"base_article_id\":1,\"client_id\":\"forged\"");
+        using var forgedRevisionResponse = await Raw("/mcp/service", fullToken, "tools/call", forgedRevision);
+        Assert.DoesNotContain("fake-revision-dispatched", await forgedRevisionResponse.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{writer}"] = null;
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{reader}"] = null;
+        using var removedRevision = await Raw("/mcp/service", fullToken, "tools/call", RevisionCall(RevisionArgs("revision-" + suffix)));
+        Assert.DoesNotContain("fake-revision-dispatched", await removedRevision.Content.ReadAsStringAsync());
+        var reconcileRevision = await writeMcp.CallToolAsync("get_operation_status", new Dictionary<string, object?>
+            { ["request"] = new { operation_key = "revision-" + suffix } });
+        Assert.True(reconcileRevision.IsError);
+        Assert.Equal(404, reconcileRevision.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+
         // Removing the operator marker is not a downgrade to REST when the DB grant remains.
         builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
         using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
@@ -373,7 +414,8 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>,
     IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>,
+    IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -392,6 +434,8 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     public Task<ArticleOutcome> Handle(GetOwnedArticleDetails q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-details-dispatched", client_id = q.ClientId,
             content = q.BlogId == int.MaxValue ? new string('x', 410000) : "fixture" }));
+    public Task<ArticleOutcome> Handle(CreateOwnedArticleRevision q, CancellationToken ct) =>
+        Task.FromResult(new ArticleOutcome(201, new { marker = "fake-revision-dispatched", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

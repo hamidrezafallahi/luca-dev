@@ -28,6 +28,9 @@ public static partial class ArticleValidation
     public static bool Identifier(string? value) => value is not null && IdPattern().IsMatch(value);
     public static bool Hash(string? value) => value is not null && HashPattern().IsMatch(value);
     public static bool Key(string? key, string prefix) => Identifier(key) && key!.StartsWith(prefix, StringComparison.Ordinal) && key.Length > prefix.Length;
+    // Disjoint from the historical draft-/publish- namespaces; durable marker in the existing ledger.
+    public const string RevisionKeyPrefix = "revision-";
+    public static bool OperationKey(string? key) => Key(key, "draft-") || Key(key, "publish-") || Key(key, RevisionKeyPrefix);
     public static string Digest(object value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
 
     public static string StrictHtml(string? value, int max)

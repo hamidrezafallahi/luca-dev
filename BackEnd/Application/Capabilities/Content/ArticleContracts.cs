@@ -57,6 +57,8 @@ public sealed record GetArticleOperation(string ClientId, string Key) : IRequest
 public sealed record GetOwnedArticleStatus(string ClientId, int BlogId) : IRequest<ArticleOutcome>;
 public sealed record DiscoverOwnedArticles(string ClientId, string? Query, string? Status, int? AfterArticleId, int? PageSize) : IRequest<ArticleOutcome>;
 public sealed record GetOwnedArticleDetails(string ClientId, int BlogId, string? Locale) : IRequest<ArticleOutcome>;
+public sealed record CreateOwnedArticleRevision(string ClientId, string Key, int BaseArticleId,
+    int BaseRevision, string BaseSnapshotHash, ArticleDraftInput Input) : IRequest<ArticleOutcome>;
 
 public static class OwnedArticleDiscovery
 {

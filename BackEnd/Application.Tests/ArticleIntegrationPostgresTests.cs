@@ -282,6 +282,106 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal(admin.Id, audit.ApprovedBy);
         Assert.NotNull(audit.PublishedAt);
 
+        // 11A.3: retain the published original and create a separately owned,
+        // immutable successor with its own operation key and no approval.
+        var successor = input with { Revision = 2, Slug = "successor-" + suffix,
+            IntentId = "successor-" + suffix, ContentHash = new string('c', 64),
+            Translations = new ArticleTranslations(input.Translations!.Fa! with { Title = "Revised title " + suffix }, input.Translations.En) };
+        var revise = new CreateOwnedArticleRevision("studio-a", "revision-" + suffix, id, 1,
+            revision.SnapshotHash!, successor);
+        Assert.Equal(403, (await handler.Handle(revise, ct)).StatusCode);
+        config["ServiceIdentity:WorkloadMcpClients:studio-a"] = "true";
+        config["ContentIntegration:ExtendedMcpRevisionClients:studio-a"] = "true";
+        config["ServiceIdentity:WorkloadMcpClients:studio-b"] = "true";
+        config["ContentIntegration:ExtendedMcpRevisionClients:studio-b"] = "true";
+        Assert.Equal(404, (await handler.Handle(revise with { ClientId = "studio-b" }, ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(revise with { BaseArticleId = ordinary.Id }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(revise with { BaseSnapshotHash = new string('f', 64) }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(revise with { Input = successor with { ContentId = "other" } }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(revise with { Input = successor with { IntentId = input.IntentId } }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(revise with { Input = successor with { Revision = 3 } }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(revise with { Input = successor with { Slug = input.Slug } }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(revise with { Input = successor with
+        {
+            Translations = new ArticleTranslations(successor.Translations!.Fa! with { Body = "<script>alert(1)</script>" }, null)
+        } }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(new CreateArticleDraft("studio-a", "revision-bypass-" + suffix, successor), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new CreateArticleDraft("studio-a", "draft-bypass-" + suffix, successor), ct)).StatusCode);
+
+        // Independent connections race on the same logical next revision with different keys.
+        await using var revisionDbA = new AppDbContext(options);
+        await using var revisionDbB = new AppDbContext(options);
+        var rival = revise with { Key = "revision-rival-" + suffix, Input = successor with { Slug = "rival-" + suffix } };
+        var revisionOutcomes = await Task.WhenAll(Handler(revisionDbA).Handle(revise, ct), Handler(revisionDbB).Handle(rival, ct));
+        Assert.Single(revisionOutcomes.Where(x => x.StatusCode == 201));
+        Assert.Single(revisionOutcomes.Where(x => x.StatusCode == 409));
+        var winner = revisionOutcomes[0].StatusCode == 201 ? revise : rival;
+        var winnerOutcome = Assert.Single(revisionOutcomes.Where(x => x.StatusCode == 201));
+        var winnerReceipt = JsonSerializer.SerializeToElement(winnerOutcome.Payload);
+        var newId = int.Parse(winnerReceipt.GetProperty("id").GetString()!);
+        Assert.NotEqual(id, newId);
+        Assert.Equal("draft", winnerReceipt.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, winnerReceipt.GetProperty("external_approval_id").ValueKind);
+        Assert.Equal(JsonValueKind.Null, winnerReceipt.GetProperty("publish_key").ValueKind);
+        Assert.Equal(JsonValueKind.Null, winnerReceipt.GetProperty("approved_until").ValueKind);
+        Assert.Equal(200, (await handler.Handle(winner, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(winner with { BaseSnapshotHash = new string('f', 64) }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(revise with { Key = "revision-stale-" + suffix }, ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", winner.Key), ct)).StatusCode);
+        Assert.Equal(200, (await handler.Handle(new GetArticleOperation("studio-a", winner.Key), ct)).StatusCode);
+        Assert.True(await db.Blogs.AsNoTracking().Where(x => x.Id == id).Select(x => x.IsActive).SingleAsync(ct));
+        Assert.False(await db.Blogs.AsNoTracking().Where(x => x.Id == newId).Select(x => x.IsActive).SingleAsync(ct));
+        Assert.Equal(input.Slug, await db.Blogs.AsNoTracking().Where(x => x.Id == id).Select(x => x.Slug).SingleAsync(ct));
+        Assert.Equal(oldTitle, await db.Blogs.AsNoTracking().Where(x => x.Id == id).Select(x => x.TitleFa).SingleAsync(ct));
+        Assert.Equal("Revised title " + suffix, await db.Blogs.AsNoTracking().Where(x => x.Id == newId).Select(x => x.TitleFa).SingleAsync(ct));
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = newId, IsActive = true }, ct)).IsForbidden);
+        var newLink = await db.ArticleIntegrationLinks.AsNoTracking().SingleAsync(x => x.BlogId == newId, ct);
+        Assert.Null(newLink.ApprovedBy);
+        Assert.Null(newLink.ApprovalSignatureHash);
+        Assert.Equal(2, await db.ArticleIntegrationLinks.CountAsync(x => x.ClientId == "studio-a" && x.ExternalId == input.ContentId, ct));
+        var newRevision = new ArticleRevisionInput(2, successor.ContentHash, newLink.SnapshotHash, successor.IntentId, "studio-a");
+        Assert.Equal(409, (await handler.Handle(new PublishArticleDraft("studio-a", "publish-new-" + suffix, newId, revision), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new PublishArticleDraft("studio-a", "publish-new-" + suffix, newId, newRevision), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new ApproveArticleDraft(admin.Id, newId, newRevision), ct)).StatusCode);
+        Assert.Equal(200, (await handler.Handle(publish, ct)).StatusCode); // historical replay is unchanged
+        // A managed draft can itself be revised; changing its snapshot cannot
+        // silently become the next base.
+        var third = winner.Input with { Revision = 3, Slug = "third-revision-" + suffix,
+            IntentId = "third-revision-" + suffix };
+        var thirdCommand = new CreateOwnedArticleRevision("studio-a", "revision-third-" + suffix, newId, 2,
+            newLink.SnapshotHash, third);
+        Assert.Equal(201, (await handler.Handle(thirdCommand, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(thirdCommand with { Key = "revision-stale-third-" + suffix }, ct)).StatusCode);
+        config["ContentIntegration:ExtendedMcpRevisionClients:studio-a"] = null;
+        config["ServiceIdentity:WorkloadMcpClients:studio-a"] = null;
+        Assert.Equal(200, (await handler.Handle(new GetArticleOperation("studio-a", winner.Key), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new PublishArticleDraft("studio-a", "publish-new-" + suffix, newId, newRevision), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new CreateArticleDraft("studio-a", "draft-bypass2-" + suffix,
+            successor with { Revision = 4, Slug = "fourth-bypass-" + suffix }), ct)).StatusCode);
+
+        // Independent source draft with an existing admin approval. Opt-in after
+        // approval, create a successor, then remove opt-in: old approval stays
+        // recorded but cannot activate a superseded draft via any legacy path.
+        var draftBaseInput = ArticleIntegrationTests.Draft("approved-base-" + suffix);
+        var draftBase = await handler.Handle(new CreateArticleDraft("studio-a", "draft-base-" + suffix, draftBaseInput), ct);
+        Assert.Equal(201, draftBase.StatusCode);
+        var draftBaseReceipt = JsonSerializer.SerializeToElement(draftBase.Payload);
+        var draftBaseId = int.Parse(draftBaseReceipt.GetProperty("id").GetString()!);
+        var draftBaseRev = new ArticleRevisionInput(1, draftBaseInput.ContentHash,
+            draftBaseReceipt.GetProperty("snapshot_hash").GetString(), draftBaseInput.IntentId, "studio-a");
+        Assert.Equal(200, (await handler.Handle(new ApproveArticleDraft(admin.Id, draftBaseId, draftBaseRev), ct)).StatusCode);
+        config["ServiceIdentity:WorkloadMcpClients:studio-a"] = "true";
+        config["ContentIntegration:ExtendedMcpRevisionClients:studio-a"] = "true";
+        var nextDraftInput = draftBaseInput with { Revision = 2, Slug = "approved-next-" + suffix, IntentId = "approved-next-" + suffix };
+        var approvedNext = new CreateOwnedArticleRevision("studio-a", "revision-approved-" + suffix, draftBaseId, 1,
+            draftBaseRev.SnapshotHash!, nextDraftInput);
+        Assert.Equal(201, (await handler.Handle(approvedNext, ct)).StatusCode);
+        config["ContentIntegration:ExtendedMcpRevisionClients:studio-a"] = null;
+        config["ServiceIdentity:WorkloadMcpClients:studio-a"] = null;
+        Assert.Equal(409, (await handler.Handle(new PublishArticleDraft("studio-a", "publish-approved-base-" + suffix, draftBaseId, draftBaseRev), ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(new ApproveArticleDraft(admin.Id, draftBaseId, draftBaseRev), ct)).StatusCode);
+        Assert.False(await db.Blogs.AsNoTracking().Where(x => x.Id == draftBaseId).Select(x => x.IsActive).SingleAsync(ct));
+
         // An external human unpublish is reported as changed, not a second successful publication.
         Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = false }, ct)).IsSuccess);
         Assert.False(blog.IsActive);
