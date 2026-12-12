@@ -74,14 +74,14 @@ namespace Infrastructure.Services.payment
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = answer.Failure };
 
             var authority = answer.Text("authority");
-            if (answer.Code != 100 || string.IsNullOrWhiteSpace(authority))
+            if (answer.Code != 100 || !PaymentGatewayIdentity.IsAuthority(authority))
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = Describe(answer.Code) };
 
             return new PaymentRequestResult
             {
                 IsSuccess = true,
                 Authority = authority,
-                PaymentUrl = $"https://www.zarinpal.com/pg/StartPay/{authority}"
+                PaymentUrl = PaymentGatewayIdentity.StartUrl(authority!)
             };
         }
 
@@ -107,7 +107,7 @@ namespace Infrastructure.Services.payment
             if (answer.Failure is not null)
                 return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = answer.Failure };
 
-            if (answer.Code is 100 or 101)
+            if ((answer.Code is 100 or 101) && PaymentGatewayIdentity.IsReference(answer.Text("ref_id")))
             {
                 return new PaymentVerifyResult
                 {
@@ -143,11 +143,15 @@ namespace Infrastructure.Services.payment
 
             using (response)
             {
+                if (!response.IsSuccessStatusCode)
+                    return new GatewayAnswer(null, null, UnreadableAnswer);
                 var text = await response.Content.ReadAsStringAsync();
                 try
                 {
                     using var document = JsonDocument.Parse(text);
                     var root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                        return new GatewayAnswer(null, null, UnreadableAnswer);
                     var data = root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object
                         ? (JsonElement?)d.Clone()
                         : null;
@@ -155,16 +159,17 @@ namespace Infrastructure.Services.payment
                         ? (JsonElement?)e.Clone()
                         : null;
 
+                    if (data.HasValue && errors.HasValue)
+                        return new GatewayAnswer(null, null, UnreadableAnswer);
                     var code = CodeOf(data) ?? CodeOf(errors);
                     if (code is null)
                     {
-                        _logger.LogWarning("Payment gateway answer has no code ({Status}): {Body}",
-                            (int)response.StatusCode, text);
+                        _logger.LogWarning("Payment gateway answer has no code ({Status})", (int)response.StatusCode);
                         return new GatewayAnswer(null, null, UnreadableAnswer);
                     }
 
                     if (errors is not null)
-                        _logger.LogWarning("Payment gateway refused ({Code}): {Body}", code, text);
+                        _logger.LogWarning("Payment gateway refused ({Code})", code);
 
                     return new GatewayAnswer(code, data, null);
                 }
@@ -179,6 +184,7 @@ namespace Infrastructure.Services.payment
         private static int? CodeOf(JsonElement? element) =>
             element is { } value
             && value.TryGetProperty("code", out var code)
+            && code.ValueKind == JsonValueKind.Number
             && code.TryGetInt32(out var number)
                 ? number
                 : null;
@@ -190,7 +196,12 @@ namespace Infrastructure.Services.payment
                 if (Data is not { } data || !data.TryGetProperty(name, out var value))
                     return null;
 
-                return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
+                return value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString(),
+                    JsonValueKind.Number => value.GetRawText(),
+                    _ => null
+                };
             }
         }
     }

@@ -19,6 +19,8 @@ namespace OnlineShop.Domain.Entities
         public ICollection<Payment> Payments { get; private set; } = new HashSet<Payment>();
         public int? DiscountCodeId { get; private set; }
         public DiscountCode? DiscountCode { get; private set; }
+        // Null denotes historical orders for which coupon consumption is not proven.
+        public bool? CouponReservationHeld { get; private set; }
 
 
         // ===================== جزئیات سفارش =====================
@@ -139,6 +141,22 @@ namespace OnlineShop.Domain.Entities
             RecalculateFinalPrice();
             MarkUpdated(currentUserId);
         }
+        public void RecordCouponReservation(int actorId)
+        {
+            if (Status != OrderStatus.Pending || DiscountCodeId == null || CouponReservationHeld != null)
+                throw new DomainException("رزرو تخفیف معتبر نیست.");
+            CouponReservationHeld = true;
+            MarkUpdated(actorId);
+        }
+
+        public void RecordCouponRelease(int actorId)
+        {
+            if (CouponReservationHeld != true || Status != OrderStatus.Pending)
+                throw new DomainException("آزادسازی تخفیف معتبر نیست.");
+            CouponReservationHeld = false;
+            MarkUpdated(actorId);
+        }
+
         public void ApplyDiscountCode(DiscountCode code, int currentUserId)
         {
             if (Status != OrderStatus.Pending)

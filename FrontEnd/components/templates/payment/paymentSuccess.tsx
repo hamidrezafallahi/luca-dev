@@ -1,17 +1,12 @@
 // app/[locale]/payment/success/page.tsx
 "use client";
 
-import { useEffect } from 'react';
 
 import {
   useLocale,
   useTranslations,
 } from 'next-intl';
 import Link from 'next/link';
-import {
-  useRouter,
-  useSearchParams,
-} from 'next/navigation';
 
 import {
   Card,
@@ -36,29 +31,21 @@ interface IPaymentSuccessProps {
   };
 }
 
-export default function PaymentSuccess({ params }: IPaymentSuccessProps) {
+export default function PaymentSuccess({ searchParams }: IPaymentSuccessProps) {
   const locale = useLocale();
   const t = useTranslations('paymentSuccess');
-  const searchParams = useSearchParams()!;
-  const router = useRouter();
 
-  const orderId = searchParams.get('orderId') || 'N/A';
-  const transactionId = searchParams.get('transactionId') || 'N/A';
+  const orderId = searchParams.orderId || 'N/A';
+  const transactionId = searchParams.transactionId || 'N/A';
  
       const amount =  new Intl.NumberFormat("fa-IR", {
   style: "currency",
   currency: "IRR",
   maximumFractionDigits: 0,
-}).format(Number(searchParams.get('amount')) || 0);
+}).format(Number(searchParams.amount) || 0);
   const date = new Date().toLocaleDateString(
     locale === 'fa' ? 'fa-IR' : 'en-US',
   );
-
-  // در صورت نیاز، می‌توانید داده‌ها را به سرور هم ارسال کنید
-  useEffect(() => {
-    // ثبت لاگ یا آمار موفقیت پرداخت
-    console.log('Payment successful:', { orderId, transactionId, amount });
-  }, []);
 
   const handlePrint = () => {
     window.print();

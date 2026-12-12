@@ -1,4 +1,8 @@
 using Application.Commands;
+using Application.Analytics;
+using Application.Common.Interfaces;
+using Application.Handler.CommandHandler;
+using Domain.Enums.Domain.Enums;
 using Application.Dtos;
 using Application.Queries;
 using Application.Handler.QueryHandler;
@@ -283,6 +287,145 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
         Assert.False((await orderCommands.Handle(Checkout(coupon.Code), ct)).IsSuccess);
         Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+
+        // A never-dispatched order can expire, restoring its stock and exactly
+        // the coupon reservation established in the current transaction.
+        db.ChangeTracker.Clear();
+        Assert.True(await orders.DeleteOrderByUserIdAsJobAsync(placed.Id, owner.Id));
+        db.ChangeTracker.Clear();
+        Assert.False(await orders.DeleteOrderByUserIdAsJobAsync(placed.Id, owner.Id));
+        Assert.Equal(16, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+        Assert.Equal(0, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == coupon.Id, ct)).UsedCount);
+        Assert.False((await db.Orders.AsNoTracking().SingleAsync(o => o.Id == placed.Id, ct)).CouponReservationHeld);
+        Assert.False(await orders.DeleteOrderByUserIdAsJobAsync(legacyOrder.Id, owner.Id)); // old pending attempt
+
+        db.ChangeTracker.Clear();
+        Assert.True((await cartCommands.Handle(new AddOrUpdateCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 2 }, ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        var payable = await orderCommands.Handle(Checkout(coupon.Code), ct);
+        Assert.True(payable.IsSuccess);
+        var payableId = payable.Data.OrderId;
+        var gateway = new PaymentGatewayFixture("authority-" + suffix, "ref-" + suffix);
+        var analytics = new PaymentObserver();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Zarinpal:CallbackUrl"] = "https://example.test/fa/payment"
+        }).Build();
+
+        AppDbContext NewContext() => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        RequestPaymentCommandHandler Start(AppDbContext context) => new(
+            new OrderRepository(context), new PaymentRepository(context),
+            PaymentTestActor.Context(owner.Id, "Customer"), gateway, config, analytics, new UserRepository(context),
+            new EfUnitOfWork(context), new PaymentMethodRepository(context));
+        VerifyPaymentCommandHandler Verify(AppDbContext context, int actorId) => new(
+            new OrderRepository(context), new PaymentRepository(context), new CartRepository(context),
+            PaymentTestActor.Context(actorId, "Customer"), gateway, new EfUnitOfWork(context), analytics, new UserRepository(context));
+
+        // First request reaches the fake provider only after the Unknown row commits.
+        // Another independent context sees that row and refuses a second dispatch.
+        await using var firstDb = NewContext();
+        await using var secondDb = NewContext();
+        var firstStart = Start(firstDb).Handle(new RequestPaymentCommand { OrderId = payableId }, ct);
+        await gateway.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        try
+        {
+            var concurrent = await Start(secondDb).Handle(new RequestPaymentCommand { OrderId = payableId }, ct);
+            Assert.False(concurrent.IsSuccess);
+            Assert.Equal(1, gateway.Requests);
+            var held = await secondDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.OrderId == payableId, ct);
+            Assert.Equal(PaymentStatus.Unknown, held.Status);
+            Assert.Null(held.GatewayAuthority);
+            Assert.False(await new OrderRepository(secondDb).DeleteOrderByUserIdAsJobAsync(payableId, owner.Id));
+        }
+        finally { gateway.Release.TrySetResult(true); }
+        var started = await firstStart;
+        Assert.True(started.IsSuccess);
+        Assert.Equal("https://www.zarinpal.com/pg/StartPay/" + gateway.Authority, started.Data.PaymentUrl);
+        secondDb.ChangeTracker.Clear();
+        var replayStart = await Start(secondDb).Handle(new RequestPaymentCommand { OrderId = payableId }, ct);
+        Assert.True(replayStart.IsSuccess);
+        Assert.Equal(started.Data.PaymentUrl, replayStart.Data.PaymentUrl);
+        Assert.Equal(1, gateway.Requests);
+        Assert.Equal(1, await secondDb.Set<Payment>().CountAsync(p => p.OrderId == payableId, ct));
+
+        db.ChangeTracker.Clear();
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = payableId }, ct)).IsForbidden);
+        Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+        Assert.Equal(1, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == coupon.Id, ct)).UsedCount);
+        VerifyPaymentCommand Callback(string authority, string status = "OK", int? orderId = null) =>
+            new() { Authority = authority, Status = status, OrderId = orderId ?? payableId };
+        secondDb.ChangeTracker.Clear();
+        Assert.True((await Verify(secondDb, other.Id).Handle(Callback(gateway.Authority), ct)).IsForbidden);
+        Assert.True((await Verify(secondDb, owner.Id).Handle(Callback("wrong-" + suffix), ct)).IsForbidden);
+        Assert.True((await Verify(secondDb, owner.Id).Handle(Callback(gateway.Authority, orderId: legacyOrder.Id), ct)).IsForbidden);
+        Assert.Equal(0, gateway.Verifications);
+        var nok = await Verify(secondDb, owner.Id).Handle(Callback(gateway.Authority, "NOK"), ct);
+        Assert.True(nok.Data.RequiresReconciliation);
+        Assert.Equal(0, gateway.Verifications);
+        secondDb.ChangeTracker.Clear();
+        gateway.VerifySucceeds = false;
+        var lost = await Verify(secondDb, owner.Id).Handle(Callback(gateway.Authority), ct);
+        Assert.True(lost.Data.RequiresReconciliation);
+        Assert.False(await new OrderRepository(secondDb).DeleteOrderByUserIdAsJobAsync(payableId, owner.Id));
+        Assert.False((await Start(secondDb).Handle(new RequestPaymentCommand { OrderId = payableId }, ct)).IsSuccess);
+        Assert.Equal(1, gateway.Requests);
+
+        // New basket items must survive verification of the already-reserved order.
+        db.ChangeTracker.Clear();
+        Assert.True((await cartCommands.Handle(new AddOrUpdateCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 1 }, ct)).IsSuccess);
+        secondDb.ChangeTracker.Clear();
+        gateway.VerifySucceeds = true;
+        var paid = await Verify(secondDb, owner.Id).Handle(Callback(gateway.Authority), ct);
+        Assert.True(paid.Data.IsSuccess);
+        Assert.Equal(gateway.Reference, paid.Data.TransactionId);
+        Assert.Equal(154m, paid.Data.Amount);
+        secondDb.ChangeTracker.Clear();
+        var replay = await Verify(secondDb, owner.Id).Handle(Callback(gateway.Authority), ct);
+        Assert.True(replay.Data.IsSuccess);
+        Assert.Equal(gateway.Reference, replay.Data.TransactionId);
+        Assert.Equal(2, gateway.Verifications);
+        Assert.Equal(1, analytics.Confirmed);
+        var evidence = await secondDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.OrderId == payableId, ct);
+        Assert.Equal(gateway.Authority, evidence.GatewayAuthority);
+        Assert.Equal(gateway.Reference, evidence.GatewayReference);
+        Assert.Equal(PaymentStatus.Success, evidence.Status);
+        Assert.Equal(OrderStatus.Paid, (await secondDb.Orders.AsNoTracking().SingleAsync(o => o.Id == payableId, ct)).Status);
+        Assert.Equal(1, await secondDb.CartItems.CountAsync(i => i.Cart.UserId == owner.Id && !i.IsDeleted, ct));
+        Assert.False(await new OrderRepository(secondDb).DeleteOrderByUserIdAsJobAsync(payableId, owner.Id));
+    }
+
+    private sealed class PaymentGatewayFixture(string authority, string reference) : IPaymentGateway
+    {
+        public string Authority { get; } = authority;
+        public string Reference { get; } = reference;
+        public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Requests;
+        public int Verifications;
+        public bool VerifySucceeds;
+        public async Task<PaymentRequestResult> RequestPaymentAsync(decimal amount, string callbackUrl, string description)
+        {
+            Interlocked.Increment(ref Requests);
+            Entered.TrySetResult(true);
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            return new PaymentRequestResult { IsSuccess = true, Authority = Authority };
+        }
+        public Task<PaymentVerifyResult> VerifyPaymentAsync(string authority, decimal amount)
+        {
+            Interlocked.Increment(ref Verifications);
+            Assert.Equal(Authority, authority);
+            Assert.Equal(154m, amount);
+            return Task.FromResult(new PaymentVerifyResult { IsSuccess = VerifySucceeds, RefId = Reference });
+        }
+    }
+
+    private sealed class PaymentObserver : IAnalyticsConversions
+    {
+        public int Confirmed;
+        public Task ConfirmPaymentAsync(int paymentId, CancellationToken ct)
+        { Interlocked.Increment(ref Confirmed); return Task.CompletedTask; }
+        public Task CapturePaymentAsync(int paymentId, string? visitToken, CancellationToken ct) => Task.CompletedTask;
+        public Task RecordLeadAsync(int requestId, string? visitToken, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class CheckoutJobFixture : global::Application.Interfaces.IBackgroundJobService

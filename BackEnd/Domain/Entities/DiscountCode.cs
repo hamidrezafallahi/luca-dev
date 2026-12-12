@@ -82,6 +82,13 @@ public class DiscountCode : BaseEntity
         MarkUpdated(currentUserId);
     }
  
+    public void ReleaseReservedUse(int actorId)
+    {
+        if (UsedCount <= 0) throw new DomainException("رزرو تخفیف قابل آزادسازی نیست.");
+        UsedCount--;
+        MarkUpdated(actorId);
+    }
+
     private static void Validate(string code, decimal amount, bool isPercent, DateTime start, DateTime end, int? limit)
     {
         if (string.IsNullOrWhiteSpace(code) || code.Trim().Length > 50 || amount <= 0 ||

@@ -99,6 +99,10 @@ public class PaymentQueryHandlersTests
         public Task<List<Payment>> GetByOrderIdAsync(int orderId) =>
             Task.FromResult(Items.Where(p => p.OrderId == orderId).ToList());
 
+        public Task<Payment?> FindGatewayAttemptAsync(string authority) => Task.FromResult(Items.SingleOrDefault(p => p.GatewayAuthority == authority));
+        public Task<List<Payment>> GetPaymentAttemptsAsync(int orderId) => GetByOrderIdAsync(orderId);
+        public Task<bool> IsGatewayReferenceUsedAsync(string reference, int exceptPaymentId) => Task.FromResult(Items.Any(p => p.Id != exceptPaymentId && p.GatewayReference == reference));
+
         public Task<Payment?> GetByTransactionIdAsync(string transactionId) =>
             Task.FromResult(Items.FirstOrDefault(p => p.TransactionId == transactionId));
 

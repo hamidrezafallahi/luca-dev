@@ -28,6 +28,10 @@ namespace OnlineShop.Infrastructure.Persistence.Configurations
             // ================= TransactionId =================
             builder.Property(p => p.TransactionId)
                    .HasMaxLength(200);
+            builder.Property(p => p.GatewayAuthority).HasMaxLength(200);
+            builder.Property(p => p.GatewayReference).HasMaxLength(200);
+            builder.HasIndex(p => p.GatewayAuthority).IsUnique();
+            builder.HasIndex(p => p.GatewayReference).IsUnique();
 
             // ================= PaymentMethod Relation =================
             builder.HasOne(p => p.PaymentMethod)

@@ -189,9 +189,12 @@ namespace OnlineShop.Infrastructure.Repositories
                     (o.Status == OrderStatus.Pending || o.Status == OrderStatus.Confirmed));
 
             if (order == null) return false;
-            // A manual staff deletion is limited to pending orders; expiry retains its original scope.
-            if (actorId.HasValue && (order.Status != OrderStatus.Pending ||
-                await _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId && !p.IsDeleted))) return false;
+            // Any historical payment attempt, including deleted rows, is a hold.
+            // Expiry and manual cancellation use exactly the same order lock.
+            if (order.Status != OrderStatus.Pending || await HasPaymentAttemptAsync(orderId, CancellationToken.None))
+                return false;
+            await LockReservationRowsAsync(orderId, order.DiscountCodeId, CancellationToken.None);
+            await ReleaseCouponAsync(order, actorId ?? userId, CancellationToken.None);
             var orderItems = await _context.OrderItems
                 .Where(oi => oi.OrderId == orderId && !oi.IsDeleted)
                 .ToListAsync();
@@ -235,6 +238,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 shippingCost,
                 discountAmount,
                 discountCodeId);
+            if (discountCodeId.HasValue) order.RecordCouponReservation(currentUserId);
 
             foreach (var item in cart.Items.Where(i => !i.IsDeleted && i.IsActive))
             {
@@ -342,8 +346,10 @@ namespace OnlineShop.Infrastructure.Repositories
             var order = await _context.Orders.Include(o => o.Items)
                 .ThenInclude(i => i.ProductOffer)
                 .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == ownerId && !o.IsDeleted && o.Status == OrderStatus.Pending, ct);
-            if (order == null || await _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId && !p.IsDeleted, ct))
+            if (order == null || await HasPaymentAttemptAsync(orderId, ct))
                 return false;
+            await LockReservationRowsAsync(orderId, order.DiscountCodeId, ct);
+            await ReleaseCouponAsync(order, actorId, ct);
             order.Cancel(actorId);
             foreach (var item in order.Items.Where(i => !i.IsDeleted))
             {
@@ -352,6 +358,34 @@ namespace OnlineShop.Infrastructure.Repositories
             }
             await _context.SaveChangesAsync(ct);
             return true;
+        }
+
+        public Task<bool> HasPaymentAttemptAsync(int orderId, CancellationToken ct) =>
+            _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId, ct);
+
+        private async Task LockReservationRowsAsync(int orderId, int? couponId, CancellationToken ct)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT o.\"Id\" FROM \"ProductOffers\" o WHERE o.\"Id\" IN (SELECT i.\"ProductOfferId\" FROM \"OrderItems\" i WHERE i.\"OrderId\" = {orderId} AND NOT i.\"IsDeleted\") ORDER BY o.\"Id\" FOR UPDATE", ct);
+            if (couponId.HasValue)
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"DiscountCode\" WHERE \"Id\" = {couponId.Value} FOR UPDATE", ct);
+            // A previously loaded offer must not overwrite stock committed by a
+            // checkout while this transaction was waiting for its lock.
+            var ids = await _context.OrderItems.Where(i => i.OrderId == orderId && !i.IsDeleted)
+                .Select(i => i.ProductOfferId).Distinct().ToListAsync(ct);
+            foreach (var entry in _context.ChangeTracker.Entries<ProductOffers>().Where(e => ids.Contains(e.Entity.Id)).ToList())
+                await entry.ReloadAsync(ct);
+        }
+
+        private async Task ReleaseCouponAsync(Order order, int actorId, CancellationToken ct)
+        {
+            if (order.CouponReservationHeld != true) return;
+            var coupon = await _context.DiscountCode.SingleOrDefaultAsync(c => c.Id == order.DiscountCodeId, ct);
+            if (coupon == null) throw new DomainException("رزرو تخفیف پیدا نشد.");
+            await _context.Entry(coupon).ReloadAsync(ct);
+            coupon.ReleaseReservedUse(actorId);
+            order.RecordCouponRelease(actorId);
         }
     }
 }

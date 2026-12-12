@@ -76,7 +76,7 @@ public sealed class CheckoutPaymentSecurityTests
     {
         var accessor = PaymentTestActor.Context(42);
         var users = PaymentTestActor.Repository(42, 6, active: false);
-        var request = new RequestPaymentCommandHandler(null!, null!, accessor, null!, null!, null!, users);
+        var request = new RequestPaymentCommandHandler(null!, null!, accessor, null!, null!, null!, users, null!, null!);
         var verify = new VerifyPaymentCommandHandler(null!, null!, null!, accessor, null!, null!, null!, users);
         Assert.True((await request.Handle(new RequestPaymentCommand(), CancellationToken.None)).IsUnauthorized);
         Assert.True((await verify.Handle(new VerifyPaymentCommand(), CancellationToken.None)).IsUnauthorized);

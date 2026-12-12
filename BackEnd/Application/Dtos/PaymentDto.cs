@@ -26,6 +26,7 @@ namespace Application.Dtos
         public string TransactionId { get; set; } = string.Empty;
         public decimal Amount { get; set; }
         public string? ErrorMessage { get; set; }
+        public bool RequiresReconciliation { get; set; }
     }
 
     public class PaymentRequestResult

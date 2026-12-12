@@ -127,10 +127,15 @@ using OnlineShop.Domain.Enums;
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
         if (actor == null) return ServiceResult<IdDto>.Unauthorized();
         if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+        await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        await _repo.LockForUpdateAsync(request.Id, cancellationToken);
         var order = await _repo.GetByIdAsync(request.Id);
-        if (order == null || order.Status != OrderStatus.Pending) return CustomerAccess.CommerceDenied<IdDto>();
+        if (order == null || order.Status != OrderStatus.Pending ||
+            await _repo.HasPaymentAttemptAsync(order.Id, cancellationToken))
+            return CustomerAccess.CommerceDenied<IdDto>();
         order.SetActive(request.IsActive, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = order.Id });
     }
         public async Task<ServiceResult<IdDto>> Handle(ActiveOrderItemCommand request, CancellationToken cancellationToken)

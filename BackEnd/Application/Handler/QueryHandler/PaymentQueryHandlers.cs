@@ -55,7 +55,7 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
             Id = payment.Id,
             Amount = payment.Amount,
             PaymentDate = payment.PaymentDate,
-            TransactionId = payment.TransactionId,
+            TransactionId = payment.GatewayReference ?? payment.TransactionId,
             Status = payment.Status
             
             
@@ -96,7 +96,7 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
             Amount = payment.Amount,
             Id = payment.Id,
             PaymentDate = payment.PaymentDate,
-            TransactionId = payment.TransactionId,
+            TransactionId = payment.GatewayReference ?? payment.TransactionId,
             Status = payment.Status
         };
         return ServiceResult<PaymentDto?>.Ok(dto);
@@ -113,7 +113,7 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
             Amount = p.Amount,
             Id = p.Id,
             PaymentDate = p.PaymentDate,
-            TransactionId = p.TransactionId,
+            TransactionId = p.GatewayReference ?? p.TransactionId,
             Status = p.Status
         }).ToList();
         return ServiceResult<IEnumerable<PaymentDto>>.Ok(dtos);

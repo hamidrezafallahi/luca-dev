@@ -4,7 +4,8 @@ import React, {
 } from 'react';
 
 import { useTranslations } from 'next-intl';
-import { shallowEqual } from 'react-redux';
+import { shallowEqual, useDispatch } from 'react-redux';
+import { resetShoppingCart } from '@slice/shoppingCartSlice';
 
 import type { IOrderSummarySnapshot } from '@components/molecules/finalizeOrder';
 import { Button } from '@components/atoms/defaultElements/customButton';
@@ -33,6 +34,7 @@ function SubmitButton(_: IProps) {
     snapshot: IOrderSummarySnapshot | undefined;
   }>({ open: false, id: undefined, snapshot: undefined });
   const t = useTranslations();
+  const dispatch = useDispatch();
 
   const { ShoppingCart } = useAppSelector(
     (state) => ({
@@ -75,6 +77,9 @@ function SubmitButton(_: IProps) {
           finalAmount: order.data.finalAmount,
         };
 
+        // Checkout already reserved and removed these items server-side. Do not
+        // clear a later basket when the gateway callback arrives.
+        dispatch(resetShoppingCart());
         setModalData({
           open: true,
           id: order.data.orderId,

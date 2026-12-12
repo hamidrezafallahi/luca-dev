@@ -22,6 +22,10 @@ on:
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
       - 'BackEnd/Application.Tests/CommerceOwnershipTests.cs'
       - 'BackEnd/Application.Tests/CheckoutPaymentSecurityTests.cs'
+      - 'BackEnd/Application/Common/PaymentGatewayIdentity.cs'
+      - 'BackEnd/Domain/Entities/Payment .cs'
+      - 'BackEnd/Domain/Enums/PaymentStatus.cs'
+      - 'BackEnd/Infrastructure/Repository/PaymentRepository.cs'
       - 'BackEnd/Application.Tests/PaymentTestActor.cs'
       - 'BackEnd/Application.Tests/AnalyticsPaymentTests.cs'
       - 'BackEnd/Application.Tests/PaymentQueryHandlersTests.cs'
@@ -96,13 +100,32 @@ jobs:
           fi
           grep -q 'CREATE TABLE "ArticleIntegrationLinks"' t05-content-migration.sql
       - name: Generate delegated approval delta
-        run: dotnet ef migrations script 20261211124737_AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-delegated-approval.sql
+        run: dotnet ef migrations script 20261211124737_AddArticleIntegrationLinks 20261211133714_AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-delegated-approval.sql
+      - name: Review payment evidence migration scope
+        run: |
+          dotnet ef migrations script 20261211133714_AddDelegatedArticleApproval 20261212120000_AddPaymentReconciliationEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-payment-evidence.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-payment-evidence.sql').read_text()
+          statements = [s.strip() for s in sql.split(';') if s.strip()]
+          expected = {
+              'ALTER TABLE "Payment" ADD "GatewayAuthority" character varying(200)',
+              'ALTER TABLE "Payment" ADD "GatewayReference" character varying(200)',
+              'ALTER TABLE "Orders" ADD "CouponReservationHeld" boolean',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayAuthority" ON "Payment" ("GatewayAuthority")',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayReference" ON "Payment" ("GatewayReference")',
+          }
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          assert actual == expected, actual
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
           path: |
             BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval*.cs
             t05-delegated-approval.sql
+            t05-payment-evidence.sql
+            BackEnd/Infrastructure/Migrations/*_AddPaymentReconciliationEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
             t05-content-migration.sql
