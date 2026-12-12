@@ -25,3 +25,8 @@ The existing human administrative endpoints remain authoritative for settings ch
 Targeted real SDK/OAuth fixture: default inventory, explicit report grants, isolation between clients, malformed input, no forged identity, extra grants and revocation. Relational fixture uses existing SEO services, settings handler and analytics repository on disposable PostgreSQL; fake HTTP transport covers the seven fixed probes. No redundant independent review or unrelated new test suite. Existing gates and workflows retained; actual execution pending CI. No local build or operational/runtime signoff claimed.
 
 Next: LUC-MCP-12 consumer cutover/legacy transport disposition, followed by consolidated final architecture and operational acceptance (13/14). Legacy deletion conditional on actual cutover. No merge/deploy/production/payment work.
+
+
+## Application CI acceptance — 2026-12-12
+
+Initial implementation 988f3deab588881a9e8507822d269923b8638308 failed both backend builds with CS1061 (missing OpenIddict.Abstractions import for GetClaim in AdministrativeSeoTools.cs); frontend passed. Corrected in `fb02b887bab6be901670a07aa75e00783fae350a`, one using directive, no behavioral change or weakened gate. Exact corrected HEAD verified: PR checks 48981937537 (job 150656593313 Next typegen/tsc); T05 Content API 48981937571 (job 150656593377, 102 passed, zero failed/skipped); T05 Service Identity 48981937899 (job 150656594638, 16 passed, zero failed/skipped). All builds, model drift, migration SQL scope gates, disposable PostgreSQL migrations succeeded. 118 tests total. APPLICATION_CI_ACCEPTED. Final closeout in LUC-MCP-FINAL-HANDOFF.md; no production/merge/deployment authorization.
