@@ -11,7 +11,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     IRequestHandler<CreateArticleDraft, ArticleOutcome>, IRequestHandler<PublishArticleDraft, ArticleOutcome>,
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>, IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
+    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>
 {
     private bool Enabled => config.GetValue<bool>("ContentIntegration:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("ContentIntegration:PublishEnabled");
@@ -35,12 +36,17 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         !link.Blog.IsDeleted && Snapshot(link.Blog) == link.SnapshotHash &&
         !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
     private string? Url(Blog b) => ArticleApprovalAuthority.PublicUrl(config, b);
-    private async Task<ArticleOutcome> Receipt(ArticleIntegrationLink link, CancellationToken ct)
+    private static string Status(ArticleIntegrationLink link, bool unchanged) =>
+        !unchanged || link.Blog.IsActive != link.PublishedAt.HasValue ? "changed" :
+        link.Blog.IsActive ? "published" : "draft";
+
+    private async Task<ArticleOutcome> Receipt(ArticleIntegrationLink link, CancellationToken ct) =>
+        BuildReceipt(link, await Unchanged(link, ct));
+
+    private ArticleOutcome BuildReceipt(ArticleIntegrationLink link, bool unchanged)
     {
-        var unchanged = await Unchanged(link, ct);
-        var published = unchanged && link.Blog.IsActive && link.PublishedAt.HasValue;
-        var status = !unchanged || link.Blog.IsActive != link.PublishedAt.HasValue ? "changed" :
-            published ? "published" : "draft";
+        var status = Status(link, unchanged);
+        var published = status == "published";
         return ArticleOutcome.Ok(new
         {
             id = link.BlogId.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -207,6 +213,110 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         var link = await store.Links.AsNoTracking().Include(x => x.Blog)
             .SingleOrDefaultAsync(x => x.ClientId == request.ClientId && x.BlogId == request.BlogId, ct);
         return link is null ? NotFound() : await Receipt(link, ct);
+    }
+
+    // Do not load an unbounded legacy text column merely to calculate discovery status.
+    // Imported bodies were limited to 60,000 UTF-16 code units; a SQL character
+    // length above that cannot match a valid imported snapshot.
+    private static IQueryable<ArticleIntegrationLink> BoundedBodies(IQueryable<ArticleIntegrationLink> query) =>
+        query.Where(x => x.Blog.ContentFa.Length <= OwnedArticleDiscovery.MaxBodyLength &&
+            (x.Blog.ContentEn == null || x.Blog.ContentEn.Length <= OwnedArticleDiscovery.MaxBodyLength));
+
+    public async Task<ArticleOutcome> Handle(DiscoverOwnedArticles request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        if (!Identifier(request.ClientId) ||
+            !OwnedArticleDiscovery.ValidPage(request.Status, request.AfterArticleId, request.PageSize) ||
+            (request.Query is not null && !OwnedArticleDiscovery.ValidQuery(request.Query)))
+            return Invalid("invalid_discovery_query");
+
+        var size = request.PageSize ?? OwnedArticleDiscovery.DefaultPageSize;
+        var owned = store.Links.AsNoTracking().Where(x => x.ClientId == request.ClientId);
+        var query = owned.Where(x => x.BlogId > (request.AfterArticleId ?? 0));
+        if (request.Query is not null)
+        {
+            // Literal substring only; EF parameterizes Contains, not caller-supplied LIKE patterns.
+            var term = request.Query.Trim().ToUpperInvariant();
+            query = query.Where(x => x.ExternalId.ToUpper().Contains(term) || (!x.Blog.IsDeleted &&
+                (x.Blog.Slug.ToUpper().Contains(term) || x.Blog.TitleFa.ToUpper().Contains(term) ||
+                    (x.Blog.TitleEn != null && x.Blog.TitleEn.ToUpper().Contains(term)))));
+        }
+        // Filter exact snapshot status after a bounded scan. Empty filtered pages can
+        // still have a continuation; the cursor is the last scanned, not last matched ID.
+        var candidates = await query.OrderBy(x => x.BlogId).Select(x => new
+        {
+            x.BlogId, x.ExternalId, x.Revision, x.CreatedAt,
+            deleted = x.Blog.IsDeleted, slug = x.Blog.Slug,
+            titleFa = x.Blog.TitleFa, titleEn = x.Blog.TitleEn
+        }).Take(size + 1).ToListAsync(ct);
+        var page = candidates.Take(size).ToArray();
+        if (page.Length == 0)
+            return ArticleOutcome.Ok(new { items = Array.Empty<object>(), page_size = size, scanned = 0,
+                has_more = false, next_after_article_id = (int?)null });
+        var ids = page.Select(x => x.BlogId).ToArray();
+        var links = await BoundedBodies(owned.Where(x => ids.Contains(x.BlogId) && !x.Blog.IsDeleted))
+            .Include(x => x.Blog).ToDictionaryAsync(x => x.BlogId, ct);
+        var tagged = (await store.BlogTags.AsNoTracking()
+            .Where(x => ids.Contains(x.BlogId) && !x.IsDeleted)
+            .Select(x => x.BlogId).Distinct().ToListAsync(ct)).ToHashSet();
+        var items = new List<object>(size);
+        foreach (var row in page)
+        {
+            var status = "changed";
+            if (links.TryGetValue(row.BlogId, out var link))
+                status = Status(link, !link.Blog.IsDeleted && !tagged.Contains(row.BlogId) &&
+                    Snapshot(link.Blog) == link.SnapshotHash);
+            if (request.Status is not (null or "all") && request.Status != status) continue;
+            items.Add(new
+            {
+                article_id = row.BlogId, content_id = row.ExternalId, revision = row.Revision, status,
+                slug = row.deleted ? null : row.slug,
+                title_fa = row.deleted ? null : row.titleFa, title_en = row.deleted ? null : row.titleEn,
+                created_at = row.CreatedAt
+            });
+        }
+        var hasMore = candidates.Count > size;
+        return ArticleOutcome.Ok(new
+        {
+            items, page_size = size, scanned = page.Length, has_more = hasMore,
+            next_after_article_id = hasMore ? (int?)page[^1].BlogId : null
+        });
+    }
+
+    public async Task<ArticleOutcome> Handle(GetOwnedArticleDetails request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        if (!Identifier(request.ClientId) || request.BlogId <= 0 || !OwnedArticleDiscovery.ValidLocale(request.Locale))
+            return Invalid("invalid_client_article_or_locale");
+        var owned = store.Links.AsNoTracking().Where(x => x.ClientId == request.ClientId && x.BlogId == request.BlogId);
+        var link = await BoundedBodies(owned).Include(x => x.Blog).SingleOrDefaultAsync(ct);
+        if (link is null)
+            return await owned.AnyAsync(ct) ? Invalid("article_content_limit") : NotFound();
+
+        var unchanged = await Unchanged(link, ct);
+        var b = link.Blog;
+        var locale = request.Locale ?? "fa";
+        // Return only the exact imported snapshot, not mutable human-edited or deleted content.
+        // Status may be changed after an unpublish even when the imported text remains identical.
+        ArticleLocalized? content = null;
+        if (unchanged)
+            content = locale == "fa" ?
+                new(b.TitleFa, b.IntroFa, b.ContentFa, b.ConclusionFa, b.ExcerptFa, b.MetaDescriptionFa, b.MetaKeywordsFa) :
+                string.IsNullOrEmpty(b.TitleEn) ? null :
+                new(b.TitleEn, b.IntroEn, b.ContentEn, b.ConclusionEn, b.ExcerptEn, b.MetaDescriptionEn, b.MetaKeywordsEn);
+        if (content is not null && ((content.Title?.Length ?? 0) > 200 ||
+            (content.Intro?.Length ?? 0) > 1000 || (content.Body?.Length ?? 0) > OwnedArticleDiscovery.MaxBodyLength ||
+            (content.Conclusion?.Length ?? 0) > 2000 || (content.Excerpt?.Length ?? 0) > 160 ||
+            (content.MetaDescription?.Length ?? 0) > 160 || (content.MetaKeywords?.Length ?? 0) > 250))
+            return Invalid("article_content_limit");
+        return ArticleOutcome.Ok(new
+        {
+            receipt = BuildReceipt(link, unchanged).Payload,
+            locale, content_available = content is not null,
+            content_reason = content is not null ? null : unchanged ? "locale_unavailable" : "snapshot_changed",
+            slug = unchanged ? b.Slug : null,
+            content
+        });
     }
 
     public async Task<ArticleOutcome> Handle(GetArticleOperation request, CancellationToken ct)

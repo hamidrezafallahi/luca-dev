@@ -205,7 +205,7 @@ public sealed class ServiceIdentityMcpTests
         using var unconfigured = await Raw("/mcp/service", fullToken, "tools/call", extensionArgs);
         Assert.DoesNotContain("fake-owned-article-dispatched", await unconfigured.Content.ReadAsStringAsync());
         builder.Configuration[$"ContentIntegration:ExtendedMcpReadClients:{reader}"] = "true";
-        Assert.Equal(new[] { "content_health", "get_operation_status", "get_owned_article_status" },
+        Assert.Equal(new[] { "content_health", "get_operation_status", "get_owned_article_details", "get_owned_article_status", "list_owned_articles", "search_owned_articles" },
             (await readMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
         Assert.Equal(new[] { "content_health", "create_article_draft", "get_operation_status", "publish_article" },
             (await writeMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
@@ -220,7 +220,55 @@ public sealed class ServiceIdentityMcpTests
         using var forgedOwned = await Raw("/mcp/service", readToken, "tools/call",
             ",\"params\":{\"name\":\"get_owned_article_status\",\"arguments\":{\"request\":{\"article_id\":1,\"client_id\":\"forged\"}}}");
         Assert.DoesNotContain("fake-owned-article-dispatched", await forgedOwned.Content.ReadAsStringAsync());
-        builder.Configuration[$"ContentIntegration:ExtendedMcpReadClients:{reader}"] = null;
+        // 11A.2: scope/opt-in checked for every new tool; no unknown nested identity.
+        var list = await readMcp.CallToolAsync("list_owned_articles", new Dictionary<string, object?>
+            { ["request"] = new { page_size = 2, status = "draft" } });
+        Assert.NotEqual(true, list.IsError);
+        Assert.Equal(reader, list.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var search = await readMcp.CallToolAsync("search_owned_articles", new Dictionary<string, object?>
+            { ["request"] = new { query = "test", after_article_id = 1 } });
+        Assert.NotEqual(true, search.IsError);
+        Assert.Equal("test", search.StructuredContent!.Value.GetProperty("payload").GetProperty("query").GetString());
+        var details = await readMcp.CallToolAsync("get_owned_article_details", new Dictionary<string, object?>
+            { ["request"] = new { article_id = 1, locale = "fa" } });
+        Assert.NotEqual(true, details.IsError);
+        Assert.Equal(reader, details.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        foreach (var (tool, args) in new (string, object)[]
+        {
+            ("list_owned_articles", new { page_size = 21 }),
+            ("list_owned_articles", new { after_article_id = -1 }),
+            ("list_owned_articles", new { status = "unknown" }),
+            ("search_owned_articles", new { query = new string('x', 129) }),
+            ("search_owned_articles", new { query = " " }),
+            ("get_owned_article_details", new { article_id = 1, locale = "xx" })
+        })
+        {
+            var invalid = await readMcp.CallToolAsync(tool, new Dictionary<string, object?> { ["request"] = args });
+            Assert.True(invalid.IsError);
+            Assert.Equal(422, invalid.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        }
+        const string discoveryArgs = ",\"params\":{\"name\":\"search_owned_articles\",\"arguments\":{\"request\":{\"query\":\"test\"}}}";
+        using var unconfiguredDiscovery = await Raw("/mcp/service", fullToken, "tools/call", discoveryArgs);
+        Assert.DoesNotContain("fake-discovery-dispatched", await unconfiguredDiscovery.Content.ReadAsStringAsync());
+        using var forgedDiscovery = await Raw("/mcp/service", readToken, "tools/call",
+            ",\"params\":{\"name\":\"search_owned_articles\",\"arguments\":{\"request\":{\"query\":\"test\",\"client_id\":\"forged\"}}}");
+        Assert.DoesNotContain("fake-discovery-dispatched", await forgedDiscovery.Content.ReadAsStringAsync());
+        using var noDiscoveryToken = await Raw("/mcp/service", null, "tools/call", discoveryArgs);
+        Assert.Equal(HttpStatusCode.Unauthorized, noDiscoveryToken.StatusCode);
+        // An oversized application payload fails closed rather than becoming an oversized MCP response.
+        var oversized = await readMcp.CallToolAsync("get_owned_article_details", new Dictionary<string, object?>
+            { ["request"] = new { article_id = int.MaxValue } });
+        Assert.True(oversized.IsError);
+        Assert.Equal(422, oversized.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+
+        var inFlight = await readMcp.CallToolAsync("search_owned_articles", new Dictionary<string, object?>
+            { ["request"] = new { query = "fixture-revoke" } });
+        Assert.True(inFlight.IsError);
+        Assert.Equal(403, inFlight.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        Assert.DoesNotContain("fake-discovery-dispatched", JsonSerializer.Serialize(inFlight));
+        Assert.Null(builder.Configuration[$"ContentIntegration:ExtendedMcpReadClients:{reader}"]);
+        using var removedDiscovery = await Raw("/mcp/service", readToken, "tools/call", discoveryArgs);
+        Assert.DoesNotContain("fake-discovery-dispatched", await removedDiscovery.Content.ReadAsStringAsync());
         using var removedExtension = await Raw("/mcp/service", readToken, "tools/call", extensionArgs);
         Assert.DoesNotContain("fake-owned-article-dispatched", await removedExtension.Content.ReadAsStringAsync());
 
@@ -318,12 +366,14 @@ public sealed class ServiceIdentityMcpTests
 // Fake only the application handler boundary. Actual OAuth, PostgreSQL identity DB, SDK,
 // HTTP transport, scope/resource authorization and structured serialization are exercised above.
 // Real article transactions/signature verification use ArticleIntegrationPostgresTests.
-public sealed class WorkloadMcpFakeHandler :
+public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>,
     IRequestHandler<CreateArticleDraft, ArticleOutcome>,
     IRequestHandler<PublishArticleDraft, ArticleOutcome>,
     IRequestHandler<GetArticleOperation, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>,
+    IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
+    IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -333,6 +383,15 @@ public sealed class WorkloadMcpFakeHandler :
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-publish-dispatched", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetOwnedArticleStatus q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-owned-article-dispatched", client_id = q.ClientId, id = q.BlogId }));
+    public Task<ArticleOutcome> Handle(DiscoverOwnedArticles q, CancellationToken ct)
+    {
+        if (q.Query == "fixture-revoke")
+            config[$"ContentIntegration:ExtendedMcpReadClients:{q.ClientId}"] = null;
+        return Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-discovery-dispatched", client_id = q.ClientId, query = q.Query }));
+    }
+    public Task<ArticleOutcome> Handle(GetOwnedArticleDetails q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-details-dispatched", client_id = q.ClientId,
+            content = q.BlogId == int.MaxValue ? new string('x', 410000) : "fixture" }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

@@ -55,6 +55,22 @@ public sealed record GetArticleIntegrationHealth(string ClientId, string[] Scope
 public sealed record PreviewArticleDraft(int AdminId, int BlogId) : IRequest<ArticleOutcome>;
 public sealed record GetArticleOperation(string ClientId, string Key) : IRequest<ArticleOutcome>;
 public sealed record GetOwnedArticleStatus(string ClientId, int BlogId) : IRequest<ArticleOutcome>;
+public sealed record DiscoverOwnedArticles(string ClientId, string? Query, string? Status, int? AfterArticleId, int? PageSize) : IRequest<ArticleOutcome>;
+public sealed record GetOwnedArticleDetails(string ClientId, int BlogId, string? Locale) : IRequest<ArticleOutcome>;
+
+public static class OwnedArticleDiscovery
+{
+    public const int DefaultPageSize = 10;
+    public const int MaxPageSize = 20;
+    public const int MaxQueryLength = 128;
+    public const int MaxBodyLength = 60000;
+    public static bool ValidPage(string? status, int? afterArticleId, int? pageSize) =>
+        (status is null or "all" or "draft" or "published" or "changed") &&
+        (afterArticleId is null or >= 0) && (pageSize is null or (>= 1 and <= MaxPageSize));
+    public static bool ValidQuery(string? query) =>
+        !string.IsNullOrWhiteSpace(query) && query.Length <= MaxQueryLength && !query.Any(char.IsControl);
+    public static bool ValidLocale(string? locale) => locale is null or "fa" or "en";
+}
 
 public interface IArticleIntegrationStore
 {

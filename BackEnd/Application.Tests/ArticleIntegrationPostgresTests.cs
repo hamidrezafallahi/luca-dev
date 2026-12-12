@@ -142,6 +142,96 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal(404, (await handler.Handle(new GetOwnedArticleStatus("studio-a", ordinary.Id), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(new GetOwnedArticleStatus("studio-a", int.MaxValue), ct)).StatusCode);
         Assert.Equal(422, (await handler.Handle(new GetOwnedArticleStatus("studio-a", 0), ct)).StatusCode);
+        // 11A.2: real relational discovery, including a foreign workload with the same author.
+        async Task<Blog> SeedDiscovery(string client, string label)
+        {
+            var source = ArticleIntegrationTests.Draft(label + "-" + suffix);
+            var draft = ArticleValidation.NormalizeDraft(source with
+            {
+                Translations = new ArticleTranslations(source.Translations!.Fa! with { Title = "Title fixture " + label + " " + suffix },
+                    new ArticleLocalized("English fixture " + label, "Intro", "<p>English body</p>", "Conclusion", "Excerpt", "Description", "keyword"))
+            });
+            var seeded = ArticleValidation.ToBlog(draft, author.Id);
+            db.Blogs.Add(seeded);
+            await db.SaveChangesAsync();
+            db.ArticleIntegrationLinks.Add(ArticleIntegrationLink.Create(client, draft.ContentId!, draft.Revision,
+                draft.IntentId!, draft.ContentHash!, ArticleValidation.Snapshot(seeded), ArticleValidation.Digest(draft),
+                "draft-" + label + "-" + suffix, seeded.Id, DateTime.UtcNow));
+            await db.SaveChangesAsync();
+            return seeded;
+        }
+        var secondOwned = await SeedDiscovery("studio-a", "second");
+        var foreign = await SeedDiscovery("studio-b", "foreign");
+        async Task<JsonElement> Discovery(string client, string? q = null, string? status = null, int? after = null, int? size = null)
+        {
+            var outcome = await handler.Handle(new DiscoverOwnedArticles(client, q, status, after, size), ct);
+            Assert.Equal(200, outcome.StatusCode);
+            return JsonSerializer.SerializeToElement(outcome.Payload);
+        }
+        var firstPage = await Discovery("studio-a", suffix.ToUpperInvariant(), "draft", null, 1);
+        Assert.Equal(id, Assert.Single(firstPage.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        Assert.True(firstPage.GetProperty("has_more").GetBoolean());
+        var next = firstPage.GetProperty("next_after_article_id").GetInt32();
+        Assert.Equal(id, next);
+        var secondPage = await Discovery("studio-a", suffix, "draft", next, 1);
+        Assert.Equal(secondOwned.Id, Assert.Single(secondPage.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        Assert.False(secondPage.GetProperty("has_more").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, secondPage.GetProperty("next_after_article_id").ValueKind);
+        var emptyFiltered = await Discovery("studio-a", suffix, "published", null, 1);
+        Assert.Empty(emptyFiltered.GetProperty("items").EnumerateArray());
+        Assert.True(emptyFiltered.GetProperty("has_more").GetBoolean());
+        Assert.Equal(id, emptyFiltered.GetProperty("next_after_article_id").GetInt32());
+        var ownerList = await Discovery("studio-a", null, null, id - 1, 20);
+        Assert.Contains(ownerList.GetProperty("items").EnumerateArray(), x => x.GetProperty("article_id").GetInt32() == id);
+        Assert.DoesNotContain(ownerList.GetProperty("items").EnumerateArray(), x => x.GetProperty("article_id").GetInt32() == foreign.Id ||
+            x.GetProperty("article_id").GetInt32() == ordinary.Id);
+        var otherList = await Discovery("studio-b", suffix);
+        Assert.Equal(foreign.Id, Assert.Single(otherList.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        Assert.Empty((await Discovery("studio-a", "%_")).GetProperty("items").EnumerateArray());
+        var titleMatch = await Discovery("studio-a", "Title fixture second " + suffix);
+        Assert.Equal(secondOwned.Id, Assert.Single(titleMatch.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        var contentMatch = await Discovery("studio-a", "content-second-" + suffix);
+        Assert.Equal(secondOwned.Id, Assert.Single(contentMatch.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        var englishDetails = JsonSerializer.SerializeToElement(
+            (await handler.Handle(new GetOwnedArticleDetails("studio-a", secondOwned.Id, "en"), ct)).Payload,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.True(englishDetails.GetProperty("content_available").GetBoolean());
+        Assert.Equal("<p>English body</p>", englishDetails.GetProperty("content").GetProperty("body").GetString());
+        Assert.Equal(422, (await handler.Handle(new DiscoverOwnedArticles("studio-a", null, null, null, 21), ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(new DiscoverOwnedArticles("studio-a", null, "invalid", null, 1), ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(new DiscoverOwnedArticles("studio-a", new string('x', 129), null, null, 1), ct)).StatusCode);
+        var detail = await handler.Handle(new GetOwnedArticleDetails("studio-a", id, null), ct);
+        Assert.Equal(200, detail.StatusCode);
+        var detailJson = JsonSerializer.SerializeToElement(detail.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.True(detailJson.GetProperty("content_available").GetBoolean());
+        Assert.Equal(ArticleValidation.NormalizeDraft(input).Translations!.Fa!.Body, detailJson.GetProperty("content").GetProperty("body").GetString());
+        var noEnglish = await handler.Handle(new GetOwnedArticleDetails("studio-a", id, "en"), ct);
+        Assert.Equal("locale_unavailable", JsonSerializer.SerializeToElement(noEnglish.Payload).GetProperty("content_reason").GetString());
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleDetails("studio-a", foreign.Id, "fa"), ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleDetails("studio-a", ordinary.Id, "fa"), ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleDetails("studio-a", int.MaxValue, "fa"), ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(new GetOwnedArticleDetails("studio-a", id, "xx"), ct)).StatusCode);
+
+        // A legacy edit larger than the import limit must not be loaded or returned as original content.
+        secondOwned.Update(admin.Id, contentFa: new string('x', 60001));
+        await db.SaveChangesAsync();
+        Assert.Equal(422, (await handler.Handle(new GetOwnedArticleDetails("studio-a", secondOwned.Id, "fa"), ct)).StatusCode);
+        var oversizedList = await Discovery("studio-a", suffix, "changed", id, 1);
+        Assert.Equal(secondOwned.Id, Assert.Single(oversizedList.GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
+        var deleted = await SeedDiscovery("studio-a", "deleted");
+        deleted.Delete(admin.Id);
+        await db.SaveChangesAsync();
+        var deletedList = await Discovery("studio-a", "content-deleted-" + suffix, "changed");
+        var deletedItem = Assert.Single(deletedList.GetProperty("items").EnumerateArray());
+        Assert.Equal(deleted.Id, deletedItem.GetProperty("article_id").GetInt32());
+        Assert.Equal(JsonValueKind.Null, deletedItem.GetProperty("title_fa").ValueKind);
+        Assert.Equal(JsonValueKind.Null, deletedItem.GetProperty("slug").ValueKind);
+        Assert.Empty((await Discovery("studio-a", "Title fixture deleted " + suffix)).GetProperty("items").EnumerateArray());
+        var deletedDetails = JsonSerializer.SerializeToElement(
+            (await handler.Handle(new GetOwnedArticleDetails("studio-a", deleted.Id, "fa"), ct)).Payload);
+        Assert.False(deletedDetails.GetProperty("content_available").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, deletedDetails.GetProperty("content").ValueKind);
+        Assert.Equal("changed", deletedDetails.GetProperty("receipt").GetProperty("status").GetString());
         var publish = new PublishArticleDraft("studio-a", "publish-1-" + suffix, id, revision);
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
@@ -161,6 +251,11 @@ public sealed class ArticleIntegrationPostgresTests
         await db.SaveChangesAsync();
         Assert.Equal(409, (await handler.Handle(publish, ct)).StatusCode);
         Assert.False(blog.IsActive);
+        var editedDetails = JsonSerializer.SerializeToElement((await handler.Handle(new GetOwnedArticleDetails("studio-a", id, "fa"), ct)).Payload);
+        Assert.False(editedDetails.GetProperty("content_available").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, editedDetails.GetProperty("content").ValueKind);
+        Assert.Equal("snapshot_changed", editedDetails.GetProperty("content_reason").GetString());
+        Assert.Equal(id, Assert.Single((await Discovery("studio-a", suffix, "changed", null, 1)).GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
         blog.Update(admin.Id, titleFa: oldTitle);
         await db.SaveChangesAsync();
 
@@ -179,6 +274,7 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal(409, (await handler.Handle(publish with { Key = "publish-other-" + suffix }, ct)).StatusCode);
         var op = await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct);
         Assert.Equal("published", JsonSerializer.SerializeToElement(op.Payload).GetProperty("status").GetString());
+        Assert.Equal(id, Assert.Single((await Discovery("studio-a", suffix, "published", null, 1)).GetProperty("items").EnumerateArray()).GetProperty("article_id").GetInt32());
         Assert.Equal("published", JsonSerializer.SerializeToElement((await handler.Handle(new GetOwnedArticleStatus("studio-a", id), ct)).Payload).GetProperty("status").GetString());
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", publish.Key), ct)).StatusCode);
         var audit = await db.ArticleIntegrationLinks.SingleAsync(x => x.BlogId == id);
