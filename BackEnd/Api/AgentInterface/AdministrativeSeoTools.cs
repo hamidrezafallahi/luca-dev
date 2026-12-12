@@ -4,6 +4,7 @@ using global::Application.Capabilities.Content;
 using MediatR;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using OpenIddict.Abstractions;
 using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json;
