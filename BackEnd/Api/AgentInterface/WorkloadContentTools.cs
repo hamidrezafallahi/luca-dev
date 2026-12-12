@@ -22,6 +22,8 @@ public sealed record McpPublishRequest([property: JsonPropertyName("idempotency_
     [property: JsonPropertyName("article_id")] int ArticleId, ArticleRevisionInput? Input);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record McpOperationRequest([property: JsonPropertyName("operation_key")] string? OperationKey);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record McpOwnedArticleRequest([property: JsonPropertyName("article_id")] int ArticleId);
 public sealed record McpArticleResult(string Profile, [property: JsonPropertyName("status_code")] int StatusCode, JsonElement Payload,
     [property: JsonPropertyName("client_id")] string? ClientId, string? Resource);
 
@@ -53,6 +55,19 @@ public static class WorkloadContentTools
             tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(item.Method)!,
                 target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
         }
+        // The frozen Studio v1 connector rejects unfamiliar discovery entries.
+        // Extensions are explicitly opted in per workload, never enabled globally.
+        if (await ExtendedRead(http) is not null)
+            tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(nameof(OwnedArticleStatus))!,
+                target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+    }
+
+    private static async Task<ClaimsPrincipal?> ExtendedRead(HttpContext? http)
+    {
+        var user = await Authorized(http, ServiceIdentityPolicies.McpReadPolicy);
+        if (user is null || http is null || user.GetClaim(Claims.Subject) is not { } client) return null;
+        return http.RequestServices.GetRequiredService<IConfiguration>()
+            .GetValue<bool>($"ContentIntegration:ExtendedMcpReadClients:{client}") ? user : null;
     }
 
     private static async Task<ClaimsPrincipal?> Authorized(HttpContext? http, string policy)
@@ -120,6 +135,23 @@ public static class WorkloadContentTools
         if (request.Input.Approval is null) return Result(ArticleOutcome.Error(403, "signed_approval_required"));
         return Result(await services.GetRequiredService<ISender>().Send(new PublishArticleDraft(
             client, request.IdempotencyKey!, request.ArticleId, request.Input with { ClientId = client }), cancellationToken), user, Http(services));
+    }
+
+    [McpServerTool(Name = "get_owned_article_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("Inspect an article receipt by owned article ID, including current draft/published/changed status. Requires explicitly enabled extended workload read access. No content mutation or publication.")]
+    public static async Task<CallToolResult> OwnedArticleStatus(IServiceProvider services, McpOwnedArticleRequest? request, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedRead(http);
+        if (user is null) return Denied();
+        if (request is null || request.ArticleId <= 0) return Invalid();
+        var client = user.GetClaim(Claims.Subject)!;
+        var outcome = await services.GetRequiredService<ISender>().Send(
+            new GetOwnedArticleStatus(client, request.ArticleId), cancellationToken);
+        var current = await ExtendedRead(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        return Result(outcome, user, http);
     }
 
     [McpServerTool(Name = "get_operation_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,

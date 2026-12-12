@@ -54,6 +54,7 @@ public sealed record ApproveArticleDraft(int AdminId, int BlogId, ArticleRevisio
 public sealed record GetArticleIntegrationHealth(string ClientId, string[] Scopes) : IRequest<ArticleOutcome>;
 public sealed record PreviewArticleDraft(int AdminId, int BlogId) : IRequest<ArticleOutcome>;
 public sealed record GetArticleOperation(string ClientId, string Key) : IRequest<ArticleOutcome>;
+public sealed record GetOwnedArticleStatus(string ClientId, int BlogId) : IRequest<ArticleOutcome>;
 
 public interface IArticleIntegrationStore
 {

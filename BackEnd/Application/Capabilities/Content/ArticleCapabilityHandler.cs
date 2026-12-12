@@ -10,7 +10,8 @@ namespace Application.Capabilities.Content;
 public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBlogContentQualityService quality, IConfiguration config) :
     IRequestHandler<CreateArticleDraft, ArticleOutcome>, IRequestHandler<PublishArticleDraft, ArticleOutcome>,
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
-    IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>
+    IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
+    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>
 {
     private bool Enabled => config.GetValue<bool>("ContentIntegration:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("ContentIntegration:PublishEnabled");
@@ -197,6 +198,15 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
                 new ArticleLocalized(b.TitleEn, b.IntroEn, b.ContentEn, b.ConclusionEn,
                     b.ExcerptEn, b.MetaDescriptionEn, b.MetaKeywordsEn))
         });
+    }
+
+    public async Task<ArticleOutcome> Handle(GetOwnedArticleStatus request, CancellationToken ct)
+    {
+        if (!Enabled) return NotFound();
+        if (!Identifier(request.ClientId) || request.BlogId <= 0) return Invalid("invalid_client_or_article");
+        var link = await store.Links.AsNoTracking().Include(x => x.Blog)
+            .SingleOrDefaultAsync(x => x.ClientId == request.ClientId && x.BlogId == request.BlogId, ct);
+        return link is null ? NotFound() : await Receipt(link, ct);
     }
 
     public async Task<ArticleOutcome> Handle(GetArticleOperation request, CancellationToken ct)

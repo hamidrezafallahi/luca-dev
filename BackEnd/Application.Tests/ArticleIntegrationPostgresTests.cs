@@ -134,6 +134,14 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = ordinary.Id, IsActive = true }, ct)).IsSuccess);
         Assert.True(ordinary.IsActive);
 
+        // 11A: owner-only status lookup, using the existing immutable receipt.
+        var ownedStatus = await handler.Handle(new GetOwnedArticleStatus("studio-a", id), ct);
+        Assert.Equal(200, ownedStatus.StatusCode);
+        Assert.Equal("draft", JsonSerializer.SerializeToElement(ownedStatus.Payload).GetProperty("status").GetString());
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleStatus("studio-b", id), ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleStatus("studio-a", ordinary.Id), ct)).StatusCode);
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleStatus("studio-a", int.MaxValue), ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(new GetOwnedArticleStatus("studio-a", 0), ct)).StatusCode);
         var publish = new PublishArticleDraft("studio-a", "publish-1-" + suffix, id, revision);
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
@@ -171,6 +179,7 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal(409, (await handler.Handle(publish with { Key = "publish-other-" + suffix }, ct)).StatusCode);
         var op = await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct);
         Assert.Equal("published", JsonSerializer.SerializeToElement(op.Payload).GetProperty("status").GetString());
+        Assert.Equal("published", JsonSerializer.SerializeToElement((await handler.Handle(new GetOwnedArticleStatus("studio-a", id), ct)).Payload).GetProperty("status").GetString());
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", publish.Key), ct)).StatusCode);
         var audit = await db.ArticleIntegrationLinks.SingleAsync(x => x.BlogId == id);
         Assert.Equal("studio-a", audit.ClientId);
@@ -183,6 +192,7 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = true }, ct)).IsForbidden);
         var changed = JsonSerializer.SerializeToElement((await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct)).Payload);
         Assert.Equal("changed", changed.GetProperty("status").GetString());
+        Assert.Equal("changed", JsonSerializer.SerializeToElement((await handler.Handle(new GetOwnedArticleStatus("studio-a", id), ct)).Payload).GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }
     [ArticleIntegrationPostgresTheory]

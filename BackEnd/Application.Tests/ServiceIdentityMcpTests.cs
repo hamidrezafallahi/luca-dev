@@ -198,6 +198,32 @@ public sealed class ServiceIdentityMcpTests
         Assert.True(absent.IsError);
         Assert.Equal(404, absent.StructuredContent!.Value.GetProperty("status_code").GetInt32());
 
+        // 11A: the four-tool Studio profile is unchanged by default. A separate
+        // explicitly opted-in reader can discover the extension; direct calls
+        // from the unconfigured writer cannot dispatch even with all v1 scopes.
+        const string extensionArgs = ",\"params\":{\"name\":\"get_owned_article_status\",\"arguments\":{\"request\":{\"article_id\":1}}}";
+        using var unconfigured = await Raw("/mcp/service", fullToken, "tools/call", extensionArgs);
+        Assert.DoesNotContain("fake-owned-article-dispatched", await unconfigured.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpReadClients:{reader}"] = "true";
+        Assert.Equal(new[] { "content_health", "get_operation_status", "get_owned_article_status" },
+            (await readMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        Assert.Equal(new[] { "content_health", "create_article_draft", "get_operation_status", "publish_article" },
+            (await writeMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var owned = await readMcp.CallToolAsync("get_owned_article_status", new Dictionary<string, object?>
+            { ["request"] = new { article_id = 1 } });
+        Assert.NotEqual(true, owned.IsError);
+        Assert.Equal(reader, owned.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var invalidOwned = await readMcp.CallToolAsync("get_owned_article_status", new Dictionary<string, object?>
+            { ["request"] = new { article_id = 0 } });
+        Assert.True(invalidOwned.IsError);
+        Assert.Equal(422, invalidOwned.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        using var forgedOwned = await Raw("/mcp/service", readToken, "tools/call",
+            ",\"params\":{\"name\":\"get_owned_article_status\",\"arguments\":{\"request\":{\"article_id\":1,\"client_id\":\"forged\"}}}");
+        Assert.DoesNotContain("fake-owned-article-dispatched", await forgedOwned.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpReadClients:{reader}"] = null;
+        using var removedExtension = await Raw("/mcp/service", readToken, "tools/call", extensionArgs);
+        Assert.DoesNotContain("fake-owned-article-dispatched", await removedExtension.Content.ReadAsStringAsync());
+
         // Removing the operator marker is not a downgrade to REST when the DB grant remains.
         builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
         using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
@@ -296,7 +322,8 @@ public sealed class WorkloadMcpFakeHandler :
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>,
     IRequestHandler<CreateArticleDraft, ArticleOutcome>,
     IRequestHandler<PublishArticleDraft, ArticleOutcome>,
-    IRequestHandler<GetArticleOperation, ArticleOutcome>
+    IRequestHandler<GetArticleOperation, ArticleOutcome>,
+    IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -304,6 +331,8 @@ public sealed class WorkloadMcpFakeHandler :
         Task.FromResult(new ArticleOutcome(201, new { client_id = q.ClientId, draft_key = q.Key }));
     public Task<ArticleOutcome> Handle(PublishArticleDraft q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-publish-dispatched", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(GetOwnedArticleStatus q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-owned-article-dispatched", client_id = q.ClientId, id = q.BlogId }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }
