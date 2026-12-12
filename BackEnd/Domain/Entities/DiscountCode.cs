@@ -19,7 +19,7 @@ public class DiscountCode : BaseEntity
     public int? UserId { get; private set; }         // اختیاری → اگر فقط برای یک کاربر باشد
 
     public bool IsValid =>
-        !IsDeleted &&
+        !IsDeleted && IsActive &&
         DateTime.UtcNow >= StartDate &&
         DateTime.UtcNow <= EndDate &&
         (UsageLimit == null || UsedCount < UsageLimit);
@@ -34,12 +34,11 @@ public class DiscountCode : BaseEntity
     int? usageLimit,
     int currentUserId)
     {
-        if (string.IsNullOrWhiteSpace(code))
-            throw new DomainException("کد تخفیف الزامی است.");
+        Validate(code, amount, isPercent, startDate, endDate, usageLimit);
 
         var discountCode = new DiscountCode
         {
-            Code = code.Trim().ToUpper(),
+            Code = code.Trim().ToUpperInvariant(),
             Amount = amount,
             IsPercent = isPercent,
             StartDate = startDate,
@@ -61,8 +60,8 @@ public class DiscountCode : BaseEntity
       int? usageLimit,
       int currentUserId)
     {
-        if (!string.IsNullOrWhiteSpace(code))
-            Code = code.Trim().ToUpper();
+        Validate(code, amount, isPercent, startDate, endDate, usageLimit);
+        Code = code.Trim().ToUpperInvariant();
 
         Amount = amount;
         IsPercent = isPercent;
@@ -76,11 +75,17 @@ public class DiscountCode : BaseEntity
 
     public void Use(int currentUserId)
     {
-        if (!IsValid)
+        if (!IsValid || (UserId.HasValue && UserId.Value != currentUserId))
             throw new DomainException("کد تخفیف معتبر نیست؛ ممکن است منقضی شده یا ظرفیت آن تمام شده باشد.");
 
         UsedCount++;
         MarkUpdated(currentUserId);
     }
  
+    private static void Validate(string code, decimal amount, bool isPercent, DateTime start, DateTime end, int? limit)
+    {
+        if (string.IsNullOrWhiteSpace(code) || code.Trim().Length > 50 || amount <= 0 ||
+            (isPercent && amount > 100) || start >= end || (limit.HasValue && limit.Value <= 0))
+            throw new DomainException("کد تخفیف یا محدودیت آن معتبر نیست.");
+    }
 }

@@ -22,7 +22,9 @@ using OnlineShop.Domain.Enums;
             IDiscountCodeRepository _dcRepo,
             ICartRepository _cartRepo,
             IUnitOfWork _unitOfWork,
-            IUserRepository _users) :
+            IUserRepository _users,
+            IShippingMethodRepository _shipping,
+            IPaymentMethodRepository _paymentMethods) :
         IRequestHandler<CheckoutCartCommand, ServiceResult<OrderIdDto>>,
         IRequestHandler<DeleteOrderCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteOrderItemCommand, ServiceResult<IdDto>>,
@@ -44,44 +46,64 @@ using OnlineShop.Domain.Enums;
     public async Task<ServiceResult<OrderIdDto>> Handle(CheckoutCartCommand request, CancellationToken cancellationToken)
     {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
-            if (actor == null) return ServiceResult<OrderIdDto>.Unauthorized();
-            var userId = actor.Id;
+        if (actor == null) return ServiceResult<OrderIdDto>.Unauthorized();
+        var userId = actor.Id;
+        if (request.DiscountCode?.Length > 50)
+            return ServiceResult<OrderIdDto>.Failed("کد تخفیف نامعتبر است.");
+        var code = string.IsNullOrWhiteSpace(request.DiscountCode) ? null : request.DiscountCode.Trim().ToUpperInvariant();
+        // Reject foreign address before touching checkout state. Recheck under lock.
         var address = await _repo.GetUserAddressByIdAsync(request.ShippingAddressId);
-        if (address == null || address.UserId != actor.Id || !address.IsActive || address.IsDeleted)
+        if (address == null || address.UserId != userId || !address.IsActive || address.IsDeleted)
             return CustomerAccess.CommerceDenied<OrderIdDto>();
-        var cart = await _cartRepo.GetUserCartAsync(userId);
-        if (cart == null || !cart.IsActive || cart.Status != CartStatus.Active || !cart.Items.Any(i => !i.IsDeleted && i.IsActive))
-            return ServiceResult<OrderIdDto>.Failed("سبد خرید فعالی پیدا نشد.");
-        DiscountCode? discountCode = null;
-        var DiscountAmount = 0m;
-        var totalAmount = 0m;
-        if (!string.IsNullOrWhiteSpace(request.DiscountCode)) { discountCode = await _dcRepo.Query(dc => dc.Code == request.DiscountCode).FirstOrDefaultAsync();
-            if (discountCode == null) return ServiceResult<OrderIdDto>.Failed("کد تخفیف پیدا نشد");
-            var now = DateTime.UtcNow;
-            if (!(discountCode.StartDate <= now && discountCode.EndDate >= now)) return ServiceResult<OrderIdDto>.Failed("کد تخفیف اعتبار زمانی ندارد");
-            if (!discountCode.IsActive) return ServiceResult<OrderIdDto>.Failed("کد تخفیف فعال نیست");
-            if (discountCode.UserId != null && discountCode.UserId != actor.Id) return CustomerAccess.CommerceDenied<OrderIdDto>();
-            if (!discountCode.IsValid) return ServiceResult<OrderIdDto>.Failed("کد تخفیف معتبر نیست");
-            if (discountCode.UsedCount >= discountCode.UsageLimit) return ServiceResult<OrderIdDto>.Failed("تعداد دفعات استفاده از کد تخفیف به اتمام رسیده");
-            discountCode.Use(userId); }
-        foreach (var item in cart.Items.Where(i => !i.IsDeleted && i.IsActive)) { 
-            var bestDiscount = item.ProductOffer.Discounts.Where(pd => !pd.IsDeleted && pd.ProductOfferId == item.ProductOfferId).OrderByDescending(pd => pd.Discount.Priority).FirstOrDefault();
-            decimal discountValue = 0;
-            if (bestDiscount != null) { 
-                discountValue = bestDiscount.Discount.IsPercent ? item.ProductOffer.BasePrice * bestDiscount.Discount.Amount / 100m : bestDiscount.Discount.Amount; }
-            DiscountAmount += discountValue * item.Quantity;
-            totalAmount += (item.ProductOffer.BasePrice * item.Quantity) - (discountValue * item.Quantity);
-        } 
-        if (discountCode != null) { decimal codeDiscount = discountCode.IsPercent ? totalAmount * discountCode.Amount / 100m : discountCode.Amount; DiscountAmount += codeDiscount; } 
+
         await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
-        var orderId = await _repo.CreateOrderFromCartAsync( userId, request.ShippingAddressId, request.ShippingMethodId, request.PaymentMethodId, request.ShippingCost ?? 0, DiscountAmount, discountCode?.Id );
-        if (orderId == 0) return ServiceResult<OrderIdDto>.Failed("سفارش ثبت نشد؛ کالایی برای ثبت سفارش در سبد خرید شما پیدا نشد.");
-        // Roll back checkout if scheduling fails. The job ignores orders whose commit fails.
-        _jobService.Schedule<IOrderJobService>( job => job.DeleteOrderAfter15Min(orderId, userId), TimeSpan.FromMinutes(15));
+        await _repo.LockCheckoutAsync(userId, request.ShippingAddressId, request.ShippingMethodId,
+            request.PaymentMethodId, code, cancellationToken);
+        address = await _repo.GetUserAddressByIdAsync(request.ShippingAddressId);
+        if (address == null || address.UserId != userId || !address.IsActive || address.IsDeleted)
+            return CustomerAccess.CommerceDenied<OrderIdDto>();
+
+        var shipping = await _shipping.GetByIdAsync(request.ShippingMethodId);
+        var payment = await _paymentMethods.GetByIdAsync(request.PaymentMethodId);
+        if (shipping == null || !shipping.IsActive || shipping.IsDeleted ||
+            payment == null || !payment.IsActive || !((BaseEntity)payment).IsActive || payment.IsDeleted || !payment.IsOnline)
+            return ServiceResult<OrderIdDto>.Failed("روش ارسال یا پرداخت آنلاین معتبر نیست.");
+        var cart = await _cartRepo.GetUserCartAsync(userId);
+        if (cart == null || !cart.IsActive || cart.Status != CartStatus.Active)
+            return ServiceResult<OrderIdDto>.Failed("سبد خرید فعالی پیدا نشد.");
+
+        DiscountCode? discount = null;
+        if (code != null)
+        {
+            var matches = await _dcRepo.Query(x => x.Code == code).Take(2).ToListAsync(cancellationToken);
+            if (matches.Count != 1)
+                return ServiceResult<OrderIdDto>.Failed("کد تخفیف معتبر نیست.");
+            discount = matches[0];
+            if (discount.UserId.HasValue && discount.UserId != userId)
+                return CustomerAccess.CommerceDenied<OrderIdDto>();
+        }
+        var quote = CheckoutPricing.Calculate(cart.Items, shipping.Price, discount, userId, DateTime.UtcNow);
+        if (quote == null)
+            return ServiceResult<OrderIdDto>.Failed("موجودی، قیمت یا تخفیف سبد خرید معتبر نیست؛ لطفاً سبد را بررسی کنید.");
+        // ShippingCost and DiscountAmount remain accepted for REST compatibility only.
+        // Never use them for a monetary write.
+        discount?.Use(userId);
+        var orderId = await _repo.CreateOrderFromCartAsync(userId, address.Id, shipping.Id,
+            payment.Id, quote.Shipping, quote.Discount, discount?.Id);
+        if (orderId == 0) return ServiceResult<OrderIdDto>.Failed("سفارش ثبت نشد؛ سبد خرید را دوباره بررسی کنید.");
+        var order = await _repo.GetByIdAsync(orderId);
+        if (order == null || order.FinalPrice != quote.Final || order.TotalPrice != quote.Items)
+            return ServiceResult<OrderIdDto>.Failed("مبلغ سفارش تغییر کرده است؛ لطفاً دوباره تلاش کنید.");
+        _jobService.Schedule<IOrderJobService>(job => job.DeleteOrderAfter15Min(orderId, userId), TimeSpan.FromMinutes(15));
         await transaction.CommitAsync(cancellationToken);
-        return ServiceResult<OrderIdDto>.Ok(new OrderIdDto { OrderId = orderId });
+        return ServiceResult<OrderIdDto>.Ok(new OrderIdDto
+        {
+            OrderId = orderId, ItemsTotal = quote.Items, ShippingCost = quote.Shipping,
+            DiscountAmount = quote.Discount, FinalAmount = quote.Final,
+            AddressName = address.Name, ShippingMethodTitle = shipping.Title, PaymentMethodTitle = payment.Title
+        });
     }
- 
+
         public async Task<ServiceResult<IdDto>> Handle(DeleteOrderCommand request, CancellationToken cancellationToken)
         {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);

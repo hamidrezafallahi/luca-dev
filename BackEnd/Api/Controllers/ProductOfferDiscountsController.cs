@@ -22,6 +22,7 @@ public class ProductOfferDiscountsController : BaseController
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -30,6 +31,7 @@ public class ProductOfferDiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetProductOfferDiscountByIdQuery { Id = id });
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -40,6 +42,7 @@ public class ProductOfferDiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetProductOfferDiscountByProductIdQuery {ProductOfferId=productOfferId });
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -49,6 +52,7 @@ public class ProductOfferDiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetAllProductOfferDiscountByDiscountIdQuery(discountId));
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -62,6 +66,7 @@ public class ProductOfferDiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -76,6 +81,7 @@ public class ProductOfferDiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -91,6 +97,7 @@ public class ProductOfferDiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -103,6 +110,7 @@ public class ProductOfferDiscountsController : BaseController
         var result = await _mediator.Send(new DeleteProductOfferDiscountCommand { Id = id });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
 
     }

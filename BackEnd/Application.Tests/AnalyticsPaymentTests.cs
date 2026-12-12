@@ -80,7 +80,9 @@ public sealed class AnalyticsPaymentTests
         {
             typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(Order, OrderId);
             typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(Payment, PaymentId);
-            Order.Items.Add(OrderItem.Create(OrderId, 1, Payment.Amount, 1, UserId));
+            var offer = ProductOffers.Create(1, 1, Payment.Amount, 1, UserId);
+            typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(offer, 1);
+            Order.AddItem(offer, 1, UserId);
             Payment.SetTransactionId(Authority, UserId);
             var orders = Proxy<IOrderRepository>((method, args) => method.Name switch
             {
@@ -111,7 +113,7 @@ public sealed class AnalyticsPaymentTests
             };
             var observer = new ConversionObserver(Operations, ConvertedPayments);
             _handler = new VerifyPaymentCommandHandler(orders, payments, carts, accessor,
-                new Gateway(Operations, gatewaySuccess), new UnitOfWork(Operations, commitFails), observer);
+                new Gateway(Operations, gatewaySuccess), new UnitOfWork(Operations, commitFails), observer, PaymentTestActor.Repository(UserId, 6));
         }
 
         public Task<global::Common.ServiceResult<PaymentVerifyResponseDto>> VerifyAsync(string status = "OK") =>

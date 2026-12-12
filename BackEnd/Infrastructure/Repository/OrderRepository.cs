@@ -52,7 +52,7 @@ namespace OnlineShop.Infrastructure.Repositories
 
         public async Task<UserAddress?> GetUserAddressByIdAsync(int addressId)
         {
-            return await _context.Addresses
+            return await _context.Addresses.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == addressId && !a.IsDeleted);
         }
 
@@ -125,6 +125,30 @@ namespace OnlineShop.Infrastructure.Repositories
         }
 
 
+
+        // Called only inside the application transaction. Lock the cart before reading
+        // its items and lock offers in deterministic order across competing checkouts.
+        public async Task LockCheckoutAsync(int userId, int addressId, int shippingMethodId,
+            int paymentMethodId, string? code, CancellationToken ct)
+        {
+            if (_context.Database.CurrentTransaction == null)
+                throw new InvalidOperationException("Checkout requires a transaction.");
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Carts\" WHERE \"UserId\" = {userId} AND NOT \"IsDeleted\" FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT i.\"Id\" FROM \"CartItems\" i JOIN \"Carts\" c ON c.\"Id\" = i.\"CartId\" WHERE c.\"UserId\" = {userId} AND NOT c.\"IsDeleted\" ORDER BY i.\"Id\" FOR UPDATE OF i", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT o.\"Id\" FROM \"ProductOffers\" o WHERE o.\"Id\" IN (SELECT i.\"ProductOfferId\" FROM \"CartItems\" i JOIN \"Carts\" c ON c.\"Id\" = i.\"CartId\" WHERE c.\"UserId\" = {userId} AND NOT c.\"IsDeleted\" AND NOT i.\"IsDeleted\" AND i.\"IsActive\") ORDER BY o.\"Id\" FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Addresses\" WHERE \"Id\" = {addressId} AND \"UserId\" = {userId} FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"ShippingMethods\" WHERE \"Id\" = {shippingMethodId} FOR SHARE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"PaymentMethod\" WHERE \"Id\" = {paymentMethodId} FOR SHARE", ct);
+            if (code != null)
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"DiscountCode\" WHERE \"Code\" = {code} AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR UPDATE", ct);
+        }
 
         public async Task<OrderReadModel?> AddItemToOrderAsync(
             int orderId,
@@ -201,6 +225,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 .FirstOrDefaultAsync(c => c.UserId == currentUserId && !c.IsDeleted && c.IsActive && c.Status == CartStatus.Active);
 
             if (cart == null || !cart.Items.Any(i => !i.IsDeleted && i.IsActive)) return 0;
+            if (_context.Database.CurrentTransaction == null) throw new InvalidOperationException("Checkout requires a transaction.");
 
             var order = Order.Create(
                 currentUserId,

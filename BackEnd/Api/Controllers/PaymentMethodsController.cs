@@ -10,6 +10,7 @@ namespace WebApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class PaymentMethodsController : BaseController
     {
         private readonly IMediator _mediator;
@@ -26,6 +27,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         [HttpGet("selectOption")]
@@ -33,6 +35,7 @@ namespace WebApi.Controllers
         {
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -47,24 +50,26 @@ namespace WebApi.Controllers
             });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // POST: api/paymentmethods
         [HttpPost]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Create([FromBody] CreatePaymentMethodCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // PUT: api/paymentmethods/5
         [HttpPut]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Update([FromBody] UpdatePaymentMethodCommand command)
         {
@@ -73,11 +78,12 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         [HttpPut("active")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Active([FromBody] ActivePaymentMethodCommand command)
         {
@@ -87,13 +93,14 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         // DELETE: api/paymentmethods/5
         [HttpDelete("{id}")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Delete(int id)
         {
@@ -105,6 +112,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
     }

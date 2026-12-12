@@ -111,7 +111,7 @@ public sealed class CommerceOwnershipTests
         var cartCommands = new CartCommandHandler(carts, items, offers, accessor, users);
         var orderQueries = new OrderQueryHandler(orders, orderItems, null!, accessor, users);
         var orderItemQueries = new OrderItemsQueryHandler(orderItems, null!, accessor, users, orders);
-        var orderCommands = new OrderCommandHandler(orders, orderItems, null!, accessor, null!, carts, new EfUnitOfWork(db), users);
+        var orderCommands = new OrderCommandHandler(orders, orderItems, new CheckoutJobFixture(), accessor, new DiscountCodeRepository(db), carts, new EfUnitOfWork(db), users, new Infrastructure.Repository.ShippingMethodRepository(db), new PaymentMethodRepository(db));
 
         SignIn(null);
         Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsUnauthorized);
@@ -237,6 +237,57 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(OrderStatus.Delivered, (await db.Orders.AsNoTracking().SingleAsync(o => o.Id == otherOrder.Id, ct)).Status);
         Assert.Equal(OrderStatus.Cancelled, (await db.Orders.AsNoTracking().SingleAsync(o => o.Id == ownOrder.Id, ct)).Status);
         Assert.Equal(16, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+
+        // 05C.1: actual checkout uses the server quote, not manipulated browser totals.
+        SignIn(owner);
+        var now = DateTime.UtcNow;
+        var coupon = DiscountCode.Create("OWN-" + suffix, 10m, true, now.AddMinutes(-5), now.AddMinutes(30), owner.Id, 1, staff.Id);
+        var foreignCoupon = DiscountCode.Create("OTHER-" + suffix, 99m, true, now.AddMinutes(-5), now.AddMinutes(30), other.Id, 1, staff.Id);
+        var validDiscount = Discount.Create("valid-" + suffix, 20m, false, now.AddMinutes(-5), now.AddMinutes(30), 1, staff.Id);
+        var expiredDiscount = Discount.Create("expired-" + suffix, 99m, false, now.AddDays(-2), now.AddDays(-1), 100, staff.Id);
+        var disabledDiscount = Discount.Create("disabled-" + suffix, 95m, false, now.AddMinutes(-5), now.AddMinutes(30), 200, staff.Id);
+        disabledDiscount.SetActive(false, staff.Id);
+        db.DiscountCode.AddRange(coupon, foreignCoupon);
+        db.Discounts.AddRange(validDiscount, expiredDiscount, disabledDiscount);
+        await db.SaveChangesAsync(ct);
+        db.Set<global::Domain.Entities.ProductOfferDiscount>().AddRange(
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, validDiscount.Id, staff.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, expiredDiscount.Id, staff.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, disabledDiscount.Id, staff.Id));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        Assert.True((await cartCommands.Handle(new AddOrUpdateCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 2 }, ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        CheckoutCartCommand Checkout(string? promo, int? shippingId = null, int? methodId = null) => new()
+        {
+            ShippingAddressId = ownAddress.Id, ShippingMethodId = shippingId ?? shipping.Id,
+            PaymentMethodId = methodId ?? payment.Id, DiscountCode = promo,
+            ShippingCost = -500_000m, DiscountAmount = 999_999m
+        };
+        Assert.True((await orderCommands.Handle(Checkout(foreignCoupon.Code), ct)).IsForbidden);
+        Assert.False((await orderCommands.Handle(Checkout(null, int.MaxValue), ct)).IsSuccess);
+        Assert.False((await orderCommands.Handle(Checkout(null, methodId: int.MaxValue), ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        var result = await orderCommands.Handle(Checkout(coupon.Code.ToLowerInvariant()), ct);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(200m, result.Data.ItemsTotal);
+        Assert.Equal(10m, result.Data.ShippingCost);
+        Assert.Equal(56m, result.Data.DiscountAmount); // 40 product + 16 coupon
+        Assert.Equal(154m, result.Data.FinalAmount);
+        db.ChangeTracker.Clear();
+        var placed = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == result.Data.OrderId, ct);
+        Assert.Equal(154m, placed.FinalPrice);
+        Assert.Equal(owner.Id, placed.UserId);
+        Assert.Equal(1, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == coupon.Id, ct)).UsedCount);
+        Assert.Equal(0, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == foreignCoupon.Id, ct)).UsedCount);
+        Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+        Assert.False((await orderCommands.Handle(Checkout(coupon.Code), ct)).IsSuccess);
+        Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+    }
+
+    private sealed class CheckoutJobFixture : global::Application.Interfaces.IBackgroundJobService
+    {
+        public string Schedule<T>(System.Linq.Expressions.Expression<Func<T, Task>> methodCall, TimeSpan delay) => "fixture-job";
     }
 
     [Fact]

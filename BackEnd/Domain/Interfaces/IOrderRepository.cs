@@ -10,6 +10,7 @@ public interface IOrderRepository : IRepository<Order>
     Task<Order?> GetOrderWithItemsAsync(int orderId);
     Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default);
     Task<UserAddress?> GetUserAddressByIdAsync(int addressId);
+    Task LockCheckoutAsync(int userId, int addressId, int shippingMethodId, int paymentMethodId, string? code, CancellationToken ct);
 
     Task<OrderReadModel?> AddItemToOrderAsync(int orderId, int productOfferId, int quantity, int currentUserId);
      Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId, int? actorId = null);

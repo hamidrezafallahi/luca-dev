@@ -7,7 +7,7 @@ using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
  
-    public class DiscountCommandHandler(IDiscountRepository _repo, IHttpContextAccessor _accessor) : 
+    public class DiscountCommandHandler(IDiscountRepository _repo, IHttpContextAccessor _accessor, IUserRepository _users) : 
         IRequestHandler<CreateDiscountCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateDiscountCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveDiscountCommand, ServiceResult<IdDto>>,
@@ -16,9 +16,10 @@ using OnlineShop.Domain.Interfaces;
 
         public async Task<ServiceResult<IdDto>> Handle(CreateDiscountCommand request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<IdDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+            var userId = actor.Id;
             var discount = Discount.Create(
          title: request.Title,
          amount: request.Amount,      
@@ -26,7 +27,7 @@ using OnlineShop.Domain.Interfaces;
          startDate: request.StartDate,
          endDate: request.EndDate,
          priority:request.Priority,
-         currentUserId: userId.Value
+         currentUserId: userId
      );
 
             await _repo.AddAsync(discount);
@@ -35,9 +36,10 @@ using OnlineShop.Domain.Interfaces;
         }
         public async Task<ServiceResult<IdDto>> Handle(UpdateDiscountCommand request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<IdDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+            var userId = actor.Id;
             var discount = await _repo.GetByIdAsync(request.Id);
             if (discount == null)
                 return ServiceResult<IdDto>.Failed("تخفیف پیدا نشد");
@@ -49,7 +51,7 @@ using OnlineShop.Domain.Interfaces;
       startDate: request.StartDate,
       endDate: request.EndDate,
       priority: request.Priority,
-      currentUserId: userId.Value
+      currentUserId: userId
   );
             await _repo.SaveChangesAsync(cancellationToken);
 
@@ -57,14 +59,15 @@ using OnlineShop.Domain.Interfaces;
         }
     public async Task<ServiceResult<IdDto>> Handle(ActiveDiscountCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<IdDto>.Unauthorized();
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+            var userId = actor.Id;
         var discount = await _repo.GetByIdAsync(request.Id);
         if (discount == null)
             return ServiceResult<IdDto>.Failed("تخفیف پیدا نشد");
 
-        discount.SetActive(request.IsActive, userId.Value);
+        discount.SetActive(request.IsActive, userId);
         await _repo.SaveChangesAsync(cancellationToken);
 
         return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });
@@ -72,14 +75,15 @@ using OnlineShop.Domain.Interfaces;
 
     public async Task<ServiceResult<IdDto>> Handle(DeleteDiscountCommand request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<IdDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+            var userId = actor.Id;
             var discount = await _repo.GetByIdAsync(request.Id);
             if (discount == null)
                 return ServiceResult<IdDto>.Failed("تخفیف پیدا نشد");
 
-            discount.Delete(userId.Value);
+            discount.Delete(userId);
             await _repo.SaveChangesAsync(cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });

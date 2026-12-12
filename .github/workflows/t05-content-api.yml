@@ -21,6 +21,16 @@ on:
       - 'BackEnd/Application.Tests/UploadFailureTests.cs'
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
       - 'BackEnd/Application.Tests/CommerceOwnershipTests.cs'
+      - 'BackEnd/Application.Tests/CheckoutPaymentSecurityTests.cs'
+      - 'BackEnd/Application.Tests/PaymentTestActor.cs'
+      - 'BackEnd/Application.Tests/AnalyticsPaymentTests.cs'
+      - 'BackEnd/Application.Tests/PaymentQueryHandlersTests.cs'
+      - 'BackEnd/Application/Common/CheckoutPricing.cs'
+      - 'BackEnd/Application/Handler/**/Payment*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/Discount*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/ShippingMethod*Handler*.cs'
+      - 'BackEnd/Api/Controllers/*Payment*Controller.cs'
+      - 'BackEnd/Infrastructure/Services/payment/**'
       - 'BackEnd/Application/Handler/**/Cart*Handler.cs'
       - 'BackEnd/Application/Handler/**/CardQueryHandler.cs'
       - 'BackEnd/Application/Handler/**/Order*Handler.cs'
@@ -99,7 +109,7 @@ jobs:
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests|FullyQualifiedName~CommerceOwnershipTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests|FullyQualifiedName~CommerceOwnershipTests|FullyQualifiedName~CheckoutPaymentSecurityTests|FullyQualifiedName~AnalyticsPaymentTests|FullyQualifiedName~PaymentQueryHandlersTests"
       - name: Require reviewed committed delegated migration
         run: |
           if [ -f t05-approval-migration-not-committed ]; then

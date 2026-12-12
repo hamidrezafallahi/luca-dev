@@ -24,7 +24,7 @@ public class PaymentQueryHandlersTests
             PaymentFactory.Create(4, 900_000m, 1, 1)
         ]);
 
-        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository());
+        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository(), PaymentTestActor.Context(1), PaymentTestActor.Repository(1, 2));
         var result = await handler.Handle(new GetAllPaymentsQuery { page = 1, pageSize = 2 }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
@@ -48,7 +48,7 @@ public class PaymentQueryHandlersTests
         var second = repo.Items[1];
         second.SetTransactionId("TRX-BETA", 1);
 
-        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository());
+        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository(), PaymentTestActor.Context(1), PaymentTestActor.Repository(1, 2));
         var result = await handler.Handle(new GetAllPaymentsQuery { Q = "ALPHA", page = 1, pageSize = 10 }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
@@ -66,7 +66,7 @@ public class PaymentQueryHandlersTests
         ]);
 
         repo.Items[1].SetTransactionId("TRX-102", 1);
-        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository());
+        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository(), PaymentTestActor.Context(1), PaymentTestActor.Repository(1, 2));
 
         var result = await handler.Handle(new GetPaymentByIdQuery { Id = 2 }, CancellationToken.None);
 

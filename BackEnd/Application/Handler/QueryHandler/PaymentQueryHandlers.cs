@@ -1,4 +1,5 @@
 ﻿using Application.Dtos;
+using Application.Common;
 using Application.Queries;
 using Common;
 using MediatR;
@@ -7,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
-public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigRepository _configRepo) :
+public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor, IUserRepository _users) :
     IRequestHandler<GetAllPaymentsQuery, ServiceResult<ListDto<PaymentDto?>>>,
         IRequestHandler<GetPaymentByIdQuery, ServiceResult<PaymentDto?>>,
         IRequestHandler<GetPaymentsByOrderIdQuery, ServiceResult<IEnumerable<PaymentDto>>>
@@ -15,6 +16,9 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
  
     public async Task<ServiceResult<ListDto<PaymentDto?>>> Handle(GetAllPaymentsQuery request, CancellationToken cancellationToken)
     {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<ListDto<PaymentDto?>>.Unauthorized();
+        if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<ListDto<PaymentDto?>>();
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
         IQueryable<Payment> query;
@@ -82,6 +86,9 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
     }
     public async Task<ServiceResult<PaymentDto?>> Handle(GetPaymentByIdQuery request, CancellationToken cancellationToken)
     {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<PaymentDto?>.Unauthorized();
+        if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<PaymentDto?>();
         var payment = await _repo.GetByIdAsync(request.Id);
         if (payment == null) return ServiceResult<PaymentDto?>.Failed("پرداخت موردنظر پیدا نشد.");
         var dto = new PaymentDto
@@ -97,6 +104,9 @@ public class PaymentQueryHandlers(IPaymentRepository _repo,IEntityConfigReposito
 
     public async Task<ServiceResult<IEnumerable<PaymentDto>>> Handle(GetPaymentsByOrderIdQuery request, CancellationToken cancellationToken)
     {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IEnumerable<PaymentDto>>.Unauthorized();
+        if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IEnumerable<PaymentDto>>();
         var payments = await _repo.GetByOrderIdAsync(request.OrderId);
         var dtos = payments.Select(p=> new PaymentDto
         {

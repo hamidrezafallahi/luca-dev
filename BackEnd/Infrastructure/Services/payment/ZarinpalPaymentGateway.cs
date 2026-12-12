@@ -1,4 +1,5 @@
 ﻿using Application.Common.Interfaces;
+using Application.Common;
 using Application.Dtos;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -53,6 +54,8 @@ namespace Infrastructure.Services.payment
             string callbackUrl,
             string description)
         {
+            if (!CheckoutPricing.IsGatewayAmountValid(amount))
+                return new PaymentRequestResult { IsSuccess = false, ErrorMessage = "مبلغ پرداخت قابل ارسال به درگاه نیست." };
             var merchantId = _configuration["Zarinpal:MerchantId"];
             if (string.IsNullOrWhiteSpace(merchantId))
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = MerchantMissing };
@@ -86,6 +89,8 @@ namespace Infrastructure.Services.payment
             string authority,
             decimal amount)
         {
+            if (!CheckoutPricing.IsGatewayAmountValid(amount))
+                return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = "مبلغ پرداخت قابل تایید درگاه نیست." };
             var merchantId = _configuration["Zarinpal:MerchantId"];
             if (string.IsNullOrWhiteSpace(merchantId))
                 return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = MerchantMissing };

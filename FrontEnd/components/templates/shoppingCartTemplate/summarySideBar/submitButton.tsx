@@ -51,7 +51,7 @@ function SubmitButton(_: IProps) {
     if (!canPlaceOrder) return;
 
     try {
-      const order: IBaseQueryResponse<{ orderId: number }> = await itemMutate({
+      const order: IBaseQueryResponse<{ orderId: number; itemsTotal: number; shippingCost: number; discountAmount: number; finalAmount: number; addressName: string; shippingMethodTitle: string; paymentMethodTitle: string }> = await itemMutate({
         url: '/Orders/CheckoutCart',
         body: {
           shippingAddressId: ShoppingCart.address!.id,
@@ -65,16 +65,14 @@ function SubmitButton(_: IProps) {
       }).unwrap();
 
       if (order.isSuccess) {
-        const itemsTotal = ShoppingCart.finalTotal ?? 0;
-        const shippingCost = ShoppingCart.shippingMethod?.price ?? 0;
         const snapshot: IOrderSummarySnapshot = {
-          addressName: ShoppingCart.address?.name ?? '',
-          shippingMethodTitle: ShoppingCart.shippingMethod?.title ?? '',
-          paymentMethodTitle: ShoppingCart.paymentMethod?.title ?? '',
-          itemsTotal,
-          shippingCost,
-          discountCodeAmount: ShoppingCart.discountCodeAmount ?? 0,
-          finalAmount: itemsTotal + shippingCost,
+          addressName: order.data.addressName,
+          shippingMethodTitle: order.data.shippingMethodTitle,
+          paymentMethodTitle: order.data.paymentMethodTitle,
+          itemsTotal: order.data.itemsTotal,
+          shippingCost: order.data.shippingCost,
+          discountCodeAmount: order.data.discountAmount,
+          finalAmount: order.data.finalAmount,
         };
 
         setModalData({
