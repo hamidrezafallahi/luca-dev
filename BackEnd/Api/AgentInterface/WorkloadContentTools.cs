@@ -45,6 +45,14 @@ public sealed record McpLifecyclePublishRequest([property: JsonPropertyName("ide
     [property: JsonPropertyName("replaced_article_id")] int? ReplacedArticleId = null,
     [property: JsonPropertyName("live_snapshot_hash")] string? LiveSnapshotHash = null,
     [property: JsonPropertyName("live_version")] string? LiveVersion = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record McpArticleAssetRequest([property: JsonPropertyName("article_id")] int ArticleId,
+    [property: JsonPropertyName("include_thumbnail")] bool IncludeThumbnail = false);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record McpAssetRevisionRequest([property: JsonPropertyName("idempotency_key")] string? IdempotencyKey,
+    [property: JsonPropertyName("base_article_id")] int BaseArticleId,
+    [property: JsonPropertyName("base_revision")] int BaseRevision,
+    [property: JsonPropertyName("base_snapshot_hash")] string? BaseSnapshotHash, ArticleDraftInput? Input, ArticleRevisionAssets? Assets);
 public sealed record McpArticleResult(string Profile, [property: JsonPropertyName("status_code")] int StatusCode, JsonElement Payload,
     [property: JsonPropertyName("client_id")] string? ClientId, string? Resource);
 
@@ -90,6 +98,20 @@ public static class WorkloadContentTools
             foreach (var method in new[] { nameof(PreviewPublication), nameof(PublishRevision) })
                 tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(method)!,
                     target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+        if (await ExtendedAssets(http) is not null)
+            foreach (var method in new[] { nameof(ListArticleTags), nameof(OwnedAssets) })
+                tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(method)!,
+                    target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+        if (await ExtendedAssets(http, true) is not null)
+            tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(nameof(CreateAssetRevision))!,
+                target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+    }
+
+    private static async Task<ClaimsPrincipal?> ExtendedAssets(HttpContext? http, bool write = false)
+    {
+        var user = write ? await ExtendedRevision(http) : await Authorized(http, ServiceIdentityPolicies.McpReadPolicy);
+        if (http is null || user is null || user.GetClaim(Claims.Subject) is not { } client) return null;
+        return ArticleApprovalAuthority.AssetsEnabled(http.RequestServices.GetRequiredService<IConfiguration>(), client) ? user : null;
     }
 
     private static async Task<ClaimsPrincipal?> ExtendedLifecycle(HttpContext? http)
@@ -314,6 +336,61 @@ public static class WorkloadContentTools
             request.IdempotencyKey!, request.ArticleId, request.Input with { ClientId = client },
             request.ReplacedArticleId, request.LiveSnapshotHash, request.LiveVersion), cancellationToken);
         var current = await ExtendedLifecycle(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        return Result(outcome, user, http);
+    }
+
+    [McpServerTool(Name = "list_allowed_article_tags", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("List only explicitly allowed active article tags for this workload; never global user/product taxonomy or tag mutations.")]
+    public static async Task<CallToolResult> ListArticleTags(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedAssets(http);
+        if (user is null) return Denied();
+        var client = user.GetClaim(Claims.Subject)!;
+        var outcome = await services.GetRequiredService<ISender>().Send(new ListAllowedArticleTags(client), cancellationToken);
+        var current = await ExtendedAssets(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        return Result(outcome, user, http);
+    }
+
+    [McpServerTool(Name = "get_owned_article_assets", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("Read owned snapshot asset metadata; optionally return its bounded sanitized thumbnail as base64. Draft media never has a public path.")]
+    public static async Task<CallToolResult> OwnedAssets(IServiceProvider services, McpArticleAssetRequest? request, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedAssets(http);
+        if (user is null) return Denied();
+        if (request is null || request.ArticleId <= 0) return Invalid();
+        var client = user.GetClaim(Claims.Subject)!;
+        var outcome = await services.GetRequiredService<ISender>().Send(
+            new GetOwnedArticleAssets(client, request.ArticleId, request.IncludeThumbnail), cancellationToken);
+        var current = await ExtendedAssets(http);
+        if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
+        if (JsonSerializer.SerializeToUtf8Bytes(outcome.Payload, Json).Length > DiscoveryPayloadLimit)
+            return Result(ArticleOutcome.Error(422, "article_content_limit"), user, http);
+        return Result(outcome, user, http);
+    }
+
+    [McpServerTool(Name = "create_owned_article_revision_with_assets", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
+    [Description("Create a fresh inactive owned revision with explicit allowed tag IDs (0-10) and optional canonical JPEG/PNG base64 (max 256 KiB). Never accepts URLs or paths, never edits a prior revision; fresh lifecycle approval required. Use revision- key.")]
+    public static async Task<CallToolResult> CreateAssetRevision(IServiceProvider services, McpAssetRevisionRequest? request, CancellationToken cancellationToken)
+    {
+        var http = Http(services);
+        var user = await ExtendedAssets(http, true);
+        if (user is null) return Denied();
+        if (request?.Input is null || !ArticleAssetLimits.Valid(request.Assets) ||
+            request.BaseArticleId <= 0 || request.BaseRevision <= 0 || request.BaseRevision == int.MaxValue ||
+            request.Input.Revision != request.BaseRevision + 1 || !ArticleValidation.Hash(request.BaseSnapshotHash) ||
+            !ArticleValidation.Key(request.IdempotencyKey, ArticleValidation.RevisionKeyPrefix)) return Invalid();
+        var client = user.GetClaim(Claims.Subject)!;
+        var outcome = await services.GetRequiredService<ISender>().Send(new CreateOwnedArticleRevision(client,
+            request.IdempotencyKey!, request.BaseArticleId, request.BaseRevision, request.BaseSnapshotHash!,
+            request.Input, request.Assets), cancellationToken);
+        var current = await ExtendedAssets(http, true);
         if (current is null || current.GetClaim(Claims.Subject) != client) return Denied();
         return Result(outcome, user, http);
     }

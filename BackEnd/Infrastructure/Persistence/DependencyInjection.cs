@@ -50,6 +50,7 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<IJwtService, JwtService>();
             services.AddScoped<IBlogRepository, BlogRepository>();
             services.AddScoped<global::Application.Capabilities.Content.IArticleIntegrationStore, global::OnlineShop.Infrastructure.Persistence.ArticleIntegrationStore>();
+            services.AddScoped<global::Application.Capabilities.Content.IArticleMediaCodec, global::OnlineShop.Infrastructure.Services.ArticleMediaCodec>();
             services.AddScoped<IBrandRepository, BrandRepository>();
             services.AddScoped<ICartItemRepository, CartItemRepository>();
             services.AddScoped<ICartRepository, CartRepository>();

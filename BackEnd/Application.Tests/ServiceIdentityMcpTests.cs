@@ -359,6 +359,47 @@ public sealed class ServiceIdentityMcpTests
         Assert.True(lifecycleReconcile.IsError);
         Assert.Equal(404, lifecycleReconcile.StructuredContent!.Value.GetProperty("status_code").GetInt32());
 
+        // 11A.5: separate opt-in, read tools versus revision writes.
+        var assetReadArgs = new Dictionary<string, object?> { ["request"] = new { article_id = 1, include_thumbnail = true } };
+        using var assetDisabled = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("get_owned_article_assets", assetReadArgs));
+        Assert.DoesNotContain("fake-asset-read", await assetDisabled.Content.ReadAsStringAsync());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpAssetClients:{reader}"] = "true";
+        builder.Configuration[$"ContentIntegration:ExtendedMcpAssetClients:{writer}"] = "true";
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{writer}"] = "true";
+        Assert.Contains((await readMcp.ListToolsAsync()).Select(t => t.Name), x => x == "list_allowed_article_tags");
+        Assert.DoesNotContain((await readMcp.ListToolsAsync()).Select(t => t.Name), x => x == "create_owned_article_revision_with_assets");
+        var readAssets = await readMcp.CallToolAsync("get_owned_article_assets", assetReadArgs);
+        Assert.NotEqual(true, readAssets.IsError);
+        Assert.Equal(reader, readAssets.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var allowedTags = await readMcp.CallToolAsync("list_allowed_article_tags", new Dictionary<string, object?>());
+        Assert.NotEqual(true, allowedTags.IsError);
+        Dictionary<string, object?> AssetArgs(int[] ids) => new()
+        {
+            ["request"] = new { idempotency_key = "revision-asset-" + suffix, base_article_id = 1, base_revision = 1,
+                base_snapshot_hash = new string('b', 64), input = JsonSerializer.SerializeToElement(revisionInput,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)), assets = new { tag_ids = ids } }
+        };
+        var invalidAssets = await writeMcp.CallToolAsync("create_owned_article_revision_with_assets", AssetArgs([1, 1]));
+        Assert.True(invalidAssets.IsError);
+        Assert.Equal(422, invalidAssets.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        using var readOnlyAssets = await Raw("/mcp/service", readToken, "tools/call",
+            LifecycleCall("create_owned_article_revision_with_assets", AssetArgs([1])));
+        Assert.DoesNotContain("fake-asset-write", await readOnlyAssets.Content.ReadAsStringAsync());
+        using var forgedAssets = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("create_owned_article_revision_with_assets", AssetArgs([1])).Replace("\"tag_ids\":[1]", "\"tag_ids\":[1],\"thumbnail_url\":\"https://invalid.example\""));
+        Assert.DoesNotContain("fake-asset-write", await forgedAssets.Content.ReadAsStringAsync());
+        var createdAssets = await writeMcp.CallToolAsync("create_owned_article_revision_with_assets", AssetArgs([1]));
+        Assert.NotEqual(true, createdAssets.IsError);
+        Assert.Equal(writer, createdAssets.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        Assert.Contains("fake-asset-write", createdAssets.StructuredContent.Value.GetRawText());
+        builder.Configuration[$"ContentIntegration:ExtendedMcpAssetClients:{reader}"] = null;
+        builder.Configuration[$"ContentIntegration:ExtendedMcpAssetClients:{writer}"] = null;
+        builder.Configuration[$"ContentIntegration:ExtendedMcpRevisionClients:{writer}"] = null;
+        using var assetRemoved = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("create_owned_article_revision_with_assets", AssetArgs([1])));
+        Assert.DoesNotContain("fake-asset-write", await assetRemoved.Content.ReadAsStringAsync());
+
         // Removing the operator marker is not a downgrade to REST when the DB grant remains.
         builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
         using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
@@ -463,7 +504,9 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>,
     IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>,
     IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>,
-    IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>
+    IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>,
+    IRequestHandler<ListAllowedArticleTags, ArticleOutcome>,
+    IRequestHandler<GetOwnedArticleAssets, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -483,11 +526,15 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-details-dispatched", client_id = q.ClientId,
             content = q.BlogId == int.MaxValue ? new string('x', 410000) : "fixture" }));
     public Task<ArticleOutcome> Handle(CreateOwnedArticleRevision q, CancellationToken ct) =>
-        Task.FromResult(new ArticleOutcome(201, new { marker = "fake-revision-dispatched", client_id = q.ClientId }));
+        Task.FromResult(new ArticleOutcome(201, new { marker = q.Assets is null ? "fake-revision-dispatched" : "fake-asset-write", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(PreviewOwnedArticlePublication q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-lifecycle-preview", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(PublishOwnedArticleRevision q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-lifecycle-publish", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(ListAllowedArticleTags q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(GetOwnedArticleAssets q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-asset-read", client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

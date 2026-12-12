@@ -44,6 +44,7 @@ public class BlogTagsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -55,6 +56,7 @@ public class BlogTagsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
     [HttpPut("active")]
@@ -80,6 +82,7 @@ public class BlogTagsController : BaseController
         var result = await _mediator.Send(new DeleteBlogTagCommand { Id = id });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
 
     }

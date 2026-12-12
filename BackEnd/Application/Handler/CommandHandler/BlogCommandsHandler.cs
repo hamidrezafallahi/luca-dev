@@ -129,6 +129,9 @@ public class BlogCommandHandler(
         if (blog == null)
             return ServiceResult<IdDto>.Failed("بلاگ پیدا نشد");
 
+        if (await _articleIntegrationStore.IsAssetManagedAsync(blog.Id, cancellationToken))
+            return ServiceResult<IdDto>.Failed("نسخه دارای رسانه و برچسب فقط با ایجاد نسخه جدید تغییر می‌کند.", ErrorCodes.Forbidden);
+
         string? thumbnailUrl = null;
         if (request.ThumbnailFile is not null)
         {
@@ -184,9 +187,9 @@ public class BlogCommandHandler(
         if (blog == null)
             return ServiceResult<IdDto>.Failed("بلاگ پیدا نشد");
 
-        await _uploaderService.DeleteStoredFile(
-            blog.ThumbnailFile,
-            UploadPaths.Blogs(blog.Id));
+        // Managed thumbnails are immutable DB evidence, never a filesystem path.
+        if (!await _articleIntegrationStore.IsAssetManagedAsync(blog.Id, cancellationToken))
+            await _uploaderService.DeleteStoredFile(blog.ThumbnailFile, UploadPaths.Blogs(blog.Id));
 
         blog.Delete(userId.Value);
         await _blogRepository.SaveChangesAsync(cancellationToken);

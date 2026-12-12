@@ -548,6 +548,11 @@ public sealed class ArticleIntegrationPostgresTests
         public IQueryable<Blog> Blogs => inner.Blogs;
         public IQueryable<User> Users => inner.Users;
         public IQueryable<BlogTag> BlogTags => inner.BlogTags;
+        public IQueryable<Tag> Tags => inner.Tags;
+        public IQueryable<ArticleIntegrationMedia> Media => inner.Media;
+        public Task<bool> IsAssetManagedAsync(int blogId, CancellationToken ct) => inner.IsAssetManagedAsync(blogId, ct);
+        public void Add(BlogTag tag) => inner.Add(tag);
+        public void Add(ArticleIntegrationMedia media) => inner.Add(media);
         public IQueryable<ArticleIntegrationLink> Links => inner.Links;
         public void Add(Blog blog) => inner.Add(blog);
         public void Add(ArticleIntegrationLink link) => inner.Add(link);
@@ -596,7 +601,8 @@ public sealed class ArticleIntegrationPostgresTests
             [$"ContentIntegration:ApprovalAuthorities:{client}:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
         }).Build();
         ArticleCapabilityHandler Handler(AppDbContext context) => new(new ArticleIntegrationStore(context),
-            new BlogContentQualityService(new BlogRepository(context)), config);
+            new BlogContentQualityService(new BlogRepository(context)), config,
+            new OnlineShop.Infrastructure.Services.ArticleMediaCodec());
         var handler = Handler(db);
         var ct = CancellationToken.None;
         const string audience = "https://api.example.test/mcp/service";
@@ -762,6 +768,107 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.Equal(200, (await handler.Handle(firstPublish, ct)).StatusCode);
         Assert.False((await Link(initialLink.BlogId)).Blog.IsActive);
         Assert.True((await Link(firstTarget.BlogId)).Blog.IsActive);
+        // 11A.5: full asset selection on a fresh successor, never an in-place mutation.
+        var permittedTag = Tag.Create("Permitted " + suffix, 0, "permitted-" + suffix);
+        var restrictedTag = Tag.Create("Restricted " + suffix, 0, "restricted-" + suffix);
+        var inactiveTag = Tag.Create("Inactive " + suffix, 0, "inactive-" + suffix);
+        inactiveTag.SetActive(false, 0);
+        db.Tags.AddRange(permittedTag, restrictedTag, inactiveTag);
+        await db.SaveChangesAsync(ct);
+        config[$"ContentIntegration:AllowedArticleTagIds:{client}:{permittedTag.Id}"] = "true";
+        config[$"ContentIntegration:AllowedArticleTagIds:{client}:{inactiveTag.Id}"] = "true";
+        config[$"ContentIntegration:ExtendedMcpAssetClients:{other}"] = "true";
+        var assetBase = await Link(thirdTarget.BlogId);
+        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(4, 4);
+        using var png = new MemoryStream();
+        image.Save(png, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        var encoded = Convert.ToBase64String(png.ToArray());
+        var assetInput = thirdInput with { Revision = 4, Slug = "asset-" + suffix, IntentId = "asset-" + suffix };
+        var assetRequest = new CreateOwnedArticleRevision(client, "revision-asset-" + suffix, assetBase.BlogId,
+            3, assetBase.SnapshotHash, assetInput, new ArticleRevisionAssets([permittedTag.Id], encoded));
+        Assert.Equal(403, (await handler.Handle(assetRequest, ct)).StatusCode);
+        config[$"ContentIntegration:ExtendedMcpAssetClients:{client}"] = "true";
+        config[$"ContentIntegration:ExtendedMcpRevisionClients:{other}"] = "true";
+        var allowedTags = await handler.Handle(new ListAllowedArticleTags(client), ct);
+        Assert.Equal(permittedTag.Id, Assert.Single(Payload(allowedTags).GetProperty("tags").EnumerateArray()).GetProperty("tag_id").GetInt32());
+        Assert.Empty(Payload(await handler.Handle(new ListAllowedArticleTags(other), ct)).GetProperty("tags").EnumerateArray());
+        Assert.Equal(404, (await handler.Handle(assetRequest with { ClientId = other }, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([restrictedTag.Id], encoded) }, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([inactiveTag.Id], encoded) }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([permittedTag.Id, permittedTag.Id], encoded) }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([], "https://example.test/x.png") }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([], Convert.ToBase64String(new byte[] { 1, 2, 3 })) }, ct)).StatusCode);
+        Assert.Equal(422, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([], new string('A', ArticleAssetLimits.MaxBase64Length + 1)) }, ct)).StatusCode);
+        Assert.False(await db.ArticleIntegrationLinks.AnyAsync(x => x.ClientId == client && x.Revision == 4 && x.ExternalId == assetInput.ContentId, ct));
+        var assetDraft = await handler.Handle(assetRequest, ct);
+        Assert.Equal(201, assetDraft.StatusCode);
+        var assetTarget = await Link(Id(assetDraft));
+        Assert.Equal(200, (await handler.Handle(assetRequest, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(assetRequest with { Assets = new ArticleRevisionAssets([], encoded) }, ct)).StatusCode);
+        Assert.NotNull(assetTarget.AssetTagHash);
+        Assert.NotNull(assetTarget.AssetMediaHash);
+        Assert.NotEqual(ArticleValidation.Snapshot(assetTarget.Blog), assetTarget.SnapshotHash);
+        Assert.True(ArticleValidation.SnapshotMatches(assetTarget));
+        Assert.False(assetTarget.Blog.IsActive);
+        Assert.True((await Link(assetBase.BlogId)).Blog.IsActive);
+        Assert.Equal(404, (await handler.Handle(new GetOwnedArticleAssets(other, assetTarget.BlogId, true), ct)).StatusCode);
+        Assert.Null(await handler.Handle(new GetPublicArticleThumbnail(assetTarget.BlogId, assetTarget.AssetMediaHash!), ct));
+        var assetsReceipt = Payload(await handler.Handle(new GetOwnedArticleAssets(client, assetTarget.BlogId, true), ct));
+        Assert.Equal(permittedTag.Id, Assert.Single(assetsReceipt.GetProperty("tags").EnumerateArray()).GetProperty("tag_id").GetInt32());
+        var thumb = assetsReceipt.GetProperty("thumbnail");
+        Assert.Equal(JsonValueKind.Null, thumb.GetProperty("public_path").ValueKind);
+        Assert.Equal("image/webp", thumb.GetProperty("content_type").GetString());
+        var sanitized = Convert.FromBase64String(thumb.GetProperty("data_base64").GetString()!);
+        Assert.Equal(assetTarget.AssetMediaHash, ArticleValidation.MediaHash(sanitized));
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(sanitized, 0, 4));
+        Assert.Equal("WEBP", Encoding.ASCII.GetString(sanitized, 8, 4));
+        var assetKey = "replace-asset-" + suffix;
+        var assetSigned = SignLifecycle(assetTarget, assetKey, assetBase, originalUrl, "asset-approval");
+        var assetPublish = new PublishOwnedArticleRevision(client, assetKey, assetTarget.BlogId,
+            Revision(assetTarget) with { Approval = assetSigned }, assetBase.BlogId, assetBase.SnapshotHash, Version(assetBase));
+        // Revoked allowlist cannot authorize publication even with a valid signature.
+        config[$"ContentIntegration:AllowedArticleTagIds:{client}:{permittedTag.Id}"] = "false";
+        Assert.Equal(403, (await handler.Handle(assetPublish, ct)).StatusCode);
+        config[$"ContentIntegration:AllowedArticleTagIds:{client}:{permittedTag.Id}"] = "true";
+        // Changing a shared tag is detected by the immutable snapshot.
+        var oldTagName = permittedTag.Name;
+        permittedTag.Update("Edited " + suffix, 0, permittedTag.Slug);
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(409, (await handler.Handle(assetPublish, ct)).StatusCode);
+        permittedTag.Update(oldTagName, 0, permittedTag.Slug);
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(200, (await handler.Handle(assetPublish, ct)).StatusCode);
+        var served = await handler.Handle(new GetPublicArticleThumbnail(assetTarget.BlogId, assetTarget.AssetMediaHash!), ct);
+        Assert.Equal(sanitized, served);
+        Assert.Null(await handler.Handle(new GetPublicArticleThumbnail(assetTarget.BlogId, new string('f',64)), ct));
+        Assert.Null(await handler.Handle(new GetPublicArticleThumbnail(assetBase.BlogId, assetTarget.AssetMediaHash!), ct));
+
+        // Human legacy mutation routes cannot modify asset-managed content or tags.
+        http.HttpContext!.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, author.Id.ToString()), new Claim(ClaimTypes.Role, "ContentEditor")], "legacy"));
+        var blogLegacy = new BlogCommandHandler(new BlogRepository(db), null!, http, null!, null!, new ArticleIntegrationStore(db));
+        Assert.True((await blogLegacy.Handle(new UpdateBlogCommand { Id = assetTarget.BlogId, TitleFa = "Forbidden edit" }, ct)).IsForbidden);
+        var tagsLegacy = new BlogTagCommandHandler(new BlogTagRepository(db), http, new ArticleIntegrationStore(db));
+        Assert.True((await tagsLegacy.Handle(new CreateBlogTagCommand { BlogId = assetTarget.BlogId, TagId = restrictedTag.Id }, ct)).IsForbidden);
+        var tagLinkId = await db.BlogTags.Where(x => x.BlogId == assetTarget.BlogId).Select(x => x.Id).SingleAsync(ct);
+        Assert.True((await tagsLegacy.Handle(new DeleteBlogTagCommand { Id = tagLinkId }, ct)).IsForbidden);
+        var nextAssetInput = assetInput with { Revision = 5, Slug = "clear-" + suffix, IntentId = "clear-" + suffix };
+        var clear = new CreateOwnedArticleRevision(client, "revision-clear-" + suffix, assetTarget.BlogId, 4,
+            assetTarget.SnapshotHash, nextAssetInput);
+        Assert.Equal(409, (await handler.Handle(clear, ct)).StatusCode);
+        // Explicit empty assets remove them only from the next independently approved revision.
+        clear = clear with { Assets = new ArticleRevisionAssets([]) };
+        var clearDraft = await handler.Handle(clear, ct);
+        Assert.Equal(201, clearDraft.StatusCode);
+        var clearTarget = await Link(Id(clearDraft));
+        var clearBase = await Link(assetTarget.BlogId);
+        var clearKey = "replace-clear-" + suffix;
+        var clearApproval = SignLifecycle(clearTarget, clearKey, clearBase, originalUrl, "clear-approval");
+        Assert.Equal(200, (await handler.Handle(new PublishOwnedArticleRevision(client, clearKey, clearTarget.BlogId,
+            Revision(clearTarget) with { Approval = clearApproval }, clearBase.BlogId, clearBase.SnapshotHash, Version(clearBase)), ct)).StatusCode);
+        Assert.Null(await handler.Handle(new GetPublicArticleThumbnail(assetTarget.BlogId, assetTarget.AssetMediaHash!), ct));
+        Assert.Equal(200, (await handler.Handle(new GetOwnedArticleAssets(client, assetTarget.BlogId, true), ct)).StatusCode);
+
         config[$"ContentIntegration:ExtendedMcpLifecycleClients:{client}"] = null;
         Assert.Equal(403, (await handler.Handle(firstPublish, ct)).StatusCode);
         Assert.Equal(200, (await handler.Handle(new GetArticleOperation(client, firstKey), ct)).StatusCode);

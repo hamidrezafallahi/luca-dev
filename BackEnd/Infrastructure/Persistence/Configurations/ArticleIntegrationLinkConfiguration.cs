@@ -25,6 +25,8 @@ public sealed class ArticleIntegrationLinkConfiguration : IEntityTypeConfigurati
         b.Property(x => x.LifecycleImportedSlug).HasMaxLength(200);
         b.Property(x => x.LifecycleExpectedSlug).HasMaxLength(200);
         b.Property(x => x.LifecycleRequestHash).HasMaxLength(64);
+        b.Property(x => x.AssetTagHash).HasMaxLength(64);
+        b.Property(x => x.AssetMediaHash).HasMaxLength(64);
         b.HasIndex(x => new { x.ClientId, x.ExternalApprovalId }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.ExternalId, x.Revision }).IsUnique();
         b.HasIndex(x => new { x.ClientId, x.DraftKey }).IsUnique();

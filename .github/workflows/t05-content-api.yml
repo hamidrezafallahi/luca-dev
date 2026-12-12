@@ -7,6 +7,10 @@ on:
       - 'BackEnd/Application/Capabilities/Content/**'
       - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Domain/Entities/ArticleIntegrationLink.cs'
+      - 'BackEnd/Domain/Entities/ArticleIntegrationMedia.cs'
+      - 'BackEnd/Infrastructure/Services/ArticleMediaCodec.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BlogTagCommandHandler.cs'
+      - 'BackEnd/Api/Controllers/BlogTagsController.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'
       - 'BackEnd/Api/Integrations/**'
@@ -136,6 +140,23 @@ jobs:
           actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
           assert actual == expected, actual
           PY
+      - name: Review article asset migration scope
+        run: |
+          dotnet ef migrations script 20261212130000_AddArticleLifecycleEvidence 20261212140000_AddArticleAssetEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-article-assets.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-article-assets.sql').read_text()
+          statements = [' '.join(s.split()) for s in sql.split(';') if s.strip()]
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          expected = {
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "AssetMediaHash" character varying(64)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "AssetTagHash" character varying(64)',
+              'CREATE TABLE "ArticleIntegrationMedia" ("BlogId" integer NOT NULL, "Bytes" bytea NOT NULL, "Height" integer NOT NULL, "Sha256" character varying(64) NOT NULL, "Width" integer NOT NULL, CONSTRAINT "PK_ArticleIntegrationMedia" PRIMARY KEY ("BlogId"), CONSTRAINT "FK_ArticleIntegrationMedia_Blogs_BlogId" FOREIGN KEY ("BlogId") REFERENCES "Blogs" ("Id") ON DELETE RESTRICT)',
+          }
+          # Normalize only whitespace around the CREATE TABLE parentheses.
+          actual = {s.replace('( "', '("').replace(' )', ')') for s in actual}
+          assert actual == expected, actual
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
@@ -144,6 +165,8 @@ jobs:
             t05-delegated-approval.sql
             t05-payment-evidence.sql
             t05-article-lifecycle.sql
+            t05-article-assets.sql
+            BackEnd/Infrastructure/Migrations/*_AddArticleAssetEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleLifecycleEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddPaymentReconciliationEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs

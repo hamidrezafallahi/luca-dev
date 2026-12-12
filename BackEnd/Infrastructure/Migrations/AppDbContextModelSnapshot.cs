@@ -904,6 +904,14 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("ApprovedBy")
                         .HasColumnType("integer");
 
+                    b.Property<string>("AssetMediaHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AssetTagHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<int>("BlogId")
                         .HasColumnType("integer");
 
@@ -1005,6 +1013,31 @@ namespace Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("ArticleIntegrationLinks", (string)null);
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.Property<int>("BlogId")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BlogId");
+
+                    b.ToTable("ArticleIntegrationMedia", (string)null);
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.Blog", b =>
@@ -4810,6 +4843,17 @@ namespace Infrastructure.Migrations
                     b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
                         .WithOne()
                         .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationLink", "BlogId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Blog");
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
+                        .WithOne()
+                        .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationMedia", "BlogId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

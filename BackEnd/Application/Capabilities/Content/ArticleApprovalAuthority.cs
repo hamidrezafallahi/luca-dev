@@ -34,6 +34,9 @@ public static class ArticleApprovalAuthority
     public static bool LifecycleEnabled(IConfiguration config, string client) =>
         IsMcpClient(config, client) && config.GetValue<bool>($"ContentIntegration:ExtendedMcpLifecycleClients:{client}");
 
+    public static bool AssetsEnabled(IConfiguration config, string client) =>
+        IsMcpClient(config, client) && config.GetValue<bool>($"ContentIntegration:ExtendedMcpAssetClients:{client}");
+
     public static string? McpResource(IConfiguration config) =>
         Audience(config) is { } origin ? origin + McpPath : null;
 

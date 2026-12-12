@@ -58,7 +58,35 @@ public sealed record GetOwnedArticleStatus(string ClientId, int BlogId) : IReque
 public sealed record DiscoverOwnedArticles(string ClientId, string? Query, string? Status, int? AfterArticleId, int? PageSize) : IRequest<ArticleOutcome>;
 public sealed record GetOwnedArticleDetails(string ClientId, int BlogId, string? Locale) : IRequest<ArticleOutcome>;
 public sealed record CreateOwnedArticleRevision(string ClientId, string Key, int BaseArticleId,
-    int BaseRevision, string BaseSnapshotHash, ArticleDraftInput Input) : IRequest<ArticleOutcome>;
+    int BaseRevision, string BaseSnapshotHash, ArticleDraftInput Input, ArticleRevisionAssets? Assets = null) : IRequest<ArticleOutcome>;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ArticleRevisionAssets([property: JsonPropertyName("tag_ids")] int[]? TagIds,
+    [property: JsonPropertyName("thumbnail_base64")] string? ThumbnailBase64 = null);
+public sealed record ListAllowedArticleTags(string ClientId) : IRequest<ArticleOutcome>;
+public sealed record GetOwnedArticleAssets(string ClientId, int BlogId, bool IncludeThumbnail = false) : IRequest<ArticleOutcome>;
+public sealed record GetPublicArticleThumbnail(int BlogId, string Hash) : IRequest<byte[]?>;
+public sealed record ArticleTagSnapshot(int Id, string Name, string Slug, bool IsActive, bool IsDeleted, bool LinkActive);
+public sealed record PreparedArticleThumbnail(byte[] Bytes, int Width, int Height);
+public interface IArticleMediaCodec
+{
+    Task<PreparedArticleThumbnail?> PrepareAsync(byte[] source, CancellationToken ct);
+}
+public static class ArticleAssetLimits
+{
+    public const int MaxTags = 10;
+    public const int MaxAllowedTags = 100;
+    public const int MaxImageBytes = 256 * 1024;
+    public const int MaxBase64Length = ((MaxImageBytes + 2) / 3) * 4;
+    public const int MaxImagesPerClient = 200;
+    public const int MaxDimension = 1600;
+    public const int MaxPixels = 2000000;
+    public static bool Valid(ArticleRevisionAssets? assets) =>
+        assets?.TagIds is { Length: <= MaxTags } ids && ids.All(x => x > 0) &&
+        ids.Distinct().Count() == ids.Length &&
+        (assets.ThumbnailBase64 is null || assets.ThumbnailBase64.Length is > 0 and <= MaxBase64Length);
+    public static string Path(int id, string hash) => $"/api/Blogs/media/{id}/{hash}.webp";
+}
 
 public sealed record PreviewOwnedArticlePublication(string ClientId, int BlogId) : IRequest<ArticleOutcome>;
 public sealed record PublishOwnedArticleRevision(string ClientId, string Key, int BlogId,
@@ -83,9 +111,14 @@ public interface IArticleIntegrationStore
     IQueryable<Blog> Blogs { get; }
     IQueryable<User> Users { get; }
     IQueryable<BlogTag> BlogTags { get; }
+    IQueryable<Tag> Tags { get; }
+    IQueryable<ArticleIntegrationMedia> Media { get; }
+    Task<bool> IsAssetManagedAsync(int blogId, CancellationToken ct);
     IQueryable<ArticleIntegrationLink> Links { get; }
     void Add(Blog blog);
     void Add(ArticleIntegrationLink link);
+    void Add(BlogTag tag);
+    void Add(ArticleIntegrationMedia media);
     Task SaveAsync(CancellationToken ct);
     Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct);
 }

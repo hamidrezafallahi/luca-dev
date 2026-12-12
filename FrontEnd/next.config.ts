@@ -197,6 +197,10 @@ const nextConfig: NextConfig = {
         destination: `${uploadsOrigin}/uploads/:path*`,
       },
       {
+        source: '/api/Blogs/media/:id/:file',
+        destination: `${serverApiBaseUrl}/Blogs/media/:id/:file`,
+      },
+      {
         source: '/api/Analytics/:action(config|events)',
         destination: `${serverApiBaseUrl}/Analytics/:action`,
       },

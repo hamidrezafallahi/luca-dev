@@ -7,13 +7,16 @@ using static Application.Capabilities.Content.ArticleValidation;
 
 namespace Application.Capabilities.Content;
 
-public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBlogContentQualityService quality, IConfiguration config) :
+public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBlogContentQualityService quality, IConfiguration config,
+    IArticleMediaCodec? mediaCodec = null) :
     IRequestHandler<CreateArticleDraft, ArticleOutcome>, IRequestHandler<PublishArticleDraft, ArticleOutcome>,
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleStatus, ArticleOutcome>, IRequestHandler<DiscoverOwnedArticles, ArticleOutcome>,
     IRequestHandler<GetOwnedArticleDetails, ArticleOutcome>, IRequestHandler<CreateOwnedArticleRevision, ArticleOutcome>,
-    IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>, IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>
+    IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>, IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>,
+    IRequestHandler<ListAllowedArticleTags, ArticleOutcome>, IRequestHandler<GetOwnedArticleAssets, ArticleOutcome>,
+    IRequestHandler<GetPublicArticleThumbnail, byte[]?>
 {
     private bool Enabled => config.GetValue<bool>("ContentIntegration:Enabled");
     private bool Publishing => Enabled && config.GetValue<bool>("ContentIntegration:PublishEnabled");
@@ -33,9 +36,45 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     private Task<ArticleIntegrationLink?> ByKey(string client, string key, CancellationToken ct) =>
         store.Links.Include(x => x.Blog).SingleOrDefaultAsync(x => x.ClientId == client &&
             (x.DraftKey == key || x.PublishKey == key), ct);
+    private IQueryable<ArticleTagSnapshot> TagsFor(int id) => store.BlogTags.AsNoTracking()
+        .Where(x => x.BlogId == id && !x.IsDeleted).OrderBy(x => x.TagId)
+        .Select(x => new ArticleTagSnapshot(x.TagId, x.Tag.Name, x.Tag.Slug, x.Tag.IsActive, x.Tag.IsDeleted, x.IsActive));
+    private Task<List<ArticleTagSnapshot>> ReadTags(int id, CancellationToken ct) =>
+        TagsFor(id).Take(ArticleAssetLimits.MaxTags + 1).ToListAsync(ct);
+    private static bool ValidTagSnapshot(IReadOnlyCollection<ArticleTagSnapshot> tags) =>
+        tags.Count <= ArticleAssetLimits.MaxTags && tags.All(t => t.IsActive && !t.IsDeleted && t.LinkActive);
+
+    private int[] AllowedTagIds(string client) => config.GetSection($"ContentIntegration:AllowedArticleTagIds:{client}")
+        .GetChildren().Where(x => bool.TryParse(x.Value, out var enabled) && enabled)
+        .Select(x => int.TryParse(x.Key, out var id) ? id : 0).Where(x => x > 0).Distinct()
+        .Take(ArticleAssetLimits.MaxAllowedTags + 1).Order().ToArray();
+    private async Task<List<ArticleTagSnapshot>?> ResolveTags(string client, int[] ids, CancellationToken ct)
+    {
+        var allowed = AllowedTagIds(client);
+        if (allowed.Length > ArticleAssetLimits.MaxAllowedTags || ids.Any(id => !allowed.Contains(id))) return null;
+        if (ids.Length == 0) return [];
+        var tags = await store.Tags.AsNoTracking().Where(x => ids.Contains(x.Id) && x.IsActive && !x.IsDeleted)
+            .OrderBy(x => x.Id).Select(x => new ArticleTagSnapshot(x.Id, x.Name, x.Slug, x.IsActive, x.IsDeleted, true))
+            .ToListAsync(ct);
+        return tags.Count == ids.Length ? tags : null;
+    }
+    private async Task<bool> AssetsMatch(ArticleIntegrationLink link, CancellationToken ct)
+    {
+        if (link.AssetTagHash is null)
+            return link.AssetMediaHash is null &&
+                !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
+        var tags = await ReadTags(link.BlogId, ct);
+        if (!ValidTagSnapshot(tags) || Digest(tags) != link.AssetTagHash) return false;
+        var media = store.Media.AsNoTracking().Where(x => x.BlogId == link.BlogId);
+        if (link.AssetMediaHash is null)
+            return string.IsNullOrEmpty(link.Blog.ThumbnailFile) && !await media.AnyAsync(ct);
+        if (link.Blog.ThumbnailFile != ArticleAssetLimits.Path(link.BlogId, link.AssetMediaHash)) return false;
+        var bytes = await media.Where(x => x.Sha256 == link.AssetMediaHash &&
+            x.Bytes.Length <= ArticleAssetLimits.MaxImageBytes).Select(x => x.Bytes).SingleOrDefaultAsync(ct);
+        return bytes is { Length: > 0 and <= ArticleAssetLimits.MaxImageBytes } && MediaHash(bytes) == link.AssetMediaHash;
+    }
     private async Task<bool> Unchanged(ArticleIntegrationLink link, CancellationToken ct) =>
-        !link.Blog.IsDeleted && SnapshotMatches(link) &&
-        !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
+        !link.Blog.IsDeleted && SnapshotMatches(link) && await AssetsMatch(link, ct);
     private string? Url(Blog b) => ArticleApprovalAuthority.PublicUrl(config, b);
     private static string Status(ArticleIntegrationLink link, bool unchanged) =>
         !unchanged || link.SupersededByArticleId.HasValue || link.Blog.IsActive != link.PublishedAt.HasValue ? "changed" :
@@ -122,7 +161,24 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         try { input = NormalizeDraft(request.Input); }
         catch (ArgumentException) { return Invalid("invalid_article_contract_or_html"); }
         if (input.Revision != request.BaseRevision + 1) return Invalid("invalid_revision_sequence");
-        var requestHash = Digest(new { request.BaseArticleId, request.BaseRevision, request.BaseSnapshotHash, input });
+        var assets = request.Assets;
+        if (assets is not null && !ArticleApprovalAuthority.AssetsEnabled(config, request.ClientId))
+            return ArticleOutcome.Error(403, "article_assets_disabled");
+        if (assets is not null && !ArticleAssetLimits.Valid(assets)) return Invalid("invalid_article_assets");
+        var tagIds = assets?.TagIds?.Order().ToArray();
+        byte[]? raw = null;
+        if (assets?.ThumbnailBase64 is { } encoded)
+        {
+            try { raw = Convert.FromBase64String(encoded); }
+            catch (FormatException) { return Invalid("invalid_thumbnail"); }
+            if (raw.Length is 0 or > ArticleAssetLimits.MaxImageBytes || Convert.ToBase64String(raw) != encoded)
+                return Invalid("invalid_thumbnail");
+        }
+        // Keep the existing request hash for revision-only clients and replays.
+        var requestHash = assets is null
+            ? Digest(new { request.BaseArticleId, request.BaseRevision, request.BaseSnapshotHash, input })
+            : Digest(new { request.BaseArticleId, request.BaseRevision, request.BaseSnapshotHash, input,
+                tag_ids = tagIds, thumbnail_input_hash = raw is null ? null : MediaHash(raw) });
 
         return await store.WriteAsync(async () =>
         {
@@ -140,6 +196,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
                 source.ExternalId != input.ContentId || Status(source, await Unchanged(source, ct)) == "changed" ||
                 (!source.PublishedAt.HasValue && source.ImportedBlogVersion != ArticleApprovalAuthority.BlogVersion(source.Blog)))
                 return Conflict("base_revision_changed");
+            if (source.AssetTagHash is not null && assets is null)
+                return Conflict("explicit_article_assets_required");
             var series = Series(request.ClientId, source.ExternalId);
             if (await series.AnyAsync(x => x.Revision > source.Revision, ct))
                 return Conflict("base_revision_not_latest");
@@ -155,13 +213,45 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (await store.Blogs.AnyAsync(b => b.Slug == blog.Slug, ct)) return Conflict("slug_exists");
             var verdict = await quality.ValidateAsync(Quality(blog), ct);
             if (!verdict.IsValid) return new ArticleOutcome(422, new { error = "content_quality", errors = verdict.Errors });
+            List<ArticleTagSnapshot>? tags = null;
+            PreparedArticleThumbnail? thumbnail = null;
+            if (assets is not null)
+            {
+                tags = await ResolveTags(request.ClientId, tagIds!, ct);
+                if (tags is null) return ArticleOutcome.Error(403, "article_tag_not_allowed");
+                if (raw is not null)
+                {
+                    if (mediaCodec is null) return ArticleOutcome.Error(503, "article_media_unavailable");
+                    if (await store.Links.CountAsync(x => x.ClientId == request.ClientId && x.AssetMediaHash != null, ct)
+                        >= ArticleAssetLimits.MaxImagesPerClient) return Conflict("article_media_quota");
+                    thumbnail = await mediaCodec.PrepareAsync(raw, ct);
+                    if (thumbnail is null || thumbnail.Bytes.Length is 0 or > ArticleAssetLimits.MaxImageBytes ||
+                        thumbnail.Width is <= 0 or > ArticleAssetLimits.MaxDimension ||
+                        thumbnail.Height is <= 0 or > ArticleAssetLimits.MaxDimension ||
+                        (long)thumbnail.Width * thumbnail.Height > ArticleAssetLimits.MaxPixels)
+                        return Invalid("invalid_thumbnail");
+                }
+            }
             if (!Enabled || !ArticleApprovalAuthority.RevisionManagementEnabled(config, request.ClientId))
                 return ArticleOutcome.Error(403, "revision_management_disabled");
+            if (assets is not null && (!ArticleApprovalAuthority.AssetsEnabled(config, request.ClientId) ||
+                tagIds!.Any(id => !AllowedTagIds(request.ClientId).Contains(id))))
+                return ArticleOutcome.Error(403, "article_assets_disabled");
             store.Add(blog);
             await store.SaveAsync(ct);
+            var tagHash = tags is null ? null : Digest(tags);
+            var mediaHash = thumbnail is null ? null : MediaHash(thumbnail.Bytes);
+            if (thumbnail is not null)
+            {
+                blog.UpdateFile(0, ArticleAssetLimits.Path(blog.Id, mediaHash!));
+                store.Add(ArticleIntegrationMedia.Create(blog.Id, mediaHash!, thumbnail.Bytes, thumbnail.Width, thumbnail.Height));
+            }
+            if (tags is not null)
+                foreach (var tag in tags) store.Add(BlogTag.Create(blog.Id, tag.Id, 0));
             var link = ArticleIntegrationLink.Create(request.ClientId, source.ExternalId, input.Revision,
-                input.IntentId!, input.ContentHash!, Snapshot(blog), requestHash, request.Key, blog.Id, DateTime.UtcNow,
-                ArticleApprovalAuthority.BlogVersion(blog));
+                input.IntentId!, input.ContentHash!, tagHash is null ? Snapshot(blog) : AssetSnapshot(blog, tagHash, mediaHash),
+                requestHash, request.Key, blog.Id, DateTime.UtcNow, ArticleApprovalAuthority.BlogVersion(blog));
+            if (tagHash is not null) link.RecordAssets(tagHash, mediaHash);
             store.Add(link);
             await store.SaveAsync(ct);
             return new ArticleOutcome(201, (await Receipt(link, ct)).Payload);
@@ -182,6 +272,14 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             target.SupersededByArticleId.HasValue || !await Unchanged(target, ct) ||
             target.ImportedBlogVersion != ArticleApprovalAuthority.BlogVersion(target.Blog))
             return (Conflict("revision_changed"), null);
+        if (target.AssetTagHash is not null)
+        {
+            if (!ArticleApprovalAuthority.AssetsEnabled(config, client))
+                return (ArticleOutcome.Error(403, "article_assets_disabled"), null);
+            var tags = await ReadTags(target.BlogId, ct);
+            if (await ResolveTags(client, tags.Select(t => t.Id).ToArray(), ct) is null)
+                return (ArticleOutcome.Error(403, "article_tag_not_allowed"), null);
+        }
         var series = Series(client, target.ExternalId);
         if (await series.AnyAsync(x => x.Revision > target.Revision, ct))
             return (Conflict("revision_not_latest"), null);
@@ -270,6 +368,14 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (archiveSlug is not null && await store.Blogs.AnyAsync(x => x.Slug == archiveSlug, ct))
                 return Conflict("archive_slug_conflict");
             var now = DateTime.UtcNow;
+            if (target.AssetTagHash is not null)
+            {
+                if (!ArticleApprovalAuthority.AssetsEnabled(config, request.ClientId))
+                    return ArticleOutcome.Error(403, "article_assets_disabled");
+                var tags = await ReadTags(target.BlogId, ct);
+                if (await ResolveTags(request.ClientId, tags.Select(t => t.Id).ToArray(), ct) is null)
+                    return ArticleOutcome.Error(403, "article_tag_not_allowed");
+            }
             if (!Publishing || !ArticleApprovalAuthority.VerifyLifecycle(config, target, request.Key, request.Input.Approval,
                 now, plan.Destination, live, out var digest))
                 return ArticleOutcome.Error(403, "invalid_signed_approval");
@@ -467,8 +573,9 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         {
             var status = "changed";
             if (links.TryGetValue(row.BlogId, out var link))
-                status = Status(link, !link.Blog.IsDeleted && !tagged.Contains(row.BlogId) &&
-                    SnapshotMatches(link));
+                status = Status(link, !link.Blog.IsDeleted && SnapshotMatches(link) &&
+                    (link.AssetTagHash is null ? !tagged.Contains(row.BlogId) && link.AssetMediaHash is null :
+                        await AssetsMatch(link, ct)));
             if (request.Status is not (null or "all") && request.Status != status) continue;
             items.Add(new
             {
@@ -520,6 +627,64 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             slug = unchanged ? b.Slug : null,
             content
         });
+    }
+
+    public async Task<ArticleOutcome> Handle(ListAllowedArticleTags request, CancellationToken ct)
+    {
+        if (!Enabled || !ArticleApprovalAuthority.AssetsEnabled(config, request.ClientId))
+            return ArticleOutcome.Error(403, "article_assets_disabled");
+        if (!Identifier(request.ClientId)) return Invalid("invalid_client");
+        var allowed = AllowedTagIds(request.ClientId);
+        if (allowed.Length > ArticleAssetLimits.MaxAllowedTags) return Invalid("article_tag_configuration_limit");
+        var tags = allowed.Length == 0 ? new List<ArticleTagSnapshot>() :
+            await store.Tags.AsNoTracking().Where(x => allowed.Contains(x.Id) && x.IsActive && !x.IsDeleted)
+                .OrderBy(x => x.Id).Select(x => new ArticleTagSnapshot(x.Id, x.Name, x.Slug, x.IsActive, x.IsDeleted, true))
+                .ToListAsync(ct);
+        return ArticleOutcome.Ok(new { tags = tags.Select(t => new { tag_id = t.Id, t.Name, t.Slug }), max_tags = ArticleAssetLimits.MaxTags });
+    }
+
+    public async Task<ArticleOutcome> Handle(GetOwnedArticleAssets request, CancellationToken ct)
+    {
+        if (!Enabled || !ArticleApprovalAuthority.AssetsEnabled(config, request.ClientId))
+            return ArticleOutcome.Error(403, "article_assets_disabled");
+        if (!Identifier(request.ClientId) || request.BlogId <= 0) return Invalid("invalid_client_or_article");
+        var owned = store.Links.AsNoTracking().Where(x => x.ClientId == request.ClientId && x.BlogId == request.BlogId);
+        var link = await BoundedBodies(owned).Include(x => x.Blog).SingleOrDefaultAsync(ct);
+        if (link is null) return await owned.AnyAsync(ct) ? Conflict("revision_changed") : NotFound();
+        if (!await Unchanged(link, ct)) return Conflict("revision_changed");
+        var tags = await ReadTags(link.BlogId, ct);
+        var media = await store.Media.AsNoTracking().Where(x => x.BlogId == link.BlogId)
+            .Select(x => new { x.Sha256, x.Width, x.Height }).SingleOrDefaultAsync(ct);
+        string? thumbnailBase64 = null;
+        if (request.IncludeThumbnail && media is not null)
+        {
+            var bytes = await store.Media.AsNoTracking().Where(x => x.BlogId == link.BlogId)
+                .Select(x => x.Bytes).SingleAsync(ct);
+            if (bytes.Length is 0 or > ArticleAssetLimits.MaxImageBytes || MediaHash(bytes) != media.Sha256)
+                return Conflict("revision_changed");
+            thumbnailBase64 = Convert.ToBase64String(bytes);
+        }
+        return ArticleOutcome.Ok(new { article_id = link.BlogId, tags = tags.Select(t => new { tag_id = t.Id, t.Name, t.Slug }),
+            thumbnail = media is null ? null : new { sha256 = media.Sha256, width = media.Width, height = media.Height,
+                content_type = "image/webp", data_base64 = thumbnailBase64,
+                public_path = Status(link, true) == "published" ? link.Blog.ThumbnailFile : null } });
+    }
+
+    public async Task<byte[]?> Handle(GetPublicArticleThumbnail request, CancellationToken ct)
+    {
+        // Public delivery is visibility-gated independently of the workload opt-in.
+        // No caller-supplied path, no static files, and no anonymous draft access.
+        if (request.BlogId <= 0 || !Hash(request.Hash)) return null;
+        var path = ArticleAssetLimits.Path(request.BlogId, request.Hash);
+        var bytes = await (from media in store.Media.AsNoTracking()
+                           join link in store.Links.AsNoTracking() on media.BlogId equals link.BlogId
+                           where media.BlogId == request.BlogId && media.Sha256 == request.Hash &&
+                               media.Bytes.Length <= ArticleAssetLimits.MaxImageBytes &&
+                               link.AssetMediaHash == request.Hash && link.AssetTagHash != null &&
+                               link.PublishedAt.HasValue && !link.SupersededByArticleId.HasValue &&
+                               link.Blog.IsActive && !link.Blog.IsDeleted && link.Blog.ThumbnailFile == path
+                           select media.Bytes).SingleOrDefaultAsync(ct);
+        return bytes is { Length: > 0 and <= ArticleAssetLimits.MaxImageBytes } && MediaHash(bytes) == request.Hash ? bytes : null;
     }
 
     public async Task<ArticleOutcome> Handle(GetArticleOperation request, CancellationToken ct)

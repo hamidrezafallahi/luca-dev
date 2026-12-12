@@ -112,10 +112,18 @@ public static partial class ArticleValidation
         Slug = importedSlug ?? b.Slug, b.AuthorId, b.ThumbnailFile
     });
 
+    public static string MediaHash(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    public static string AssetSnapshot(Blog b, string tagHash, string? mediaHash, string? importedSlug = null) =>
+        Digest(new { content_snapshot = Snapshot(b, importedSlug), tag_snapshot = tagHash, thumbnail_sha256 = mediaHash });
+
     public static bool SnapshotMatches(ArticleIntegrationLink link) =>
         (link.LifecycleImportedSlug is null && link.LifecycleExpectedSlug is null ||
             link.LifecycleImportedSlug is not null && link.LifecycleExpectedSlug == link.Blog.Slug) &&
-        Snapshot(link.Blog, link.LifecycleImportedSlug) == link.SnapshotHash;
+        (link.AssetTagHash is null
+            ? Snapshot(link.Blog, link.LifecycleImportedSlug)
+            : AssetSnapshot(link.Blog, link.AssetTagHash, link.AssetMediaHash, link.LifecycleImportedSlug)) == link.SnapshotHash;
 
     public static bool Matches(ArticleIntegrationLink link, ArticleRevisionInput input) =>
         input.Revision == link.Revision && input.ContentHash == link.ContentHash &&

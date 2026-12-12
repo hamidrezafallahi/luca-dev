@@ -70,6 +70,34 @@ public sealed class ArticleIntegrationTests
     }
 
     [Fact]
+    public async Task Article_media_codec_accepts_bounded_rasters_and_rejects_other_formats()
+    {
+        var codec = new OnlineShop.Infrastructure.Services.ArticleMediaCodec();
+        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(8, 8);
+        using var png = new MemoryStream();
+        image.Save(png, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        var result = await codec.PrepareAsync(png.ToArray(), CancellationToken.None);
+        Assert.NotNull(result);
+        Assert.Equal(8, result!.Width);
+        Assert.Equal(8, result.Height);
+        Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(result.Bytes, 0, 4));
+        Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(result.Bytes, 8, 4));
+        using var jpeg = new MemoryStream();
+        image.Save(jpeg, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder());
+        Assert.NotNull(await codec.PrepareAsync(jpeg.ToArray(), CancellationToken.None));
+        using var gif = new MemoryStream();
+        image.Save(gif, new SixLabors.ImageSharp.Formats.Gif.GifEncoder());
+        Assert.Null(await codec.PrepareAsync(gif.ToArray(), CancellationToken.None));
+        Assert.Null(await codec.PrepareAsync(result.Bytes, CancellationToken.None));
+        Assert.Null(await codec.PrepareAsync(new byte[] { 0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0 }, CancellationToken.None));
+        using var wide = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(ArticleAssetLimits.MaxDimension + 1, 1);
+        using var oversized = new MemoryStream();
+        wide.Save(oversized, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
+        Assert.Null(await codec.PrepareAsync(oversized.ToArray(), CancellationToken.None));
+        Assert.Null(await codec.PrepareAsync(new byte[ArticleAssetLimits.MaxImageBytes + 1], CancellationToken.None));
+    }
+
+    [Fact]
     public void Approval_expires_and_is_one_use()
     {
         var now = DateTime.UtcNow;

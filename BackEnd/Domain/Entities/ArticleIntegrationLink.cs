@@ -35,6 +35,15 @@ public sealed class ArticleIntegrationLink
     public int? SupersededByArticleId { get; private set; }
     public int? ReplacedArticleId { get; private set; }
     public string? LifecycleRequestHash { get; private set; }
+    public string? AssetTagHash { get; private set; }
+    public string? AssetMediaHash { get; private set; }
+
+    public void RecordAssets(string tagHash, string? mediaHash)
+    {
+        if (PublishedAt.HasValue || AssetTagHash is not null) throw new InvalidOperationException("Assets already recorded.");
+        AssetTagHash = tagHash;
+        AssetMediaHash = mediaHash;
+    }
 
     public void RecordReplacement(int? replacedArticleId, string requestHash, string? publicSlug)
     {
