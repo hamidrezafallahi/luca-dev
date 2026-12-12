@@ -52,7 +52,12 @@ public sealed class ServiceIdentityMcpTests
             [$"ServiceIdentity:WorkloadMcpClients:{reader}"] = "true",
             [$"ServiceIdentity:WorkloadMcpClients:{writer}"] = "true"
         });
-        builder.Services.AddMediatR(o => o.RegisterServicesFromAssemblyContaining<ServiceIdentityMcpTests>());
+        // Each test host owns its fake handlers; do not discover unrelated fixtures.
+        builder.Services.AddMediatR(o =>
+        {
+            o.TypeEvaluator = type => type == typeof(AgentInterfaceFakeCatalogHandler) || type == typeof(WorkloadMcpFakeHandler);
+            o.RegisterServicesFromAssemblyContaining<ServiceIdentityMcpTests>();
+        });
         Assert.True(builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment));
         Assert.True(AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment));
         await using var app = builder.Build();

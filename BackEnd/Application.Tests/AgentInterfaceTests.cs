@@ -63,7 +63,12 @@ public sealed class AgentInterfaceTests
             ["AgentInterface:Enabled"] = "true",
             ["AgentInterface:PublicOrigin"] = "https://localhost/"
         });
-        builder.Services.AddMediatR(o => o.RegisterServicesFromAssemblyContaining<AgentInterfaceTests>());
+        // Each test host owns its fake handlers; do not discover unrelated fixtures.
+        builder.Services.AddMediatR(o =>
+        {
+            o.TypeEvaluator = type => type == typeof(AgentInterfaceFakeCatalogHandler) || type == typeof(AgentInterfaceFakeProductDetailsHandler);
+            o.RegisterServicesFromAssemblyContaining<AgentInterfaceTests>();
+        });
         Assert.True(AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment));
         await using var app = builder.Build();
         AgentInterfaceHosting.UseTransportGuard(app);

@@ -102,7 +102,12 @@ public sealed class CustomerOAuthTests
         builder.Services.AddSingleton(users);
         var probe = new CustomerWireProbe();
         builder.Services.AddSingleton(probe);
-        builder.Services.AddMediatR(o => o.RegisterServicesFromAssemblyContaining<CustomerOAuthTests>());
+        // Each test host owns its fake handlers; do not discover unrelated fixtures.
+        builder.Services.AddMediatR(o =>
+        {
+            o.TypeEvaluator = type => type == typeof(CustomerWireHandlers);
+            o.RegisterServicesFromAssemblyContaining<CustomerOAuthTests>();
+        });
         builder.Services.AddAuthentication("Bearer").AddJwtBearer(options =>
         {
             options.TokenValidationParameters = new TokenValidationParameters
