@@ -11,6 +11,7 @@ on:
       - 'BackEnd/Api/Integrations/**'
       - 'BackEnd/Api/AgentInterface/**'
       - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Api/Api.csproj'
       - 'BackEnd/Application/Application.csproj'
       - 'BackEnd/Infrastructure/Infrastructure.csproj'

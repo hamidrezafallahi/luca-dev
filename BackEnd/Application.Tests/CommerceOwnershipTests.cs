@@ -1,4 +1,6 @@
 using Application.Commands;
+using Application.Capabilities.Customer;
+using System.Text.Json;
 using Application.Analytics;
 using Application.Common.Interfaces;
 using Application.Handler.CommandHandler;
@@ -117,6 +119,80 @@ public sealed class CommerceOwnershipTests
         var orderItemQueries = new OrderItemsQueryHandler(orderItems, null!, accessor, users, orders);
         var orderCommands = new OrderCommandHandler(orders, orderItems, new CheckoutJobFixture(), accessor, new DiscountCodeRepository(db), carts, new EfUnitOfWork(db), users, new Infrastructure.Repository.ShippingMethodRepository(db), new PaymentMethodRepository(db));
 
+        // LUC-MCP-08: real PostgreSQL projections under two persisted identities.
+        var secondAddress = UserAddress.Create(owner.Id, "Second", "09000000008", "City", "State", "1234567890", "Second address", owner.Id);
+        var inactiveAddress = UserAddress.Create(owner.Id, "Inactive", "09000000008", "City", "State", "1234567890", "Inactive address", owner.Id);
+        inactiveAddress.SetActive(false, owner.Id);
+        var deletedAddress = UserAddress.Create(owner.Id, "Deleted", "09000000008", "City", "State", "1234567890", "Deleted address", owner.Id);
+        deletedAddress.Delete(owner.Id);
+        db.Addresses.AddRange(secondAddress, inactiveAddress, deletedAddress);
+        await db.SaveChangesAsync(ct);
+        var reads = new CustomerReadHandler(users, new UserAddressRepository(db), orders, orderItems);
+        var profile = await reads.Handle(new ReadMyProfile(owner.Id), ct);
+        Assert.True(profile.Ok);
+        Assert.Equal(owner.Email, profile.Data!.Email);
+        Assert.Equal(owner.FullName, profile.Data.FullName);
+        var profileJson = JsonSerializer.Serialize(profile);
+        Assert.DoesNotContain("fixture-only-password-hash", profileJson);
+        Assert.DoesNotContain("RoleId", profileJson);
+        Assert.DoesNotContain("RefreshToken", profileJson);
+        Assert.DoesNotContain(other.Email, profileJson);
+        Assert.Equal(other.Email, (await reads.Handle(new ReadMyProfile(other.Id), ct)).Data!.Email);
+        foreach (var actor in new[] { 0, disabled.Id, staff.Id, contentEditor.Id, int.MaxValue })
+        {
+            Assert.Equal("denied", (await reads.Handle(new ReadMyProfile(actor), ct)).Error);
+            Assert.Equal("denied", (await reads.Handle(new ListMyAddresses(actor), ct)).Error);
+            Assert.Equal("denied", (await reads.Handle(new ReadMyAddress(actor, ownAddress.Id), ct)).Error);
+            Assert.Equal("denied", (await reads.Handle(new ListMyOrders(actor), ct)).Error);
+            Assert.Equal("denied", (await reads.Handle(new ReadMyOrder(actor, ownOrder.Id), ct)).Error);
+            Assert.Equal("denied", (await reads.Handle(new ReadMyOrderStatus(actor, ownOrder.Id), ct)).Error);
+        }
+        var firstAddress = (await reads.Handle(new ListMyAddresses(owner.Id, 0, 1), ct)).Data!;
+        Assert.Equal(ownAddress.Id, Assert.Single(firstAddress.Items).Id);
+        Assert.Equal(ownAddress.Id, firstAddress.NextAfterId);
+        var nextAddress = (await reads.Handle(new ListMyAddresses(owner.Id, firstAddress.NextAfterId!.Value, 1), ct)).Data!;
+        Assert.Equal(secondAddress.Id, Assert.Single(nextAddress.Items).Id);
+        Assert.Null(nextAddress.NextAfterId);
+        Assert.DoesNotContain("FullAddress", JsonSerializer.Serialize(firstAddress));
+        Assert.DoesNotContain("PostalCode", JsonSerializer.Serialize(firstAddress));
+        Assert.Equal(ownAddress.FullAddress, (await reads.Handle(new ReadMyAddress(owner.Id, ownAddress.Id), ct)).Data!.FullAddress);
+        foreach (var id in new[] { otherAddress.Id, inactiveAddress.Id, deletedAddress.Id, int.MaxValue })
+            Assert.Equal("not_found", (await reads.Handle(new ReadMyAddress(owner.Id, id), ct)).Error);
+        Assert.Equal("not_found", (await reads.Handle(new ReadMyAddress(other.Id, ownAddress.Id), ct)).Error);
+
+        var firstOrder = (await reads.Handle(new ListMyOrders(owner.Id, 0, 1), ct)).Data!;
+        var ownedOrderIds = new[] { ownOrder.Id, legacyOrder.Id }.Order().ToArray();
+        Assert.Equal(ownedOrderIds[0], Assert.Single(firstOrder.Items).Id);
+        Assert.Equal(ownedOrderIds[0], firstOrder.NextAfterId);
+        var nextOrder = (await reads.Handle(new ListMyOrders(owner.Id, firstOrder.NextAfterId!.Value, 1), ct)).Data!;
+        Assert.Equal(ownedOrderIds[1], Assert.Single(nextOrder.Items).Id);
+        Assert.Null(nextOrder.NextAfterId);
+        var detail = (await reads.Handle(new ReadMyOrder(owner.Id, ownOrder.Id), ct)).Data!;
+        Assert.Equal(ownOrder.Id, detail.Order.Id);
+        Assert.Equal(ownOrder.FinalPrice, detail.Order.FinalPrice);
+        Assert.Equal("Pending", detail.Order.Status);
+        Assert.Equal(ownOrderItem.Id, Assert.Single(detail.Items.Items).Id);
+        Assert.Equal(200m, detail.Items.Items[0].LineTotal);
+        Assert.Empty((await reads.Handle(new ReadMyOrder(owner.Id, ownOrder.Id, ownOrderItem.Id), ct)).Data!.Items.Items);
+        Assert.Equal("Pending", (await reads.Handle(new ReadMyOrderStatus(owner.Id, ownOrder.Id), ct)).Data!.Status);
+        foreach (var id in new[] { otherOrder.Id, int.MaxValue })
+        {
+            Assert.Equal("not_found", (await reads.Handle(new ReadMyOrder(owner.Id, id), ct)).Error);
+            Assert.Equal("not_found", (await reads.Handle(new ReadMyOrderStatus(owner.Id, id), ct)).Error);
+        }
+        Assert.Equal("not_found", (await reads.Handle(new ReadMyOrder(other.Id, ownOrder.Id), ct)).Error);
+        var legacyJson = JsonSerializer.Serialize(await reads.Handle(new ReadMyOrder(owner.Id, legacyOrder.Id), ct));
+        Assert.DoesNotContain(otherAddress.FullAddress, legacyJson);
+        Assert.DoesNotContain("ShippingAddress", legacyJson);
+        Assert.DoesNotContain("TransactionId", legacyJson);
+        Assert.DoesNotContain("GatewayAuthority", legacyJson);
+        Assert.DoesNotContain("PaymentMethod", legacyJson);
+        Assert.DoesNotContain("SupplierId", legacyJson);
+        Assert.Equal("invalid_arguments", (await reads.Handle(new ListMyAddresses(owner.Id, -1), ct)).Error);
+        Assert.Equal("invalid_arguments", (await reads.Handle(new ListMyOrders(owner.Id, 0, 21), ct)).Error);
+        Assert.Equal("invalid_arguments", (await reads.Handle(new ReadMyOrder(owner.Id, ownOrder.Id, 0, 0), ct)).Error);
+        Assert.Equal("invalid_arguments", (await reads.Handle(new ReadMyAddress(owner.Id, 0), ct)).Error);
+
         SignIn(null);
         Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsUnauthorized);
         Assert.True((await itemQueries.Handle(new GetCartItemByIdQuery { Id = otherItemId }, ct)).IsUnauthorized);
@@ -190,6 +266,7 @@ public sealed class CommerceOwnershipTests
 
         Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = ownOrder.Id }, ct)).IsSuccess);
         Assert.Equal(OrderStatus.Cancelled, ownOrder.Status);
+        Assert.Equal("Cancelled", (await reads.Handle(new ReadMyOrderStatus(owner.Id, ownOrder.Id), ct)).Data!.Status);
         Assert.Equal(16, offer.Inventory);
         Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = ownOrder.Id }, ct)).IsForbidden);
         Assert.Equal(16, offer.Inventory);
@@ -294,6 +371,8 @@ public sealed class CommerceOwnershipTests
         Assert.True(await orders.DeleteOrderByUserIdAsJobAsync(placed.Id, owner.Id));
         db.ChangeTracker.Clear();
         Assert.False(await orders.DeleteOrderByUserIdAsJobAsync(placed.Id, owner.Id));
+        Assert.Equal("not_found", (await reads.Handle(new ReadMyOrder(owner.Id, placed.Id), ct)).Error);
+        Assert.Equal("not_found", (await reads.Handle(new ReadMyOrderStatus(owner.Id, placed.Id), ct)).Error);
         Assert.Equal(16, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
         Assert.Equal(0, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == coupon.Id, ct)).UsedCount);
         Assert.False((await db.Orders.AsNoTracking().SingleAsync(o => o.Id == placed.Id, ct)).CouponReservationHeld);

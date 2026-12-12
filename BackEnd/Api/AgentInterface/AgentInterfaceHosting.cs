@@ -62,8 +62,7 @@ public static class AgentInterfaceHosting
                     else if (serviceEnabled && http.Request.Path.Value == ArticleApprovalAuthority.McpPath)
                         await WorkloadContentTools.AddAuthorizedTools(http, tools);
                     else if (customerEnabled && http.Request.Path.Value == CustomerOAuth.McpPath)
-                        tools.Add(McpServerTool.Create(typeof(CustomerMcpTools).GetMethod(nameof(CustomerMcpTools.Health))!,
-                            target: null, options: new() { Services = http.RequestServices }));
+                        await CustomerMcpTools.AddAuthorizedTools(http, tools);
                     options.ToolCollection = tools;
                 };
             });

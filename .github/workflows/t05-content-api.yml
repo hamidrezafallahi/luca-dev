@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Domain/Entities/ArticleIntegrationLink.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'

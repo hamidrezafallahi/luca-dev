@@ -1,5 +1,7 @@
 using Api.AgentInterface;
 using Api.Security;
+using Application.Capabilities.Customer;
+using MediatR;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -98,6 +100,9 @@ public sealed class CustomerOAuthTests
             ["Jwt:Key"] = Key, ["Jwt:Issuer"] = "human-test", ["Jwt:Audience"] = "human-test"
         });
         builder.Services.AddSingleton(users);
+        var probe = new CustomerWireProbe();
+        builder.Services.AddSingleton(probe);
+        builder.Services.AddMediatR(o => o.RegisterServicesFromAssemblyContaining<CustomerOAuthTests>());
         builder.Services.AddAuthentication("Bearer").AddJwtBearer(options =>
         {
             options.TokenValidationParameters = new TokenValidationParameters
@@ -121,7 +126,7 @@ public sealed class CustomerOAuthTests
         {
             var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             await applications.CreateAsync(CustomerOAuth.CreateDescriptor(clientId, Redirect, [Scope], Resource));
-            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope], Resource));
+            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope, "customer.addresses.read", "customer.orders.read"], Resource));
             await applications.CreateAsync(ServiceClientProvisioning.CreateDescriptor(machine, machineSecret, [ServiceIdentityPolicies.ReadScope], WorkloadResource));
         }
         using var http = app.GetTestClient();
@@ -155,13 +160,13 @@ public sealed class CustomerOAuthTests
                 ["code_verifier"] = proof, ["redirect_uri"] = Redirect, ["resource"] = resource
             }));
         }
-        async Task<HttpResponseMessage> Raw(string path, string? token, string method = "tools/list")
+        async Task<HttpResponseMessage> Raw(string path, string? token, string method = "tools/list", string args = "")
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, path);
             req.Headers.Accept.ParseAdd("application/json, text/event-stream");
             req.Headers.Add("MCP-Protocol-Version", "2025-11-25");
             if (token != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            req.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"}", Encoding.UTF8, "application/json");
+            req.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"" + args + "}", Encoding.UTF8, "application/json");
             return await http.SendAsync(req);
         }
         async Task<HttpResponseMessage> HumanRequest(HttpMethod method, string path, string token)
@@ -173,18 +178,18 @@ public sealed class CustomerOAuthTests
         static string? QueryValue(HttpResponseMessage response, string name) =>
             response.Headers.Location == null ? null :
                 Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(response.Headers.Location.Query).TryGetValue(name, out var value) ? value.ToString() : null;
-        async Task<string> Code()
+        async Task<string> Code(string? client = null, string scopes = Scope, string? bearer = null)
         {
-            var fields = Fields();
-            using var consent = await Approve(fields, human);
+            var fields = Fields(scope: scopes, client: client);
+            using var consent = await Approve(fields, bearer ?? human);
             Assert.Equal(HttpStatusCode.Redirect, consent.StatusCode);
             Assert.Equal(fields["state"], QueryValue(consent, "state"));
             Assert.Equal(Redirect, consent.Headers.Location!.GetLeftPart(UriPartial.Path));
             return Assert.IsType<string>(QueryValue(consent, "code"));
         }
-        async Task<string> Token(string code)
+        async Task<string> Token(string code, string? client = null)
         {
-            using var response = await Exchange(code, verifier);
+            using var response = await Exchange(code, verifier, client: client);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Assert.False(json.RootElement.TryGetProperty("refresh_token", out _));
@@ -261,11 +266,62 @@ public sealed class CustomerOAuthTests
         using var delegatedHttp = app.GetTestClient();
         delegatedHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "customer-test" }, delegatedHttp));
-        Assert.Equal("customer_health", Assert.Single(await mcp.ListToolsAsync()).Name);
+        var profileTools = await mcp.ListToolsAsync();
+        Assert.Equal(new[] { "customer_health", "get_my_profile" }, profileTools.Select(x => x.Name).Order().ToArray());
+        var profile = await mcp.CallToolAsync("get_my_profile", new Dictionary<string, object?>());
+        Assert.NotEqual(true, profile.IsError);
+        Assert.Equal("wire-" + userId, profile.StructuredContent!.Value.GetProperty("data").GetProperty("fullName").GetString());
+        Assert.Equal(userId, probe.LastCustomerId);
+        Assert.Equal(1, probe.Calls);
+        using var noAddressScope = await Raw(CustomerOAuth.McpPath, token, "tools/call",
+            ",\"params\":{\"name\":\"get_my_address\",\"arguments\":{\"request\":{\"address_id\":1}}}");
+        Assert.DoesNotContain("wire-address", await noAddressScope.Content.ReadAsStringAsync());
+        using var noOrderScope = await Raw(CustomerOAuth.McpPath, token, "tools/call",
+            ",\"params\":{\"name\":\"list_my_orders\",\"arguments\":{}}");
+        Assert.DoesNotContain("wire-order", await noOrderScope.Content.ReadAsStringAsync());
+        Assert.Equal(1, probe.Calls);
         var health = await mcp.CallToolAsync("customer_health", new Dictionary<string, object?>());
         Assert.NotEqual(true, health.IsError);
         Assert.Contains(Scope, JsonSerializer.Serialize(health));
         Assert.DoesNotContain(userId.ToString(), JsonSerializer.Serialize(health));
+        // A distinct customer grants all implemented read scopes to another registered client.
+        var allScopes = Scope + " customer.addresses.read customer.orders.read";
+        var secondToken = await Token(await Code(otherClient, allScopes, otherHuman), otherClient);
+        using var secondHttp = app.GetTestClient();
+        secondHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondToken);
+        await using var secondMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "customer-all-reads" }, secondHttp));
+        var allTools = await secondMcp.ListToolsAsync();
+        Assert.Equal(new[] { "customer_health", "get_my_address", "get_my_order", "get_my_order_status",
+            "get_my_profile", "list_my_addresses", "list_my_orders" }, allTools.Select(x => x.Name).Order().ToArray());
+        Assert.All(allTools, tool => Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint == true));
+        foreach (var tool in allTools)
+        {
+            var schema = tool.ProtocolTool.InputSchema.GetRawText();
+            Assert.DoesNotContain("customerId", schema);
+            Assert.DoesNotContain("customer_id", schema);
+            Assert.DoesNotContain("userId", schema);
+            Assert.DoesNotContain("user_id", schema);
+        }
+        var secondProfile = await secondMcp.CallToolAsync("get_my_profile", new Dictionary<string, object?>());
+        Assert.Equal("wire-" + otherId, secondProfile.StructuredContent!.Value.GetProperty("data").GetProperty("fullName").GetString());
+        foreach (var name in new[] { "list_my_addresses", "list_my_orders", "get_my_address", "get_my_order", "get_my_order_status" })
+        {
+            var arguments = new Dictionary<string, object?>();
+            if (name == "get_my_address") arguments["request"] = new { address_id = 1 };
+            else if (name.StartsWith("get_my_order")) arguments["request"] = new { order_id = 1 };
+            var result = await secondMcp.CallToolAsync(name, arguments);
+            Assert.NotEqual(true, result.IsError);
+            Assert.Equal(otherId, probe.LastCustomerId);
+        }
+        var calls = probe.Calls;
+        using var injectedActor = await Raw(CustomerOAuth.McpPath, secondToken, "tools/call",
+            ",\"params\":{\"name\":\"get_my_order\",\"arguments\":{\"request\":{\"order_id\":1,\"customer_id\":" + userId + "}}}");
+        Assert.DoesNotContain("wire-order", await injectedActor.Content.ReadAsStringAsync());
+        Assert.Equal(calls, probe.Calls);
+        using var otherService = await Raw("/mcp/service", secondToken);
+        Assert.False(otherService.IsSuccessStatusCode);
+        // Owner revocation below must leave the other customer's independent grant valid.
+
 
         // Current shop identity, not token role, is authoritative on each request.
         proxy.Rows[userId].SetActive(false, userId);
@@ -288,6 +344,19 @@ public sealed class CustomerOAuthTests
         }
         using var revoked = await Raw(CustomerOAuth.McpPath, token);
         Assert.False(revoked.IsSuccessStatusCode);
+        var beforeRevokedCall = probe.Calls;
+        using var revokedCall = await Raw(CustomerOAuth.McpPath, token, "tools/call",
+            ",\"params\":{\"name\":\"get_my_profile\",\"arguments\":{}}");
+        Assert.False(revokedCall.IsSuccessStatusCode);
+        Assert.Equal(beforeRevokedCall, probe.Calls);
+        using var surviving = await Raw(CustomerOAuth.McpPath, secondToken);
+        Assert.True(surviving.IsSuccessStatusCode);
+        var remaining = await secondMcp.CallToolAsync("get_my_profile", new Dictionary<string, object?>());
+        Assert.Equal("wire-" + otherId, remaining.StructuredContent!.Value.GetProperty("data").GetProperty("fullName").GetString());
+        using var cleanOther = await HumanRequest(HttpMethod.Post, "/api/customer-oauth/grants/revoke-all", otherHuman);
+        Assert.Equal(HttpStatusCode.NoContent, cleanOther.StatusCode);
+        using var otherRevoked = await Raw(CustomerOAuth.McpPath, secondToken);
+        Assert.False(otherRevoked.IsSuccessStatusCode);
         using var unusedRevoked = await Exchange(unusedCode, verifier);
         Assert.False(unusedRevoked.IsSuccessStatusCode);
         using var replay = await Exchange(code, verifier);
@@ -313,4 +382,41 @@ public sealed class CustomerOAuthTests
                 ? Task.FromResult(Rows.GetValueOrDefault((int)args![0]!))
                 : throw new NotSupportedException(method?.Name);
     }
+}
+
+
+// Synthetic wire handlers deliberately exercise the transport/authorization boundary;
+// actual owner-filtered EF projections are covered in CommerceOwnershipTests.
+public sealed class CustomerWireProbe
+{
+    public int Calls { get; private set; }
+    public int LastCustomerId { get; private set; }
+    public void Observe(int id) { Calls++; LastCustomerId = id; }
+}
+public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
+    IRequestHandler<ReadMyProfile, CustomerReadResult<CustomerProfile>>,
+    IRequestHandler<ListMyAddresses, CustomerReadResult<CustomerPage<AddressSummary>>>,
+    IRequestHandler<ReadMyAddress, CustomerReadResult<AddressDetails>>,
+    IRequestHandler<ListMyOrders, CustomerReadResult<CustomerPage<CustomerOrderSummary>>>,
+    IRequestHandler<ReadMyOrder, CustomerReadResult<CustomerOrderDetails>>,
+    IRequestHandler<ReadMyOrderStatus, CustomerReadResult<CustomerOrderStatus>>
+{
+    private Task<CustomerReadResult<T>> Return<T>(int actor, T value) where T : class
+    {
+        probe.Observe(actor);
+        return Task.FromResult(CustomerReadResult<T>.Success(value));
+    }
+    private static CustomerOrderSummary Order(int id) => new(id, DateTime.UnixEpoch, "Pending", 100, 10, 0, 110);
+    public Task<CustomerReadResult<CustomerProfile>> Handle(ReadMyProfile q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerProfile("wire-" + q.CustomerId, "fixture@example.test", "09000000008"));
+    public Task<CustomerReadResult<CustomerPage<AddressSummary>>> Handle(ListMyAddresses q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerPage<AddressSummary>([new(1, "wire-address", "city", "state", true)], null));
+    public Task<CustomerReadResult<AddressDetails>> Handle(ReadMyAddress q, CancellationToken ct) =>
+        Return(q.CustomerId, new AddressDetails(q.AddressId, "wire-address", "city", "state", "123", "09000000008", "fixture", true));
+    public Task<CustomerReadResult<CustomerPage<CustomerOrderSummary>>> Handle(ListMyOrders q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerPage<CustomerOrderSummary>([Order(1)], null));
+    public Task<CustomerReadResult<CustomerOrderDetails>> Handle(ReadMyOrder q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerOrderDetails(Order(q.OrderId), "wire-order", new CustomerPage<CustomerOrderItem>([], null)));
+    public Task<CustomerReadResult<CustomerOrderStatus>> Handle(ReadMyOrderStatus q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerOrderStatus(q.OrderId, "Pending", "wire-order"));
 }
