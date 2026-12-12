@@ -121,7 +121,9 @@ public static class CustomerOAuth
 
     public static void MapEndpoints(WebApplication app)
     {
-        app.MapGet(AuthorizePath, BeginConsent).AllowAnonymous();
+        // Force the result-writing minimal API overload. A RequestDelegate would
+        // discard Task<IResult> from this HttpContext-only method (ASP0016).
+        app.MapGet(AuthorizePath, (Func<HttpContext, Task<IResult>>)BeginConsent).AllowAnonymous();
         app.MapPost(AuthorizePath, ApproveConsent).RequireAuthorization(HumanPolicy);
         app.MapGet("/api/customer-oauth/session", Session).RequireAuthorization(HumanPolicy);
         app.MapGet("/api/customer-oauth/grants", ListGrants).RequireAuthorization(HumanPolicy);

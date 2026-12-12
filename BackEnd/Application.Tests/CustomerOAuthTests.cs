@@ -203,6 +203,16 @@ public sealed class CustomerOAuthTests
         using var begin = await http.GetAsync(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(CustomerOAuth.AuthorizePath, startFields!));
         Assert.Equal(HttpStatusCode.Redirect, begin.StatusCode);
         Assert.Equal("https://store.example.test/auth/agent-consent", begin.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Null(QueryValue(begin, "code"));
+        Assert.Equal(startFields["state"], QueryValue(begin, "state"));
+        // A request rejected by our local state bounds must write the actual 400
+        // result, not silently return 200 from a discarded IResult.
+        var shortState = Fields();
+        shortState["state"] = "short";
+        using var rejectedBegin = await http.GetAsync(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(CustomerOAuth.AuthorizePath, shortState!));
+        Assert.Equal(HttpStatusCode.BadRequest, rejectedBegin.StatusCode);
+        Assert.Null(rejectedBegin.Headers.Location);
+        Assert.Contains("invalid_request", await rejectedBegin.Content.ReadAsStringAsync());
         using var noHuman = await Approve(Fields(), null);
         Assert.Null(QueryValue(noHuman, "code"));
         foreach (var actor in new[] { Human(staffId), Human(disabledId) })
