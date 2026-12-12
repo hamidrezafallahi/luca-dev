@@ -129,7 +129,7 @@ public sealed class ServiceIdentityMcpTests
         using var publicHttp = app.GetTestClient();
         publicHttp.BaseAddress = new Uri("https://localhost/");
         await using var publicMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri("https://localhost/mcp"), Name = "public-test" }, publicHttp));
-        Assert.Equal("search_products", Assert.Single(await publicMcp.ListToolsAsync()).Name);
+        Assert.Equal(new[] { "compare_products", "get_article", "get_faq", "get_page_metadata", "get_product_availability", "get_product_details", "get_product_specifications", "get_store_info", "list_brands", "list_categories", "list_public_offers", "list_shipping_methods", "search_articles", "search_products" }, (await publicMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
         using var readerHttp = app.GetTestClient();
         readerHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", readToken);
         await using var readMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(resource), Name = "reader-test" }, readerHttp));

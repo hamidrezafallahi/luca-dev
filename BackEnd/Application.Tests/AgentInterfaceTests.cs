@@ -23,6 +23,28 @@ public sealed class AgentInterfaceTests
     public void Rejects_invalid_search(string query, int limit) =>
         Assert.False(PublicCatalogRules.IsValid(query, limit));
 
+    [Theory]
+    [InlineData(-1, 10)]
+    [InlineData(0, 0)]
+    [InlineData(0, 21)]
+    public void Rejects_invalid_page(int afterId, int limit) =>
+        Assert.False(PublicDiscoveryRules.Page(afterId, limit));
+
+    [Theory]
+    [InlineData("https://example.test/a")]
+    [InlineData("//example.test/a")]
+    [InlineData("products/../admin")]
+    [InlineData("products/%2e%2e")]
+    public void Rejects_invalid_metadata_path(string path) =>
+        Assert.False(PublicDiscoveryRules.Route(path));
+
+    [Theory]
+    [InlineData("https://example.test/image.webp")]
+    [InlineData("/uploads/../private")]
+    [InlineData("/uploads/%2e%2e/private")]
+    public void Rejects_unsafe_media_path(string path) =>
+        Assert.Null(PublicDiscoveryRules.Media(path));
+
     [Fact]
     public void Disabled_pilot_registers_nothing()
     {
@@ -32,7 +54,7 @@ public sealed class AgentInterfaceTests
     }
 
     [Fact]
-    public async Task Remote_mcp_and_rest_share_catalog_handler_and_expose_only_read_tool()
+    public async Task Remote_mcp_and_rest_share_catalog_handler_and_expose_only_public_read_tools()
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
         builder.WebHost.UseTestServer();
@@ -62,10 +84,16 @@ public sealed class AgentInterfaceTests
         var transport = new HttpClientTransport(new() { Endpoint = new Uri("https://localhost/mcp"), Name = "T05-CI" }, http);
         await using var client = await McpClient.CreateAsync(transport);
         var tools = await client.ListToolsAsync();
-        Assert.Equal("search_products", Assert.Single(tools).Name);
+        Assert.Equal(new[] { "compare_products", "get_article", "get_faq", "get_page_metadata", "get_product_availability", "get_product_details", "get_product_specifications", "get_store_info", "list_brands", "list_categories", "list_public_offers", "list_shipping_methods", "search_articles", "search_products" }, tools.Select(x => x.Name).Order().ToArray());
+        Assert.All(tools, x => Assert.True(x.ProtocolTool.Annotations?.ReadOnlyHint == true));
         var result = await client.CallToolAsync("search_products", new Dictionary<string, object?> { ["query"] = "sample", ["limit"] = 2 });
         Assert.NotEqual(true, result.IsError);
         Assert.Contains("shared-test-product", System.Text.Json.JsonSerializer.Serialize(result));
+        var detail = await client.CallToolAsync("get_product_details", new Dictionary<string, object?> { ["productId"] = 1 });
+        Assert.NotEqual(true, detail.IsError);
+        Assert.Contains("public-detail-fixture", System.Text.Json.JsonSerializer.Serialize(detail));
+        var hidden = await client.CallToolAsync("get_product_details", new Dictionary<string, object?> { ["productId"] = 2 });
+        Assert.Contains("not_found", System.Text.Json.JsonSerializer.Serialize(hidden));
     }
 }
 
@@ -74,4 +102,12 @@ public sealed class AgentInterfaceFakeCatalogHandler : IRequestHandler<SearchPub
 {
     public Task<PublicCatalogResult> Handle(SearchPublicProducts request, CancellationToken ct) =>
         Task.FromResult(new PublicCatalogResult(true, null, [new PublicProduct(1, "shared-test-product", "test", "fa", "en", null)]));
+}
+
+public sealed class AgentInterfaceFakeProductDetailsHandler : IRequestHandler<GetPublicProduct, PublicDetail<ProductDetails>>
+{
+    public Task<PublicDetail<ProductDetails>> Handle(GetPublicProduct request, CancellationToken ct) =>
+        Task.FromResult(request.ProductId == 1
+            ? new PublicDetail<ProductDetails>(true, null, new ProductDetails(1, "public-detail-fixture", "sample", null, "fa", "en", null, null))
+            : PublicDiscoveryRules.Missing<ProductDetails>());
 }

@@ -380,6 +380,173 @@ public sealed class ArticleIntegrationPostgresTests
 
 
     [ArticleIntegrationPostgresFact]
+    public async Task Public_discovery_queries_use_only_visible_rows_and_bounded_projections()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var ct = CancellationToken.None;
+        var suffix = Guid.NewGuid().ToString("N");
+        var term = "discovery-" + suffix;
+        var role = await db.Roles.SingleAsync(r => r.RoleName == "Customer", ct);
+        var supplier = User.Create("public-discovery-fixture", term + "@example.test", "09000000008", "");
+        supplier.SetRole(role, 0);
+        supplier.SetSlug(term, 0);
+        supplier.ChangePassword("fixture-only-password-hash", 0);
+        var disabledSupplier = User.Create("hidden-supplier-fixture", term + "-hidden@example.test", "09000000008", "");
+        disabledSupplier.SetRole(role, 0);
+        disabledSupplier.SetSlug(term + "-hidden", 0);
+        disabledSupplier.ChangePassword("fixture-only-password-hash", 0);
+        disabledSupplier.SetActive(false, 0);
+        var category = Category.Create(term, "", term, "", false, true, null, 0, term);
+        var hiddenCategory = Category.Create(term + "-hidden", "", term + "-hidden", "", false, true, null, 0, term + "-hidden");
+        hiddenCategory.SetActive(false, 0);
+        var brand = Brand.Create(term, "", 0, term);
+        var hiddenBrand = Brand.Create(term + "-hidden", "", 0, term + "-hidden");
+        hiddenBrand.Delete(0);
+        db.Users.AddRange(supplier, disabledSupplier);
+        db.Categories.AddRange(category, hiddenCategory);
+        db.Brands.AddRange(brand, hiddenBrand);
+        await db.SaveChangesAsync(ct);
+        Product Make(string part, int categoryId, int brandId) =>
+            Product.Create(term + part, "description", categoryId, brandId, 0, term + part);
+        var visible = Make("-visible", category.Id, brand.Id);
+        var second = Make("-second", category.Id, brand.Id);
+        var inactive = Make("-inactive", category.Id, brand.Id);
+        inactive.SetActive(false, 0);
+        var categoryHidden = Make("-category", hiddenCategory.Id, brand.Id);
+        var brandHidden = Make("-brand", category.Id, hiddenBrand.Id);
+        db.Products.AddRange(visible, second, inactive, categoryHidden, brandHidden);
+        await db.SaveChangesAsync(ct);
+        var spec = global::Domain.Entities.ProductSpecification.Create(visible.Id, "magnification", "3.5x");
+        spec.SetActive(true, 0);
+        var hiddenSpec = global::Domain.Entities.ProductSpecification.Create(visible.Id, "PRIVATE-SPEC", "hidden");
+        hiddenSpec.SetActive(false, 0);
+        var image = ProductImage.Create(visible.Id, "/uploads/products/sample.webp", true, 0, "/private/original.webp");
+        var hiddenImage = ProductImage.Create(visible.Id, "/uploads/products/hidden.webp", false, 0);
+        hiddenImage.Delete(0);
+        db.Set<global::Domain.Entities.ProductSpecification>().AddRange(spec, hiddenSpec);
+        db.Set<ProductImage>().AddRange(image, hiddenImage);
+        var offer = ProductOffers.Create(visible.Id, supplier.Id, 100m, 4, supplier.Id, "magnification", "3.5x");
+        var outOfStock = ProductOffers.Create(visible.Id, supplier.Id, 200m, 0, supplier.Id, "magnification", "4x");
+        var disabledOffer = ProductOffers.Create(visible.Id, supplier.Id, 1m, 99, supplier.Id, "magnification", "5x");
+        disabledOffer.SetActive(false, 0);
+        var privateOffer = ProductOffers.Create(visible.Id, disabledSupplier.Id, 1m, 99, supplier.Id, "magnification", "6x");
+        var hiddenProductOffer = ProductOffers.Create(inactive.Id, supplier.Id, 1m, 99, supplier.Id);
+        db.ProductOffers.AddRange(offer, outOfStock, disabledOffer, privateOffer, hiddenProductOffer);
+        var now = DateTime.UtcNow;
+        var activeDiscount = Discount.Create(term, 20m, false, now.AddMinutes(-10), now.AddHours(1), 1, supplier.Id);
+        var disabledDiscount = Discount.Create(term + "-disabled", 99m, false, now.AddMinutes(-10), now.AddHours(1), 100, supplier.Id);
+        disabledDiscount.SetActive(false, supplier.Id);
+        var expiredDiscount = Discount.Create(term + "-expired", 90m, false, now.AddDays(-2), now.AddDays(-1), 200, supplier.Id);
+        db.Discounts.AddRange(activeDiscount, disabledDiscount, expiredDiscount);
+        Blog Article(string part, bool published) {
+            var blog = Blog.Create(term + part, "intro", new string('a', 8500), "conclusion", "excerpt", "", "",
+                term + part, "intro", "body", "conclusion", "excerpt", "", "", term + part, "", supplier.Id, supplier.Id);
+            blog.SetActive(published, supplier.Id);
+            return blog;
+        }
+        var article = Article("-public", true);
+        var draft = Article("-draft", false);
+        var removed = Article("-deleted", true);
+        removed.Delete(supplier.Id);
+        db.Set<Blog>().AddRange(article, draft, removed);
+        var publicSeo = SeoSetting.Create("products/" + visible.Slug, "exact", "PUBLIC-TITLE", "PUBLIC-TITLE", "public", "public", null, null, null, null, true, true, 100, "PRIVATE-SEO-NOTES", supplier.Id);
+        var privateSeo = SeoSetting.Create("products/" + inactive.Slug, "exact", "PRIVATE-TITLE", null, null, null, null, null, null, null, true, true, 100, null, supplier.Id);
+        db.Set<SeoSetting>().AddRange(publicSeo, privateSeo);
+        await db.SaveChangesAsync(ct);
+        db.Set<global::Domain.Entities.ProductOfferDiscount>().AddRange(
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, activeDiscount.Id, supplier.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, disabledDiscount.Id, supplier.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, expiredDiscount.Id, supplier.Id));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        var products = new ProductRepository(db);
+        var productHandler = new PublicProductDiscoveryHandler(products, new ProductOfferRepository(db));
+        var details = await productHandler.Handle(new GetPublicProduct(visible.Id), ct);
+        Assert.True(details.Ok);
+        Assert.Equal("/uploads/products/sample.webp", details.Item!.MainImage);
+        Assert.DoesNotContain("private/original", JsonSerializer.Serialize(details));
+        foreach (var id in new[] { inactive.Id, categoryHidden.Id, brandHidden.Id, int.MaxValue })
+            Assert.Equal("not_found", (await productHandler.Handle(new GetPublicProduct(id), ct)).Error);
+        Assert.True((await productHandler.Handle(new ComparePublicProducts([visible.Id, second.Id]), ct)).Ok);
+        Assert.False((await productHandler.Handle(new ComparePublicProducts([visible.Id, inactive.Id]), ct)).Ok);
+        Assert.False((await productHandler.Handle(new ComparePublicProducts([visible.Id, visible.Id]), ct)).Ok);
+        var specs = await productHandler.Handle(new GetPublicSpecifications(visible.Id), ct);
+        Assert.Equal(spec.Id, Assert.Single(specs.Items).Id);
+        Assert.False((await productHandler.Handle(new GetPublicSpecifications(inactive.Id), ct)).Ok);
+        var availability = await productHandler.Handle(new GetPublicAvailability(visible.Id, 0, 1), ct);
+        Assert.True(availability.Ok);
+        Assert.Equal(offer.Id, Assert.Single(availability.Items).Id);
+        Assert.Equal(80m, availability.Items[0].PublicUnitPrice);
+        Assert.True(availability.Items[0].InStock);
+        Assert.Equal(offer.Id, availability.NextAfterId);
+        var page2 = await productHandler.Handle(new GetPublicAvailability(visible.Id, availability.NextAfterId!.Value, 1), ct);
+        Assert.Equal(outOfStock.Id, Assert.Single(page2.Items).Id);
+        Assert.False(page2.Items[0].InStock);
+        Assert.Null(page2.NextAfterId);
+        Assert.DoesNotContain(supplier.Email, JsonSerializer.Serialize(availability));
+        Assert.False((await productHandler.Handle(new GetPublicAvailability(inactive.Id), ct)).Ok);
+        var publicOffers = await productHandler.Handle(new ListPublicOffers(offer.Id - 1, 20), ct);
+        Assert.Contains(publicOffers.Items, x => x.Id == offer.Id);
+        Assert.DoesNotContain(publicOffers.Items, x => x.Id == disabledOffer.Id || x.Id == privateOffer.Id || x.Id == hiddenProductOffer.Id);
+        var taxonomy = new PublicTaxonomyHandler(new CategoryRepository(db), new BrandRepository(db));
+        var categories = await taxonomy.Handle(new ListPublicCategories(category.Id - 1, 20), ct);
+        Assert.Contains(categories.Items, x => x.Id == category.Id);
+        Assert.DoesNotContain(categories.Items, x => x.Id == hiddenCategory.Id);
+        var brands = await taxonomy.Handle(new ListPublicBrands(brand.Id - 1, 20), ct);
+        Assert.Contains(brands.Items, x => x.Id == brand.Id);
+        Assert.DoesNotContain(brands.Items, x => x.Id == hiddenBrand.Id);
+        var articleHandler = new PublicArticleDiscoveryHandler(new BlogRepository(db));
+        var found = await articleHandler.Handle(new SearchPublicArticles(term), ct);
+        Assert.Equal(article.Id, Assert.Single(found.Items).Id);
+        Assert.Equal("not_found", (await articleHandler.Handle(new GetPublicArticle(draft.Id), ct)).Error);
+        Assert.Equal("not_found", (await articleHandler.Handle(new GetPublicArticle(removed.Id), ct)).Error);
+        var firstPart = await articleHandler.Handle(new GetPublicArticle(article.Id), ct);
+        Assert.Equal(8000, firstPart.Item!.Content.Length);
+        Assert.Equal(8000, firstPart.Item.NextOffset);
+        var next = await articleHandler.Handle(new GetPublicArticle(article.Id, "fa", 8000), ct);
+        Assert.NotEmpty(next.Item!.Content);
+        Assert.Null(next.Item.NextOffset);
+        Assert.False((await articleHandler.Handle(new GetPublicArticle(article.Id, "fr"), ct)).Ok);
+        var seo = new PublicMetadataHandler(new SeoSettingRepository(db), products, new CategoryRepository(db), new BrandRepository(db), new BlogRepository(db));
+        var metadata = await seo.Handle(new GetPublicMetadata("products/" + visible.Slug), ct);
+        Assert.Equal("PUBLIC-TITLE", metadata.Item!.Title);
+        Assert.DoesNotContain("PRIVATE-SEO-NOTES", JsonSerializer.Serialize(metadata));
+        Assert.False((await seo.Handle(new GetPublicMetadata("products/" + inactive.Slug), ct)).Ok);
+        Assert.False((await seo.Handle(new GetPublicMetadata("admin/users"), ct)).Ok);
+        Assert.False((await seo.Handle(new GetPublicMetadata("https://example.test/"), ct)).Ok);
+        var publicFaq = Faq.Create(term, "public-answer", 1, supplier.Id);
+        var hiddenFaq = Faq.Create(term + "-hidden", "private-answer", 2, supplier.Id);
+        hiddenFaq.SetActive(false, supplier.Id);
+        var publicShipping = ShippingMethod.Create(term, "public-shipping", 1, 10m, false, supplier.Id);
+        var hiddenShipping = ShippingMethod.Create(term + "-hidden", "private-shipping", 1, 10m, false, supplier.Id);
+        hiddenShipping.SetActive(false, supplier.Id);
+        var publicSection = AboutSection.Create(term, 1, new AboutSectionText(null, null, "public-fa", "public-en", "body-fa", "body-en", null, null, null), supplier.Id);
+        var hiddenSection = AboutSection.Create(term + "-hidden", 2, new AboutSectionText(null, null, "private-fa", "private-en", "private-body", "private-body", null, null, null), supplier.Id);
+        hiddenSection.SetActive(false, supplier.Id);
+        db.Set<Faq>().AddRange(publicFaq, hiddenFaq);
+        db.Set<ShippingMethod>().AddRange(publicShipping, hiddenShipping);
+        db.Set<AboutSection>().AddRange(publicSection, hiddenSection);
+        await db.SaveChangesAsync(ct);
+        var store = new PublicStoreDiscoveryHandler(new Infrastructure.Repository.ShippingMethodRepository(db), new FaqRepository(db), new AboutSectionRepository(db));
+        var faqs = await store.Handle(new ListPublicFaq(publicFaq.Id - 1, 20), ct);
+        Assert.Contains(faqs.Items, f => f.Id == publicFaq.Id);
+        Assert.DoesNotContain(faqs.Items, f => f.Id == hiddenFaq.Id);
+        var shipping = await store.Handle(new ListPublicShipping(publicShipping.Id - 1, 20), ct);
+        Assert.Contains(shipping.Items, f => f.Id == publicShipping.Id && f.StoredPrice == 10m);
+        Assert.DoesNotContain(shipping.Items, f => f.Id == hiddenShipping.Id);
+        var sections = await store.Handle(new GetPublicStoreInfo("en", publicSection.Id - 1, 5), ct);
+        Assert.Contains(sections.Items, f => f.Id == publicSection.Id && f.Title == "public-en");
+        Assert.DoesNotContain(sections.Items, f => f.Id == hiddenSection.Id);
+        Assert.False((await store.Handle(new GetPublicStoreInfo("fa", 0, 6), ct)).Ok);
+    }
+
+    [ArticleIntegrationPostgresFact]
     public async Task Private_account_operations_enforce_persisted_identity_and_address_ownership()
     {
         var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;

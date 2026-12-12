@@ -33,8 +33,28 @@ public static class AgentInterfaceHosting
                 {
                     var tools = new McpServerPrimitiveCollection<McpServerTool>();
                     if (publicEnabled && http.Request.Path.Value == "/mcp")
+                    {
                         tools.Add(McpServerTool.Create(typeof(PublicCatalogTools).GetMethod(nameof(PublicCatalogTools.SearchProducts))!,
                             target: null, options: new() { Services = http.RequestServices }));
+                        foreach (var name in new[]
+                        {
+                            nameof(PublicDiscoveryTools.GetProductDetails),
+                            nameof(PublicDiscoveryTools.ListCategories),
+                            nameof(PublicDiscoveryTools.ListBrands),
+                            nameof(PublicDiscoveryTools.GetProductSpecifications),
+                            nameof(PublicDiscoveryTools.GetProductAvailability),
+                            nameof(PublicDiscoveryTools.ListPublicOffers),
+                            nameof(PublicDiscoveryTools.CompareProducts),
+                            nameof(PublicDiscoveryTools.SearchArticles),
+                            nameof(PublicDiscoveryTools.GetArticle),
+                            nameof(PublicDiscoveryTools.ListShippingMethods),
+                            nameof(PublicDiscoveryTools.GetFaq),
+                            nameof(PublicDiscoveryTools.GetStoreInfo),
+                            nameof(PublicDiscoveryTools.GetPageMetadata),
+                        })
+                            tools.Add(McpServerTool.Create(typeof(PublicDiscoveryTools).GetMethod(name)!,
+                                target: null, options: new() { Services = http.RequestServices }));
+                    }
                     else if (serviceEnabled && http.Request.Path.Value == ArticleApprovalAuthority.McpPath)
                         await WorkloadContentTools.AddAuthorizedTools(http, tools);
                     options.ToolCollection = tools;
