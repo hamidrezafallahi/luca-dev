@@ -12,7 +12,7 @@ using OnlineShop.Domain.Interfaces;
 
 namespace Application.Handler.QueryHandler
 {
-    public class UserQueryHandler(IUserRepository _repo, IEntityConfigRepository _configRepo, IUserAddressRepository _userAddressRepository,IRateRepository _rateRepo, IHttpContextAccessor _accessor) : 
+    public class UserQueryHandler(IUserRepository _repo, IEntityConfigRepository _configRepo, IUserAddressRepository _userAddressRepository,IRateRepository _rateRepo, IHttpContextAccessor _accessor, IProductOfferRepository _offers) : 
         IRequestHandler<GetUsersQuery, ServiceResult<ListDto<UserDto>>>,
         IRequestHandler<GetUserByIdQuery, ServiceResult<UserDto?>>,
         IRequestHandler<GetAddressesQuery, ServiceResult<ListDto<UserAddressDto>>>,
@@ -26,6 +26,9 @@ namespace Application.Handler.QueryHandler
 
         public async Task<ServiceResult<ListDto<UserDto>>> Handle(GetUsersQuery request, CancellationToken cancellationToken)
         {
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<ListDto<UserDto>>.Unauthorized();
+            if (!CustomerAccess.IsUserStaff(actor)) return ServiceResult<ListDto<UserDto>>.Failed("دسترسی مجاز نیست.", ErrorCodes.Forbidden);
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
             string filter = request.Q;
@@ -53,6 +56,7 @@ namespace Application.Handler.QueryHandler
                     query = _repo.Query(b => b.IsActive);
                 }
             }
+            query = query.Where(u => u.Id == actor.Id || u.RoleId > actor.RoleId);
             int totalCount = await query.CountAsync(cancellationToken);
             var pagedUsers = await query
                 .Skip((pageNumber - 1) * pageSize)
@@ -69,7 +73,7 @@ namespace Application.Handler.QueryHandler
                 PhoneNumber = u.PhoneNumber,
                 UserDescription = u.UserDescription,
                 IsActive=u.IsActive,
-                UserImage = u.Image.TrimStart('/'),
+                UserImage = (u.Image ?? "").TrimStart('/'),
             }).ToList();
             dynamic? config = null;
 
@@ -98,24 +102,27 @@ namespace Application.Handler.QueryHandler
             if (string.IsNullOrWhiteSpace(key))
                 return ServiceResult<UserDto?>.Failed("کاربر موردنظر پیدا نشد.");
 
-            IQueryable<User> query = _repo.Query(u => !u.IsDeleted);
-            if (int.TryParse(key, out var id))
-                query = query.Where(u => u.Id == id);
-            else
-                query = query.Where(u => u.Slug == key);
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (_accessor.HttpContext?.User.Identity?.IsAuthenticated == true && actor == null)
+                return ServiceResult<UserDto?>.Unauthorized();
 
-            var userDto = await query
-            .Select(us => new UserDto
-            {
-                Id = us.Id,
-                Email = us.Email,
-                FullName = us.FullName,
-                Slug = us.Slug,
-                PhoneNumber = us.PhoneNumber,
-                UserImage = us.Image.TrimStart('/'),
-                UserDescription = us.UserDescription,
-            })
-            .FirstOrDefaultAsync(cancellationToken);
+            var query = _repo.Query(u => !u.IsDeleted);
+            query = int.TryParse(key, out var id) ? query.Where(u => u.Id == id) : query.Where(u => u.Slug == key);
+            var publicSupplierIds = PublicSupplierIds();
+            var actorId = actor?.Id ?? 0;
+            var roleId = actor?.RoleId ?? 0;
+            var staff = actor != null && CustomerAccess.IsUserStaff(actor);
+            var userDto = await query.Where(u =>
+                    u.Id == actorId || (staff && u.RoleId > roleId) ||
+                    (u.IsActive && publicSupplierIds.Contains(u.Id)))
+                .Select(u => new UserDto
+                {
+                    Id = u.Id, FullName = u.FullName, Slug = u.Slug,
+                    Email = u.Id == actorId || (staff && u.RoleId > roleId) ? u.Email : "",
+                    PhoneNumber = u.Id == actorId || (staff && u.RoleId > roleId) ? u.PhoneNumber : "",
+                    UserImage = (u.Image ?? "").TrimStart('/'),
+                    UserDescription = u.UserDescription, IsActive = u.IsActive
+                }).FirstOrDefaultAsync(cancellationToken);
             if (userDto is not null)
             {
                 var rate = await _rateRepo.GetAverageRateAsync(EnumTargetType.Supplier, userDto.Id);
@@ -128,23 +135,25 @@ namespace Application.Handler.QueryHandler
             return ServiceResult<UserDto?>.Ok(userDto);
         }
 
+        private IQueryable<int> PublicSupplierIds() => CustomerAccess.PublicSupplierOffers(_offers.Query()).Select(o => o.SupplierId);
+
         public async Task<ServiceResult<IEnumerable<SlugDto>>> Handle(GetAllUsersSlugsQuery request, CancellationToken cancellationToken)
         {
-            var slugs = await _repo.Query(u => u.IsActive && !u.IsDeleted && !string.IsNullOrWhiteSpace(u.Slug))
+            var supplierIds = PublicSupplierIds();
+            var slugs = await _repo.Query(u => u.IsActive && !u.IsDeleted && supplierIds.Contains(u.Id) && !string.IsNullOrWhiteSpace(u.Slug))
                 .Select(u => new SlugDto
                 {
-                    Id = u.Id,
-                    Slug = u.Slug,
-                    UpdatedAt = u.UpdatedAt ?? u.CreatedAt,
+                    Id = u.Id, Slug = u.Slug, UpdatedAt = u.UpdatedAt ?? u.CreatedAt,
                     ImageUrls = string.IsNullOrWhiteSpace(u.Image)
-                        ? new List<string>()
-                        : new List<string> { u.Image.TrimStart('/') },
-                })
-                .ToListAsync(cancellationToken);
+                        ? new List<string>() : new List<string> { u.Image.TrimStart('/') },
+                }).ToListAsync(cancellationToken);
             return ServiceResult<IEnumerable<SlugDto>>.Ok(slugs);
         }
         public async Task<ServiceResult<ListDto<UserAddressDto>>> Handle(GetAddressesQuery request, CancellationToken cancellationToken)
         {
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<ListDto<UserAddressDto>>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return ServiceResult<ListDto<UserAddressDto>>.Failed("دسترسی مجاز نیست.", ErrorCodes.Forbidden);
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
             string filter = request.Q;
@@ -190,7 +199,7 @@ namespace Application.Handler.QueryHandler
                 PostalCode = a.PostalCode,
                 State = a.State,
                 IsActive=a.IsActive,
-                UserId = a.Id,
+                UserId = a.UserId,
                 UserName=a.User.FullName
 
             }).ToList();
@@ -216,9 +225,11 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<UserAddressDto>> Handle(GetUserAddressByIdQuery request, CancellationToken cancellationToken)
         {
-            var address = _userAddressRepository
-                .Query()
-                .Where(a => a.Id == request.Id)
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<UserAddressDto>.Unauthorized();
+            var admin = CustomerAccess.IsAccountAdmin(actor);
+            var address = await _userAddressRepository
+                .Query(a => a.Id == request.Id && (admin || a.UserId == actor.Id))
                  .Select(us => new UserAddressDto
                  {
                      Id = us.Id,
@@ -229,15 +240,17 @@ namespace Application.Handler.QueryHandler
                      IsDefault = us.IsDefault,
                      PostalCode = us.PostalCode,
                      State = us.State,
-                     UserId = us.Id,
+                     UserId = us.UserId,
+                     IsActive = us.IsActive,
                  })
-                .FirstOrDefault();
-
-
-            return ServiceResult<UserAddressDto>.Ok(address);
+                .FirstOrDefaultAsync(cancellationToken);
+            return address == null ? ServiceResult<UserAddressDto>.Failed("آدرس موردنظر در دسترس نیست.", ErrorCodes.Forbidden) : ServiceResult<UserAddressDto>.Ok(address);
         }
         public async Task<ServiceResult<List<UserAddressDto>>> Handle(GetUserAddressByUserIdQuery request, CancellationToken cancellationToken)
         {
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<List<UserAddressDto>>.Unauthorized();
+            if (!CustomerAccess.CanAccessAddress(actor, request.UserId)) return ServiceResult<List<UserAddressDto>>.Failed("دسترسی مجاز نیست.", ErrorCodes.Forbidden);
             var data = await _userAddressRepository
                 .Query(a => a.UserId == request.UserId)
                 .ToListAsync(cancellationToken);
@@ -252,18 +265,18 @@ namespace Application.Handler.QueryHandler
                IsDefault = us.IsDefault,
                PostalCode = us.PostalCode,
                State = us.State,
-               UserId = us.Id,
+               UserId = us.UserId,
+                     IsActive = us.IsActive,
            }).ToList();
 
             return ServiceResult<List<UserAddressDto>>.Ok(dtoList);
         }
         public async Task<ServiceResult<List<UserAddressDto>>> Handle(GetUserAddressByUserQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<List<UserAddressDto>>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<List<UserAddressDto>>.Unauthorized();
             var data = await _userAddressRepository
-                .Query(a => a.UserId == userId.Value)
+                .Query(a => a.UserId == actor.Id && a.IsActive)
                 .ToListAsync(cancellationToken);
             var dtoList = data
            .Select(us => new UserAddressDto
@@ -276,7 +289,8 @@ namespace Application.Handler.QueryHandler
                IsDefault = us.IsDefault,
                PostalCode = us.PostalCode,
                State = us.State,
-               UserId = us.Id,
+               UserId = us.UserId,
+                     IsActive = us.IsActive,
            }).ToList();
 
             return ServiceResult<List<UserAddressDto>>.Ok(dtoList);
@@ -284,13 +298,10 @@ namespace Application.Handler.QueryHandler
 
         public async Task<ServiceResult<UserAddressDto?>> Handle(GetDefaultUserAddressByUserIdQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<UserAddressDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<UserAddressDto?>.Unauthorized();
             var data = await _userAddressRepository
-                .Query()
-                 .Include(a => a.User)
-                .Where(a => a.UserId == userId && a.IsDefault && !a.IsDeleted)
+                .Query(a => a.UserId == actor.Id && a.IsDefault && a.IsActive && !a.IsDeleted)
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (data == null)
@@ -305,13 +316,17 @@ namespace Application.Handler.QueryHandler
                 IsDefault = data.IsDefault,
                 PostalCode = data.PostalCode,
                 State = data.State,
-                UserId = data.User.Id,
+                UserId = data.UserId,
+                IsActive = data.IsActive,
             };
 
             return ServiceResult<UserAddressDto?>.Ok(dto);
         }
         public async Task<ServiceResult<ListDto<SelectOptionDto>>> Handle(GetUsers4selectOptionQuery request, CancellationToken ct)
         {
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+            if (actor == null) return ServiceResult<ListDto<SelectOptionDto>>.Unauthorized();
+            if (!CustomerAccess.IsUserStaff(actor)) return ServiceResult<ListDto<SelectOptionDto>>.Failed("دسترسی مجاز نیست.", ErrorCodes.Forbidden);
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
             int currentId = request.UserId ?? 0;

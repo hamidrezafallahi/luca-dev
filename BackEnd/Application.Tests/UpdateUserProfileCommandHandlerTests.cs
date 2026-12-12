@@ -140,7 +140,18 @@ public class UpdateUserProfileCommandHandlerTests
         var result = await CreateHandler(repo, new FakeUploader(), signedInAs: 2)
             .Handle(Edit(repo.User), CancellationToken.None);
 
-        Assert.True(result.IsForbidden);
+        Assert.True(result.IsUnauthorized);
+        Assert.Null(repo.LastSaved);
+    }
+
+    [Fact]
+    public async Task Disabled_account_cannot_edit_its_profile()
+    {
+        var user = UserWith(id: 1, Customer);
+        user.SetActive(false, 0);
+        var repo = new FakeUserRepository(user);
+        var result = await CreateHandler(repo, new FakeUploader()).Handle(Edit(user), CancellationToken.None);
+        Assert.True(result.IsUnauthorized);
         Assert.Null(repo.LastSaved);
     }
 

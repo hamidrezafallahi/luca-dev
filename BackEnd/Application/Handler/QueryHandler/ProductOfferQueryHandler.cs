@@ -1,4 +1,5 @@
 using Application.Dtos;
+using Application.Common;
 using Application.Queries;
 using Common;
 using MediatR;
@@ -301,16 +302,16 @@ public class ProductOfferQueryHandler(IProductOfferRepository _offerRepo,IEntity
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
 
-        var query = _offerRepo.Query(o => !o.IsDeleted && o.IsActive)
+        var query = CustomerAccess.PublicSupplierOffers(_offerRepo.Query())
             .GroupBy(o => o.SupplierId)
             .Select(g => new SupplierDto
             {
                 Id = g.Key,
                 Slug = g.First().Supplier.Slug,
                 FullName = g.First().Supplier.FullName,
-                Email = g.First().Supplier.Email,
+                Email = "",
                 Image = g.First().Supplier.Image,
-                PhoneNumber = g.First().Supplier.PhoneNumber,
+                PhoneNumber = "",
                 UserDescription = g.First().Supplier.UserDescription
             });
 
@@ -349,16 +350,16 @@ public class ProductOfferQueryHandler(IProductOfferRepository _offerRepo,IEntity
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
 
-        var query = _offerRepo.Query(o => !o.IsDeleted && o.IsActive && o.Product.CategoryId == request.CategoryId)
+        var query = CustomerAccess.PublicSupplierOffers(_offerRepo.Query()).Where(o => o.Product.CategoryId == request.CategoryId)
             .GroupBy(o => o.SupplierId)
             .Select(g => new SupplierDto
             {
                 Id = g.Key,
                 Slug = g.First().Supplier.Slug,
                 FullName = g.First().Supplier.FullName,
-                Email = g.First().Supplier.Email,
+                Email = "",
                 Image = g.First().Supplier.Image,
-                PhoneNumber = g.First().Supplier.PhoneNumber,
+                PhoneNumber = "",
                 UserDescription = g.First().Supplier.UserDescription
             });
 
@@ -394,8 +395,7 @@ public class ProductOfferQueryHandler(IProductOfferRepository _offerRepo,IEntity
     }
     public async Task<ServiceResult<List<IdDto?>>> Handle(GetSuppliersIdsQuery request, CancellationToken cancellationToken)
     {
-        var suppliersIds = await _offerRepo
-  .Query(o => !o.IsDeleted && o.IsActive)
+        var suppliersIds = await CustomerAccess.PublicSupplierOffers(_offerRepo.Query())
   .GroupBy(o => o.SupplierId)
   .Select(g => g.Select(s => new IdDto
   {

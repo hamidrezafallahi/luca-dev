@@ -27,9 +27,9 @@ namespace OnlineShop.Domain.Entities
             string fullAddress,
             int currentUserId)
         {
-            if (string.IsNullOrWhiteSpace(city))
+            if (string.IsNullOrWhiteSpace(name))
                 throw new DomainException("نام گیرنده نمی‌تواند خالی باشد.");
-            if (string.IsNullOrWhiteSpace(city))
+            if (string.IsNullOrWhiteSpace(phoneNumber))
                 throw new DomainException("شماره موبایل نمی‌تواند خالی باشد.");
 
             if (string.IsNullOrWhiteSpace(city))

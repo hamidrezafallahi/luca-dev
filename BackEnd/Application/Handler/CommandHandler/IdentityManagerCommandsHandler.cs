@@ -30,7 +30,7 @@ IRequestHandler<LoginCommand, ServiceResult<LoginDto>>,
 IRequestHandler<RefreshTokenCommand, ServiceResult<LoginDto>>,
 IRequestHandler<ChangeUserPasswordByAdminCommand, ServiceResult<IdDto>>,
 IRequestHandler<ChangeUserPasswordCommand, ServiceResult<IdDto>>,
-IRequestHandler<SetUserRoleCommand, ServiceResult<IdDto>>,
+IRequestHandler<global::SetUserRoleCommand, ServiceResult<IdDto>>,
 IRequestHandler<ActiveUserCommand, ServiceResult<IdDto>>,
 IRequestHandler<DeleteUserCommand, ServiceResult<IdDto>>
 
@@ -110,7 +110,7 @@ IRequestHandler<DeleteUserCommand, ServiceResult<IdDto>>
         var user = await _repo.Query()
             .Include(u => u.Role)
             .FirstOrDefaultAsync(u => u.PhoneNumber == request.EmailOrPhone || u.Email == request.EmailOrPhone, cancellationToken);
-        if (user == null)
+        if (user == null || !user.IsActive || user.IsDeleted)
             return ServiceResult<LoginDto>.Failed("حسابی با این ایمیل یا شماره موبایل پیدا نشد.");
         var result = _passwordHasher.VerifyHashedPassword(user, user.Password, request.Password.Trim());
         if (result == PasswordVerificationResult.Failed)
@@ -161,7 +161,7 @@ IRequestHandler<DeleteUserCommand, ServiceResult<IdDto>>
 
         // ===== پیدا کردن توکن =====
         var existingToken = await _refreshTokenRepo.GetByTokenAsync(request.RefreshToken);
-        if (existingToken == null)
+        if (existingToken == null || existingToken.User == null || !existingToken.User.IsActive || existingToken.User.IsDeleted)
             return ServiceResult<LoginDto>.Failed("نشست کاربری شما منقضی شده است؛ لطفاً دوباره وارد شوید.");
 
         // ===== توکنی که همین الان rotate شده: جایگزینش را برگردان =====
@@ -173,7 +173,7 @@ IRequestHandler<DeleteUserCommand, ServiceResult<IdDto>>
                 && DateTime.UtcNow - revokedAt.Value <= RefreshRotationGracePeriod)
             {
                 var replacement = await _refreshTokenRepo.GetByTokenAsync(existingToken.ReplacedByToken);
-                if (replacement != null && replacement.IsActive())
+                if (replacement != null && replacement.UserId == existingToken.UserId && replacement.IsActive())
                 {
                     return ServiceResult<LoginDto>.Ok(new LoginDto
                     {
@@ -225,83 +225,78 @@ IRequestHandler<DeleteUserCommand, ServiceResult<IdDto>>
     }
     public async Task<ServiceResult<IdDto>> Handle(ChangeUserPasswordCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-
-        var user = await _repo.GetByIdAsync(request.Id);
-        if (user == null)
-            return ServiceResult<IdDto>.Unauthorized("حساب کاربری موردنظر پیدا نشد؛ لطفاً دوباره وارد شوید.");
-        var result = _passwordHasher.VerifyHashedPassword(user, user.Password, request.OldPassword);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        if (request.Id != actor.Id) return AccountDenied();
+        var result = _passwordHasher.VerifyHashedPassword(actor, actor.Password, request.OldPassword);
         if (result == PasswordVerificationResult.Failed)
             return ServiceResult<IdDto>.Failed("رمز عبور فعلی را درست وارد نکردید.");
-        var hashedPassword = _passwordHasher.HashPassword(user, request.NewPassword);
-        user.ChangePassword(hashedPassword, userId.Value);
-
+        actor.ChangePassword(_passwordHasher.HashPassword(actor, request.NewPassword), actor.Id);
+        await RevokeSessionsAsync(actor.Id, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = user.Id });
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = actor.Id });
     }
+
     public async Task<ServiceResult<IdDto>> Handle(ChangeUserPasswordByAdminCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<IdDto>.Unauthorized();
-        var user = await _repo.GetByIdAsync(request.Id);
-        if (user == null)
-            return ServiceResult<IdDto>.Failed("کاربری پیدا نشد");
-        var hashedPassword = _passwordHasher.HashPassword(user, request.NewPassword);
-        user.ChangePassword(hashedPassword, userId.Value);
-
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        if (!CustomerAccess.IsAccountAdmin(actor)) return AccountDenied();
+        var target = await _repo.GetByIdAsync(request.Id);
+        if (target == null || !CustomerAccess.CanManageUser(actor, target)) return AccountDenied();
+        target.ChangePassword(_passwordHasher.HashPassword(target, request.NewPassword), actor.Id);
+        await RevokeSessionsAsync(target.Id, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = user.Id });
-
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = target.Id });
     }
+
     public async Task<ServiceResult<IdDto>> Handle(ActiveUserCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<IdDto>.Unauthorized();
-        var user = await _repo.GetByIdAsync(request.Id);
-        if (user == null)
-            return ServiceResult<IdDto>.Failed("کاربری پیدا نشد");
-
-        user.SetActive(request.IsActive, userId.Value);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        var target = await _repo.GetByIdAsync(request.Id);
+        if (target == null || !CustomerAccess.CanManageUser(actor, target)) return AccountDenied();
+        target.SetActive(request.IsActive, actor.Id);
+        if (!request.IsActive) await RevokeSessionsAsync(target.Id, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = user.Id });
-
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = target.Id });
     }
+
     public async Task<ServiceResult<IdDto>> Handle(DeleteUserCommand request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<IdDto>.Unauthorized();
-        var user = await _repo.GetByIdAsync(request.Id);
-        if (user == null)
-            return ServiceResult<IdDto>.Failed("کاربری پیدا نشد");
-
-        await _uploaderService.DeleteStoredFile(
-            user.Image,
-            UploadPaths.Users(user.Id));
-
-        user.Delete(userId.Value);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        var target = await _repo.GetByIdAsync(request.Id);
+        if (target == null || !CustomerAccess.CanManageUser(actor, target)) return AccountDenied();
+        await _uploaderService.DeleteStoredFile(target.Image, UploadPaths.Users(target.Id));
+        target.Delete(actor.Id);
+        await RevokeSessionsAsync(target.Id, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = user.Id });
-
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = target.Id });
     }
-    public async Task<ServiceResult<IdDto>> Handle(SetUserRoleCommand request, CancellationToken cancellationToken)
+
+    public async Task<ServiceResult<IdDto>> Handle(global::SetUserRoleCommand request, CancellationToken cancellationToken)
     {
-        var user = await _repo.GetByIdAsync(request.UserId);
-        if (user == null)
-            return ServiceResult<IdDto>.Failed("کاربر موردنظر پیدا نشد.");
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _repo);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        if (!CustomerAccess.IsAccountAdmin(actor) || request.RoleId <= actor.RoleId) return AccountDenied();
+        var target = await _repo.GetByIdAsync(request.UserId);
+        if (target == null || !CustomerAccess.CanManageUser(actor, target)) return AccountDenied();
         var role = await _roleRepo.GetByIdAsync(request.RoleId);
-        if (role == null)
-            return ServiceResult<IdDto>.Failed("نقش کاربری موردنظر پیدا نشد.");
-        user.SetRole(role, user.Id);
+        if (role == null || !role.IsActive || role.IsDeleted) return AccountDenied();
+        target.SetRole(role, actor.Id);
+        await RevokeSessionsAsync(target.Id, actor.Id);
         await _repo.SaveChangesAsync(cancellationToken);
-
-        return ServiceResult<IdDto>.Ok(new IdDto { Id = user.Id });
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = target.Id });
     }
-}
 
+    private async Task RevokeSessionsAsync(int userId, int actorId)
+    {
+        var sessions = await _refreshTokenRepo.GetAllAsync(t => t.UserId == userId && !t.IsRevoked);
+        foreach (var session in sessions)
+            session.Revoke(null, actorId);
+    }
+
+    private static ServiceResult<IdDto> AccountDenied() =>
+        ServiceResult<IdDto>.Failed("دسترسی به این حساب مجاز نیست.", ErrorCodes.Forbidden);
+}
