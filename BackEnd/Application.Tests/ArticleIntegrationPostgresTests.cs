@@ -1,15 +1,25 @@
 using Application.Queries;
+using Application.Commands;
 using Application.Capabilities.Catalog;
 using OnlineShop.Infrastructure.Repositories;
 using Application.Capabilities.Content;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Infrastructure.Persistence;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Xunit;
 
@@ -18,6 +28,15 @@ namespace Application.Tests;
 public sealed class ArticleIntegrationPostgresFactAttribute : FactAttribute
 {
     public ArticleIntegrationPostgresFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")))
+            Skip = "T05_CONTENT_TEST_CONNECTION not supplied; disposable PostgreSQL test not run.";
+    }
+}
+
+public sealed class ArticleIntegrationPostgresTheoryAttribute : TheoryAttribute
+{
+    public ArticleIntegrationPostgresTheoryAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")))
             Skip = "T05_CONTENT_TEST_CONNECTION not supplied; disposable PostgreSQL test not run.";
@@ -95,6 +114,26 @@ public sealed class ArticleIntegrationPostgresTests
             [new Claim(ClaimTypes.Role, "Admin")], "legacy"));
         Assert.True((await blogQueries.Handle(new GetBlogByIdQuery { Id = id }, ct)).IsSuccess);
 
+        // The legacy endpoint's ContentEditor/Admin roles must not bypass integration approval.
+        var legacy = new BlogCommandHandler(new BlogRepository(db), null!, http, null!, null!,
+            new ArticleIntegrationStore(db));
+        foreach (var actor in new[] { author, admin })
+        {
+            http.HttpContext!.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, actor.Id.ToString()),
+                 new Claim(ClaimTypes.Role, actor == author ? "ContentEditor" : "Admin")], "legacy"));
+            var denied = await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = true }, ct);
+            Assert.True(denied.IsForbidden);
+            Assert.False((await db.Blogs.SingleAsync(b => b.Id == id)).IsActive);
+        }
+        // Unlinked ordinary blogs keep their existing activation semantics.
+        var ordinary = ArticleValidation.ToBlog(ArticleValidation.NormalizeDraft(
+            ArticleIntegrationTests.Draft("ordinary-" + suffix)), author.Id);
+        db.Blogs.Add(ordinary);
+        await db.SaveChangesAsync();
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = ordinary.Id, IsActive = true }, ct)).IsSuccess);
+        Assert.True(ordinary.IsActive);
+
         var publish = new PublishArticleDraft("studio-a", "publish-1-" + suffix, id, revision);
         Assert.Equal(404, (await handler.Handle(new GetArticleOperation("studio-b", command.Key), ct)).StatusCode);
         Assert.Equal(404, (await handler.Handle(publish with { ClientId = "studio-b" }, ct)).StatusCode);
@@ -139,12 +178,164 @@ public sealed class ArticleIntegrationPostgresTests
         Assert.NotNull(audit.PublishedAt);
 
         // An external human unpublish is reported as changed, not a second successful publication.
-        blog.SetActive(false, admin.Id);
-        await db.SaveChangesAsync();
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = false }, ct)).IsSuccess);
+        Assert.False(blog.IsActive);
+        Assert.True((await legacy.Handle(new ActiveBlogCommand { Id = id, IsActive = true }, ct)).IsForbidden);
         var changed = JsonSerializer.SerializeToElement((await handler.Handle(new GetArticleOperation("studio-a", publish.Key), ct)).Payload);
         Assert.Equal("changed", changed.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, changed.GetProperty("url").ValueKind);
     }
+    [ArticleIntegrationPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delegated_approval_is_bound_to_client_revision_destination_and_one_publication(bool mcp)
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var suffix = Guid.NewGuid().ToString("N");
+        var author = User.Create("Delegated Author", "delegated-" + suffix + "@example.test", "09000000003", "");
+        author.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "ContentEditor"), 0);
+        author.ChangePassword("test-only-not-a-real-password-hash", 0);
+        author.SetSlug("delegated-" + suffix, 0);
+        var admin = User.Create("Delegated Admin", "delegated-admin-" + suffix + "@example.test", "09000000009", "");
+        admin.SetRole(await db.Roles.SingleAsync(r => r.RoleName == "Admin"), 0);
+        admin.ChangePassword("test-only-not-a-real-password-hash", 0);
+        admin.SetSlug("delegated-admin-" + suffix, 0);
+        db.Users.AddRange(author, admin);
+        await db.SaveChangesAsync();
+        using var rsa = RSA.Create(2048);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ContentIntegration:Enabled"] = "true",
+            ["ContentIntegration:PublishEnabled"] = "true",
+            ["ContentIntegration:DelegatedApprovalEnabled"] = "true",
+            ["ContentIntegration:PublicBaseUrl"] = "https://example.test/",
+            ["ServiceIdentity:Issuer"] = "https://api.example.test/api/service-identity/",
+            ["ContentIntegration:Authors:studio-signed"] = author.Id.ToString(),
+            ["ContentIntegration:RequiredDelegatedApprovalClients:studio-signed"] = "true",
+            ["ServiceIdentity:WorkloadMcpClients:studio-signed"] = mcp ? "true" : "false",
+            ["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key",
+            ["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = rsa.ExportSubjectPublicKeyInfoPem()
+        }).Build();
+        var handler = new ArticleCapabilityHandler(new ArticleIntegrationStore(db),
+            new BlogContentQualityService(new BlogRepository(db)), config);
+        var ct = CancellationToken.None;
+        var input = ArticleIntegrationTests.Draft(suffix);
+        var draft = await handler.Handle(new CreateArticleDraft("studio-signed", "draft-" + suffix, input), ct);
+        Assert.Equal(201, draft.StatusCode);
+        db.ChangeTracker.Clear();
+        var receipt = JsonSerializer.SerializeToElement(draft.Payload);
+        var id = int.Parse(receipt.GetProperty("id").GetString()!);
+        var link = await db.ArticleIntegrationLinks.Include(x => x.Blog).SingleAsync(x => x.BlogId == id);
+        var rev = new ArticleRevisionInput(input.Revision, input.ContentHash, link.SnapshotHash, input.IntentId, "studio-signed");
+        var key = "publish-" + suffix;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var approval = new SignedArticleApproval("test-key", "approval-" + suffix, "owner-1", 1,
+            receipt.GetProperty("draft_version").GetString(), now, now + 90, null);
+        var expectedAudience = mcp ? "https://api.example.test/mcp/service" : "https://api.example.test";
+        SignedArticleApproval Sign(SignedArticleApproval a, string? audience = null, string? operation = null) =>
+            a with { Signature = Convert.ToBase64String(rsa.SignData(
+                ArticleApprovalAuthority.Message(audience ?? expectedAudience, link, operation ?? key, a,
+                    "https://example.test/fa/blog/" + link.Blog.Slug), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) };
+        var command = new PublishArticleDraft("studio-signed", key, id, rev);
+        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
+        foreach (var bad in new[] { Sign(approval, "https://other.example.test"), Sign(approval, mcp ? "https://api.example.test" : "https://api.example.test/mcp/service"), Sign(approval, operation: "publish-other"),
+            Sign(approval) with { ApproverId = "other" }, Sign(approval with { IssuedAt = now - 121, ExpiresAt = now - 1 }),
+            Sign(approval with { DraftVersion = "1" }), Sign(approval with { KeyId = "unknown" }) })
+            Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = bad } }, ct)).StatusCode);
+        var signed = Sign(approval);
+        if (mcp)
+        {
+            // Same API resource, key, slug, approval and operation; only public
+            // origin drifts. Deny before consuming approval or activating Blog.
+            config["ContentIntegration:PublicBaseUrl"] = "https://other.example.test/";
+            try
+            {
+                Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+                Assert.False(link.Blog.IsActive);
+                Assert.Null(link.PublishKey);
+                Assert.Null(link.ExternalApprovalId);
+            }
+            finally { config["ContentIntegration:PublicBaseUrl"] = "https://example.test/"; }
+        }
+        // Removing the key during revocation must not enable human-approval fallback.
+        // Rebuild without the entire subtree: assigning null to existing in-memory
+        // keys can leave child keys discoverable by GetSection().Exists().
+        var revokedConfig = new ConfigurationBuilder().AddInMemoryCollection(config.AsEnumerable()
+            .Where(x => !x.Key.StartsWith("ContentIntegration:ApprovalAuthorities", StringComparison.OrdinalIgnoreCase)))
+            .Build();
+        Assert.False(revokedConfig.GetSection("ContentIntegration:ApprovalAuthorities:studio-signed").Exists());
+        Assert.True(ArticleApprovalAuthority.IsConfigured(revokedConfig, "studio-signed"));
+        Assert.Null(ArticleApprovalAuthority.KeyId(revokedConfig, "studio-signed"));
+        var revokedHandler = new ArticleCapabilityHandler(new ArticleIntegrationStore(db),
+            new BlogContentQualityService(new BlogRepository(db)), revokedConfig);
+        Assert.Equal(403, (await revokedHandler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
+        Assert.Equal(403, (await revokedHandler.Handle(command, ct)).StatusCode);
+        Assert.Equal(403, (await revokedHandler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        config["ContentIntegration:DelegatedApprovalEnabled"] = "false";
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        config["ContentIntegration:DelegatedApprovalEnabled"] = "true";
+
+        // Rotate key ID and actual RSA material before consuming the old approval.
+        // The old assertion is still within its lifetime but must fail closed.
+        using var replacementRsa = RSA.Create(2048);
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key-rotated";
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = replacementRsa.ExportSubjectPublicKeyInfoPem();
+        Assert.Equal("test-key-rotated", ArticleApprovalAuthority.KeyId(config, "studio-signed"));
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
+
+        var rotatedNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var replacementApproval = approval with
+        {
+            KeyId = "test-key-rotated", ApprovalId = "approval-rotated-" + suffix,
+            IssuedAt = rotatedNow, ExpiresAt = rotatedNow + 90
+        };
+        // Relabeling or even signing a fresh message with the old private key cannot
+        // make it valid under the replacement public key.
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with
+            { Approval = Sign(replacementApproval) } }, ct)).StatusCode);
+        Assert.False(link.Blog.IsActive);
+        Assert.Null(link.PublishKey);
+        Assert.Null(link.ExternalApprovalId);
+        var persistedBefore = await db.ArticleIntegrationLinks.AsNoTracking().Include(x => x.Blog)
+            .SingleAsync(x => x.BlogId == id, ct);
+        Assert.False(persistedBefore.Blog.IsActive);
+        Assert.Null(persistedBefore.PublishKey);
+        Assert.Null(persistedBefore.ExternalApprovalId);
+
+        var replacementSigned = replacementApproval with
+        {
+            Signature = Convert.ToBase64String(replacementRsa.SignData(
+                ArticleApprovalAuthority.Message(expectedAudience, link, key, replacementApproval,
+                    "https://example.test/fa/blog/" + link.Blog.Slug),
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+        };
+        Assert.Equal(200, (await handler.Handle(command with { Input = rev with { Approval = replacementSigned } }, ct)).StatusCode);
+        Assert.True(link.Blog.IsActive);
+        Assert.Null(link.ApprovedBy);
+        Assert.Equal(replacementApproval.ApprovalId, link.ExternalApprovalId);
+        Assert.Equal(replacementApproval.ApproverId, link.ExternalApproverId);
+        Assert.Equal("test-key-rotated", link.ApprovalKeyId);
+        Assert.NotNull(link.ApprovalSignatureHash);
+        // A previously committed receipt is not a new authorization. Revoking the
+        // signing authority must preserve reconciliation, not enable another write.
+        Assert.Equal(200, (await revokedHandler.Handle(command, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(command with { Key = "publish-other-" + suffix, Input = rev with { Approval = signed } }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(command with { Key = "publish-other-" + suffix, Input = rev with { Approval = replacementSigned } }, ct)).StatusCode);
+        var persistedAfter = await db.ArticleIntegrationLinks.AsNoTracking().Include(x => x.Blog)
+            .SingleAsync(x => x.BlogId == id, ct);
+        Assert.True(persistedAfter.Blog.IsActive);
+        Assert.Equal(key, persistedAfter.PublishKey);
+        Assert.Equal(replacementApproval.ApprovalId, persistedAfter.ExternalApprovalId);
+        Assert.Equal("test-key-rotated", persistedAfter.ApprovalKeyId);
+    }
+
     [ArticleIntegrationPostgresFact]
     public async Task Public_catalog_capability_filters_hidden_entities_and_bounds_results()
     {
@@ -185,6 +376,446 @@ public sealed class ArticleIntegrationPostgresTests
         var limited = await handler.Handle(new SearchPublicProducts(term, 1), CancellationToken.None);
         Assert.Single(limited.Products);
         Assert.False((await handler.Handle(new SearchPublicProducts(term, 21), CancellationToken.None)).Ok);
+    }
+
+
+    [ArticleIntegrationPostgresFact]
+    public async Task Public_discovery_queries_use_only_visible_rows_and_bounded_projections()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var ct = CancellationToken.None;
+        var suffix = Guid.NewGuid().ToString("N");
+        var term = "discovery-" + suffix;
+        var role = await db.Roles.SingleAsync(r => r.RoleName == "Customer", ct);
+        var supplier = User.Create("public-discovery-fixture", term + "@example.test", "09000000008", "");
+        supplier.SetRole(role, 0);
+        supplier.SetSlug(term, 0);
+        supplier.ChangePassword("fixture-only-password-hash", 0);
+        var disabledSupplier = User.Create("hidden-supplier-fixture", term + "-hidden@example.test", "09000000008", "");
+        disabledSupplier.SetRole(role, 0);
+        disabledSupplier.SetSlug(term + "-hidden", 0);
+        disabledSupplier.ChangePassword("fixture-only-password-hash", 0);
+        disabledSupplier.SetActive(false, 0);
+        var category = Category.Create(term, "", term, "", false, true, null, 0, term);
+        var hiddenCategory = Category.Create(term + "-hidden", "", term + "-hidden", "", false, true, null, 0, term + "-hidden");
+        hiddenCategory.SetActive(false, 0);
+        var brand = Brand.Create(term, "", 0, term);
+        var hiddenBrand = Brand.Create(term + "-hidden", "", 0, term + "-hidden");
+        hiddenBrand.Delete(0);
+        db.Users.AddRange(supplier, disabledSupplier);
+        db.Categories.AddRange(category, hiddenCategory);
+        db.Brands.AddRange(brand, hiddenBrand);
+        await db.SaveChangesAsync(ct);
+        Product Make(string part, int categoryId, int brandId) =>
+            Product.Create(term + part, "description", categoryId, brandId, 0, term + part);
+        var visible = Make("-visible", category.Id, brand.Id);
+        var second = Make("-second", category.Id, brand.Id);
+        var inactive = Make("-inactive", category.Id, brand.Id);
+        inactive.SetActive(false, 0);
+        var categoryHidden = Make("-category", hiddenCategory.Id, brand.Id);
+        var brandHidden = Make("-brand", category.Id, hiddenBrand.Id);
+        db.Products.AddRange(visible, second, inactive, categoryHidden, brandHidden);
+        await db.SaveChangesAsync(ct);
+        var spec = global::Domain.Entities.ProductSpecification.Create(visible.Id, "magnification", "3.5x");
+        spec.SetActive(true, 0);
+        var hiddenSpec = global::Domain.Entities.ProductSpecification.Create(visible.Id, "PRIVATE-SPEC", "hidden");
+        hiddenSpec.SetActive(false, 0);
+        var image = ProductImage.Create(visible.Id, "/uploads/products/sample.webp", true, 0, "/private/original.webp");
+        var hiddenImage = ProductImage.Create(visible.Id, "/uploads/products/hidden.webp", false, 0);
+        hiddenImage.Delete(0);
+        db.Set<global::Domain.Entities.ProductSpecification>().AddRange(spec, hiddenSpec);
+        db.Set<ProductImage>().AddRange(image, hiddenImage);
+        var offer = ProductOffers.Create(visible.Id, supplier.Id, 100m, 4, supplier.Id, "magnification", "3.5x");
+        var outOfStock = ProductOffers.Create(visible.Id, supplier.Id, 200m, 0, supplier.Id, "magnification", "4x");
+        var disabledOffer = ProductOffers.Create(visible.Id, supplier.Id, 1m, 99, supplier.Id, "magnification", "5x");
+        disabledOffer.SetActive(false, 0);
+        var privateOffer = ProductOffers.Create(visible.Id, disabledSupplier.Id, 1m, 99, supplier.Id, "magnification", "6x");
+        var hiddenProductOffer = ProductOffers.Create(inactive.Id, supplier.Id, 1m, 99, supplier.Id);
+        db.ProductOffers.AddRange(offer, outOfStock, disabledOffer, privateOffer, hiddenProductOffer);
+        var now = DateTime.UtcNow;
+        var activeDiscount = Discount.Create(term, 20m, false, now.AddMinutes(-10), now.AddHours(1), 1, supplier.Id);
+        var disabledDiscount = Discount.Create(term + "-disabled", 99m, false, now.AddMinutes(-10), now.AddHours(1), 100, supplier.Id);
+        disabledDiscount.SetActive(false, supplier.Id);
+        var expiredDiscount = Discount.Create(term + "-expired", 90m, false, now.AddDays(-2), now.AddDays(-1), 200, supplier.Id);
+        db.Discounts.AddRange(activeDiscount, disabledDiscount, expiredDiscount);
+        Blog Article(string part, bool published) {
+            var blog = Blog.Create(term + part, "intro", new string('a', 8500), "conclusion", "excerpt", "", "",
+                term + part, "intro", "body", "conclusion", "excerpt", "", "", term + part, "", supplier.Id, supplier.Id);
+            blog.SetActive(published, supplier.Id);
+            return blog;
+        }
+        var article = Article("-public", true);
+        var draft = Article("-draft", false);
+        var removed = Article("-deleted", true);
+        removed.Delete(supplier.Id);
+        db.Set<Blog>().AddRange(article, draft, removed);
+        var publicSeo = SeoSetting.Create("products/" + visible.Slug, "exact", "PUBLIC-TITLE", "PUBLIC-TITLE", "public", "public", null, null, null, null, true, true, 100, "PRIVATE-SEO-NOTES", supplier.Id);
+        var privateSeo = SeoSetting.Create("products/" + inactive.Slug, "exact", "PRIVATE-TITLE", null, null, null, null, null, null, null, true, true, 100, null, supplier.Id);
+        db.Set<SeoSetting>().AddRange(publicSeo, privateSeo);
+        await db.SaveChangesAsync(ct);
+        db.Set<global::Domain.Entities.ProductOfferDiscount>().AddRange(
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, activeDiscount.Id, supplier.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, disabledDiscount.Id, supplier.Id),
+            global::Domain.Entities.ProductOfferDiscount.Create(offer.Id, expiredDiscount.Id, supplier.Id));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+
+        var products = new ProductRepository(db);
+        var productHandler = new PublicProductDiscoveryHandler(products, new ProductOfferRepository(db));
+        var details = await productHandler.Handle(new GetPublicProduct(visible.Id), ct);
+        Assert.True(details.Ok);
+        Assert.Equal("/uploads/products/sample.webp", details.Item!.MainImage);
+        Assert.DoesNotContain("private/original", JsonSerializer.Serialize(details));
+        foreach (var id in new[] { inactive.Id, categoryHidden.Id, brandHidden.Id, int.MaxValue })
+            Assert.Equal("not_found", (await productHandler.Handle(new GetPublicProduct(id), ct)).Error);
+        Assert.True((await productHandler.Handle(new ComparePublicProducts([visible.Id, second.Id]), ct)).Ok);
+        Assert.False((await productHandler.Handle(new ComparePublicProducts([visible.Id, inactive.Id]), ct)).Ok);
+        Assert.False((await productHandler.Handle(new ComparePublicProducts([visible.Id, visible.Id]), ct)).Ok);
+        var specs = await productHandler.Handle(new GetPublicSpecifications(visible.Id), ct);
+        Assert.Equal(spec.Id, Assert.Single(specs.Items).Id);
+        Assert.False((await productHandler.Handle(new GetPublicSpecifications(inactive.Id), ct)).Ok);
+        var availability = await productHandler.Handle(new GetPublicAvailability(visible.Id, 0, 1), ct);
+        Assert.True(availability.Ok);
+        Assert.Equal(offer.Id, Assert.Single(availability.Items).Id);
+        Assert.Equal(80m, availability.Items[0].PublicUnitPrice);
+        Assert.True(availability.Items[0].InStock);
+        Assert.Equal(offer.Id, availability.NextAfterId);
+        var page2 = await productHandler.Handle(new GetPublicAvailability(visible.Id, availability.NextAfterId!.Value, 1), ct);
+        Assert.Equal(outOfStock.Id, Assert.Single(page2.Items).Id);
+        Assert.False(page2.Items[0].InStock);
+        Assert.Null(page2.NextAfterId);
+        Assert.DoesNotContain(supplier.Email, JsonSerializer.Serialize(availability));
+        Assert.False((await productHandler.Handle(new GetPublicAvailability(inactive.Id), ct)).Ok);
+        var publicOffers = await productHandler.Handle(new ListPublicOffers(offer.Id - 1, 20), ct);
+        Assert.Contains(publicOffers.Items, x => x.Id == offer.Id);
+        Assert.DoesNotContain(publicOffers.Items, x => x.Id == disabledOffer.Id || x.Id == privateOffer.Id || x.Id == hiddenProductOffer.Id);
+        var taxonomy = new PublicTaxonomyHandler(new CategoryRepository(db), new BrandRepository(db));
+        var categories = await taxonomy.Handle(new ListPublicCategories(category.Id - 1, 20), ct);
+        Assert.Contains(categories.Items, x => x.Id == category.Id);
+        Assert.DoesNotContain(categories.Items, x => x.Id == hiddenCategory.Id);
+        var brands = await taxonomy.Handle(new ListPublicBrands(brand.Id - 1, 20), ct);
+        Assert.Contains(brands.Items, x => x.Id == brand.Id);
+        Assert.DoesNotContain(brands.Items, x => x.Id == hiddenBrand.Id);
+        var articleHandler = new PublicArticleDiscoveryHandler(new BlogRepository(db));
+        var found = await articleHandler.Handle(new SearchPublicArticles(term), ct);
+        Assert.Equal(article.Id, Assert.Single(found.Items).Id);
+        Assert.Equal("not_found", (await articleHandler.Handle(new GetPublicArticle(draft.Id), ct)).Error);
+        Assert.Equal("not_found", (await articleHandler.Handle(new GetPublicArticle(removed.Id), ct)).Error);
+        var firstPart = await articleHandler.Handle(new GetPublicArticle(article.Id), ct);
+        Assert.Equal(8000, firstPart.Item!.Content.Length);
+        Assert.Equal(8000, firstPart.Item.NextOffset);
+        var next = await articleHandler.Handle(new GetPublicArticle(article.Id, "fa", 8000), ct);
+        Assert.NotEmpty(next.Item!.Content);
+        Assert.Null(next.Item.NextOffset);
+        Assert.False((await articleHandler.Handle(new GetPublicArticle(article.Id, "fr"), ct)).Ok);
+        var seo = new PublicMetadataHandler(new SeoSettingRepository(db), products, new CategoryRepository(db), new BrandRepository(db), new BlogRepository(db));
+        var metadata = await seo.Handle(new GetPublicMetadata("products/" + visible.Slug), ct);
+        Assert.Equal("PUBLIC-TITLE", metadata.Item!.Title);
+        Assert.DoesNotContain("PRIVATE-SEO-NOTES", JsonSerializer.Serialize(metadata));
+        Assert.False((await seo.Handle(new GetPublicMetadata("products/" + inactive.Slug), ct)).Ok);
+        Assert.False((await seo.Handle(new GetPublicMetadata("admin/users"), ct)).Ok);
+        Assert.False((await seo.Handle(new GetPublicMetadata("https://example.test/"), ct)).Ok);
+        var publicFaq = Faq.Create(term, "public-answer", 1, supplier.Id);
+        var hiddenFaq = Faq.Create(term + "-hidden", "private-answer", 2, supplier.Id);
+        hiddenFaq.SetActive(false, supplier.Id);
+        var publicShipping = ShippingMethod.Create(term, "public-shipping", 1, 10m, false, supplier.Id);
+        var hiddenShipping = ShippingMethod.Create(term + "-hidden", "private-shipping", 1, 10m, false, supplier.Id);
+        hiddenShipping.SetActive(false, supplier.Id);
+        var publicSection = AboutSection.Create(term, 1, new AboutSectionText(null, null, "public-fa", "public-en", "body-fa", "body-en", null, null, null), supplier.Id);
+        var hiddenSection = AboutSection.Create(term + "-hidden", 2, new AboutSectionText(null, null, "private-fa", "private-en", "private-body", "private-body", null, null, null), supplier.Id);
+        hiddenSection.SetActive(false, supplier.Id);
+        db.Set<Faq>().AddRange(publicFaq, hiddenFaq);
+        db.Set<ShippingMethod>().AddRange(publicShipping, hiddenShipping);
+        db.Set<AboutSection>().AddRange(publicSection, hiddenSection);
+        await db.SaveChangesAsync(ct);
+        var store = new PublicStoreDiscoveryHandler(new Infrastructure.Repository.ShippingMethodRepository(db), new FaqRepository(db), new AboutSectionRepository(db));
+        var faqs = await store.Handle(new ListPublicFaq(publicFaq.Id - 1, 20), ct);
+        Assert.Contains(faqs.Items, f => f.Id == publicFaq.Id);
+        Assert.DoesNotContain(faqs.Items, f => f.Id == hiddenFaq.Id);
+        var shipping = await store.Handle(new ListPublicShipping(publicShipping.Id - 1, 20), ct);
+        Assert.Contains(shipping.Items, f => f.Id == publicShipping.Id && f.StoredPrice == 10m);
+        Assert.DoesNotContain(shipping.Items, f => f.Id == hiddenShipping.Id);
+        var sections = await store.Handle(new GetPublicStoreInfo("en", publicSection.Id - 1, 5), ct);
+        Assert.Contains(sections.Items, f => f.Id == publicSection.Id && f.Title == "public-en");
+        Assert.DoesNotContain(sections.Items, f => f.Id == hiddenSection.Id);
+        Assert.False((await store.Handle(new GetPublicStoreInfo("fa", 0, 6), ct)).Ok);
+    }
+
+    [ArticleIntegrationPostgresFact]
+    public async Task Private_account_operations_enforce_persisted_identity_and_address_ownership()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var ct = CancellationToken.None;
+        var suffix = Guid.NewGuid().ToString("N");
+        var customerRole = await db.Roles.SingleAsync(r => r.RoleName == "Customer");
+        var adminRole = await db.Roles.SingleAsync(r => r.RoleName == "Admin");
+        var superRole = await db.Roles.SingleAsync(r => r.RoleName == "SuperAdmin");
+        var hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<User>();
+        User Make(string label, Role role)
+        {
+            var user = User.Create(label, label + "-" + suffix + "@example.test", "09000000008", "");
+            user.SetRole(role, 0);
+            user.SetSlug(label + "-" + suffix, 0);
+            user.ChangePassword(hasher.HashPassword(user, "test-password"), 0);
+            return user;
+        }
+        var owner = Make("owner", customerRole);
+        var other = Make("other", customerRole);
+        var admin = Make("admin", adminRole);
+        var disabled = Make("disabled", customerRole);
+        var superior = Make("superior", superRole);
+        disabled.SetActive(false, 0);
+        db.Users.AddRange(owner, other, admin, disabled, superior);
+        await db.SaveChangesAsync(ct);
+
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        void SignIn(User? user, string claimedRole = "Customer") =>
+            accessor.HttpContext!.User = user == null ? new ClaimsPrincipal(new ClaimsIdentity()) :
+                new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Role, claimedRole)], "test"));
+
+        var users = new UserRepository(db);
+        var addresses = new UserAddressRepository(db);
+        var offers = new ProductOfferRepository(db);
+        var queries = new Application.Handler.QueryHandler.UserQueryHandler(users, null!, addresses,
+            new RateRepository(db), accessor, offers);
+        var commands = new Application.Handler.CommandHandler.UserCommandsHandler(users, offers, null!, addresses, accessor);
+        var identity = new UserCommandHandler(users, null!, hasher, null!, new RefreshTokenRepository(db),
+            new Infrastructure.Repository.RoleRepository(db), accessor);
+
+        AddUserAddressCommand NewAddress(int? target = null) => new()
+        {
+            UserId = target, Name = "Recipient", PhoneNumber = "09000000008",
+            City = "City", State = "State", PostalCode = "1234567890", FullAddress = "Test address"
+        };
+        var ownAddress = UserAddress.Create(owner.Id, "Original", "09000000008", "City", "State", "1234567890", "Private address", owner.Id);
+        ownAddress.SetDefault(true, owner.Id);
+        var otherAddress = UserAddress.Create(other.Id, "Other", "09000000008", "City", "State", "1234567890", "Other private address", other.Id);
+        db.Addresses.AddRange(ownAddress, otherAddress);
+        await db.SaveChangesAsync(ct);
+        var ownId = ownAddress.Id;
+        var otherId = otherAddress.Id;
+
+        SignIn(null);
+        Assert.True((await queries.Handle(new GetAddressesQuery(), ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUserAddressByIdQuery { Id = ownId }, ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUserAddressByUserIdQuery { UserId = owner.Id }, ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUserAddressByUserQuery(), ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetDefaultUserAddressByUserIdQuery(), ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(NewAddress(), ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(new UpdateUserAddressCommand { Id = ownId }, ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(new DeleteUserAddressCommand { Id = ownId }, ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(new ActiveUserAddressCommand { Id = ownId }, ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(new SetDefaultUserAddressCommand { Id = ownId }, ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUsersQuery(), ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUsers4selectOptionQuery(), ct)).IsUnauthorized);
+        Assert.Null((await queries.Handle(new GetUserByIdQuery { IdOrSlug = owner.Slug }, ct)).Data);
+        Assert.DoesNotContain((await queries.Handle(new GetAllUsersSlugsQuery(), ct)).Data, x => x.Id == owner.Id);
+
+        SignIn(owner, "Admin"); // a stale/spoofed claim never grants staff authority.
+        Assert.True((await queries.Handle(new GetAddressesQuery(), ct)).IsForbidden);
+        Assert.True((await queries.Handle(new GetUsersQuery(), ct)).IsForbidden);
+        Assert.True((await queries.Handle(new GetUsers4selectOptionQuery(), ct)).IsForbidden);
+        Assert.Null((await queries.Handle(new GetUserByIdQuery { IdOrSlug = other.Id.ToString() }, ct)).Data);
+        Assert.Equal(owner.Email, (await queries.Handle(new GetUserByIdQuery { IdOrSlug = owner.Id.ToString() }, ct)).Data.Email);
+        Assert.Equal(owner.Id, (await queries.Handle(new GetUserAddressByIdQuery { Id = ownId }, ct)).Data.UserId);
+        Assert.Equal(ownId, Assert.Single((await queries.Handle(new GetUserAddressByUserQuery(), ct)).Data).Id);
+        Assert.Equal(ownId, (await queries.Handle(new GetDefaultUserAddressByUserIdQuery(), ct)).Data.Id);
+        Assert.True((await queries.Handle(new GetUserAddressByIdQuery { Id = otherId }, ct)).IsForbidden);
+        Assert.True((await queries.Handle(new GetUserAddressByUserIdQuery { UserId = other.Id }, ct)).IsForbidden);
+        Assert.True((await commands.Handle(NewAddress(other.Id), ct)).IsForbidden);
+        Assert.True((await commands.Handle(new UpdateUserAddressCommand { Id = otherId, Name = "Changed" }, ct)).IsForbidden);
+        Assert.True((await commands.Handle(new UpdateUserAddressCommand { Id = ownId, UserId = other.Id }, ct)).IsForbidden);
+        Assert.True((await commands.Handle(new DeleteUserAddressCommand { Id = otherId }, ct)).IsForbidden);
+        Assert.True((await commands.Handle(new ActiveUserAddressCommand { Id = otherId, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await commands.Handle(new SetDefaultUserAddressCommand { Id = otherId }, ct)).IsForbidden);
+        Assert.True(ownAddress.IsDefault);
+        Assert.True(otherAddress.IsActive);
+        Assert.False(otherAddress.IsDeleted);
+        Assert.Equal("Other", otherAddress.Name);
+        Assert.True((await commands.Handle(new UpdateUserProfileCommand { UserId = other.Id, FullName = "Changed" }, ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ChangeUserPasswordCommand(other.Id, "test-password", "new-password"), ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ChangeUserPasswordByAdminCommand(other.Id, "new-password"), ct)).IsForbidden);
+        Assert.True((await identity.Handle(new global::SetUserRoleCommand { UserId = owner.Id, RoleId = adminRole.Id }, ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ActiveUserCommand { Id = other.Id, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.DeleteUserCommand { Id = other.Id }, ct)).IsForbidden);
+
+        Assert.True((await commands.Handle(new UpdateUserProfileCommand { UserId = owner.Id, FullName = "Updated owner" }, ct)).IsSuccess);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ChangeUserPasswordCommand(owner.Id, "test-password", "new-password"), ct)).IsSuccess);
+        var created = await commands.Handle(NewAddress(), ct);
+        Assert.True(created.IsSuccess);
+        var newId = created.Data.Id!.Value;
+        Assert.Equal(owner.Id, (await queries.Handle(new GetUserAddressByIdQuery { Id = newId }, ct)).Data.UserId);
+        Assert.True((await commands.Handle(new UpdateUserAddressCommand { Id = newId, Name = "Updated recipient" }, ct)).IsSuccess);
+        Assert.True((await commands.Handle(new SetDefaultUserAddressCommand { Id = newId }, ct)).IsSuccess);
+        Assert.False(ownAddress.IsDefault);
+        Assert.True((await commands.Handle(new ActiveUserAddressCommand { Id = newId, IsActive = false }, ct)).IsSuccess);
+        Assert.True((await commands.Handle(new SetDefaultUserAddressCommand { Id = newId }, ct)).IsForbidden);
+        Assert.Null((await queries.Handle(new GetDefaultUserAddressByUserIdQuery(), ct)).Data);
+        Assert.True((await commands.Handle(new ActiveUserAddressCommand { Id = newId, IsActive = true }, ct)).IsSuccess);
+        Assert.True((await commands.Handle(new DeleteUserAddressCommand { Id = newId }, ct)).IsSuccess);
+
+        var disabledSession = RefreshToken.Create("disabled-" + suffix, "fixture", DateTime.UtcNow.AddMinutes(10),
+            DateTime.UtcNow.AddDays(1), disabled.Id, "127.0.0.1", "fixture", disabled.Id);
+        db.RefreshTokens.Add(disabledSession);
+        await db.SaveChangesAsync(ct);
+        SignIn(disabled, "Admin");
+        Assert.True((await queries.Handle(new GetUserAddressByUserQuery(), ct)).IsUnauthorized);
+        Assert.True((await queries.Handle(new GetUserByIdQuery { IdOrSlug = disabled.Slug }, ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(NewAddress(), ct)).IsUnauthorized);
+        Assert.True((await commands.Handle(new UpdateUserProfileCommand { UserId = disabled.Id, FullName = "Changed" }, ct)).IsUnauthorized);
+        Assert.False((await identity.Handle(new Application.Commands.IdentityManagerCommands.LoginCommand { EmailOrPhone = disabled.Email, Password = "test-password" }, ct)).IsSuccess);
+
+        Assert.False((await identity.Handle(new Application.Commands.IdentityManagerCommands.RefreshTokenCommand
+            { RefreshToken = disabledSession.Token }, ct)).IsSuccess);
+
+        SignIn(admin, "Admin");
+        var staffList = await queries.Handle(new GetUsersQuery { Q = "owner" }, ct);
+        Assert.True(staffList.IsSuccess);
+        Assert.Contains(staffList.Data.Records, u => u.Id == owner.Id && u.Email == owner.Email);
+        Assert.True((await queries.Handle(new GetAddressesQuery { Q = "Private address" }, ct)).IsSuccess);
+        Assert.Equal(other.Id, (await queries.Handle(new GetUserAddressByIdQuery { Id = otherId }, ct)).Data.UserId);
+        Assert.True((await queries.Handle(new GetUserAddressByUserIdQuery { UserId = other.Id }, ct)).IsSuccess);
+        Assert.Equal(other.Email, (await queries.Handle(new GetUserByIdQuery { IdOrSlug = other.Slug }, ct)).Data.Email);
+        Assert.Null((await queries.Handle(new GetUserByIdQuery { IdOrSlug = superior.Slug }, ct)).Data);
+        Assert.True((await commands.Handle(new UpdateUserAddressCommand { Id = otherId, UserId = other.Id, Name = "Admin correction" }, ct)).IsSuccess);
+        Assert.True((await commands.Handle(NewAddress(other.Id), ct)).IsSuccess);
+        Assert.True((await commands.Handle(new SetDefaultUserAddressCommand { Id = otherId }, ct)).IsForbidden);
+        var otherSession = RefreshToken.Create("other-" + suffix, "fixture", DateTime.UtcNow.AddMinutes(10),
+            DateTime.UtcNow.AddDays(1), other.Id, "127.0.0.1", "fixture", other.Id);
+        db.RefreshTokens.Add(otherSession);
+        await db.SaveChangesAsync(ct);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ChangeUserPasswordByAdminCommand(other.Id, "reset-password"), ct)).IsSuccess);
+        Assert.True(otherSession.IsRevoked);
+        Assert.Null(otherSession.ReplacedByToken);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ChangeUserPasswordByAdminCommand(superior.Id, "reset-password"), ct)).IsForbidden);
+        Assert.True((await identity.Handle(new global::SetUserRoleCommand { UserId = other.Id, RoleId = superRole.Id }, ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.ActiveUserCommand { Id = superior.Id, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await identity.Handle(new Application.Commands.IdentityManagerCommands.DeleteUserCommand { Id = superior.Id }, ct)).IsForbidden);
+        Assert.Equal(admin.Id, otherAddress.UpdatedBy);
+
+        // A public supplier remains discoverable without exposing its account credentials/contact fields.
+        var category = Category.Create("account-" + suffix, "", "account-" + suffix, "", false, true, null, 0, "account-" + suffix);
+        var brand = Brand.Create("account-" + suffix, "", 0, "account-" + suffix);
+        db.Categories.Add(category);
+        db.Brands.Add(brand);
+        await db.SaveChangesAsync(ct);
+        var product = Product.Create("account-" + suffix, "", category.Id, brand.Id, 0, "account-" + suffix);
+        db.Products.Add(product);
+        await db.SaveChangesAsync(ct);
+        var offer = ProductOffers.Create(product.Id, other.Id, 100m, 1, admin.Id);
+        db.ProductOffers.Add(offer);
+        await db.SaveChangesAsync(ct);
+        SignIn(null);
+        var supplier = (await queries.Handle(new GetUserByIdQuery { IdOrSlug = other.Slug }, ct)).Data;
+        Assert.NotNull(supplier);
+        Assert.Equal(other.Id, supplier.Id);
+        Assert.Equal("", supplier.Email);
+        Assert.Equal("", supplier.PhoneNumber);
+        Assert.Contains((await queries.Handle(new GetAllUsersSlugsQuery(), ct)).Data, x => x.Id == other.Id);
+        var supplierList = await new ProductOfferQueryHandler(offers, null!).Handle(
+            new GetSuppliersByCategoryIdQuery { CategoryId = category.Id }, ct);
+        var publicRow = Assert.Single(supplierList.Data.Records);
+        Assert.Equal(other.Id, publicRow.Id);
+        Assert.Equal("", publicRow.Email);
+        Assert.Equal("", publicRow.PhoneNumber);
+        Assert.DoesNotContain((await queries.Handle(new GetAllUsersSlugsQuery(), ct)).Data, x => x.Id == owner.Id);
+        db.ChangeTracker.Clear();
+        var persisted = await db.Addresses.AsNoTracking().SingleAsync(a => a.Id == otherId, ct);
+        Assert.Equal(other.Id, persisted.UserId);
+        Assert.Equal("Admin correction", persisted.Name);
+        Assert.True(persisted.IsActive);
+        Assert.False(persisted.IsDeleted);
+        Assert.True((await db.Addresses.AsNoTracking().SingleAsync(a => a.Id == newId, ct)).IsDeleted);
+    }
+
+
+
+    [Fact]
+    public async Task Private_account_http_routes_reject_anonymous_and_customer_admin_calls()
+    {
+        const string key = "account-authorization-test-signing-key-long-enough-for-hmac-sha-512!!";
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().AddApplicationPart(typeof(global::AddressController).Assembly);
+        builder.Services.AddAuthentication("Bearer").AddJwtBearer(options =>
+        {
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true, ValidateAudience = true, ValidateLifetime = true,
+                ValidateIssuerSigningKey = true, ClockSkew = TimeSpan.Zero,
+                ValidIssuer = "account-test", ValidAudience = "account-test",
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key))
+            };
+        });
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        using var http = app.GetTestClient();
+        // No mediator is registered: every denied route must be stopped before action dispatch.
+        var routes = new (HttpMethod Method, string Path)[]
+        {
+            (HttpMethod.Get, "/api/address"),
+            (HttpMethod.Get, "/api/address/1"),
+            (HttpMethod.Get, "/api/address/ByUserId/1"),
+            (HttpMethod.Get, "/api/address/ByUser"),
+            (HttpMethod.Get, "/api/address/default"),
+            (HttpMethod.Post, "/api/address"),
+            (HttpMethod.Put, "/api/address"),
+            (HttpMethod.Put, "/api/address/active"),
+            (HttpMethod.Put, "/api/address/set-default"),
+            (HttpMethod.Delete, "/api/address/1"),
+            (HttpMethod.Get, "/api/users"),
+            (HttpMethod.Get, "/api/users/selectOption"),
+            (HttpMethod.Put, "/api/users/profile"),
+            (HttpMethod.Put, "/api/users/active"),
+            (HttpMethod.Delete, "/api/users/1"),
+            (HttpMethod.Put, "/api/identity/changepassword"),
+            (HttpMethod.Put, "/api/identity/changepasswordbyadmin"),
+            (HttpMethod.Put, "/api/identity/role"),
+            (HttpMethod.Put, "/api/identity/active"),
+            (HttpMethod.Delete, "/api/identity/1")
+        };
+        foreach (var route in routes)
+        {
+            using var request = new HttpRequestMessage(route.Method, route.Path);
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Jwt:Key"] = key, ["Jwt:Issuer"] = "account-test", ["Jwt:Audience"] = "account-test"
+        }).Build();
+        var token = new JwtService(config).GenerateToken(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "7"),
+            new Claim(ClaimTypes.Name, "Fixture"),
+            new Claim(ClaimTypes.Email, "fixture@example.test"),
+            new Claim(ClaimTypes.Role, "Customer")
+        ]);
+        foreach (var route in routes.Where(r =>
+            r.Path is "/api/address" && r.Method == HttpMethod.Get ||
+            r.Path is "/api/users" or "/api/users/selectOption" or "/api/users/active" or "/api/users/1" or
+                "/api/identity/changepasswordbyadmin" or "/api/identity/role" or "/api/identity/active" or "/api/identity/1"))
+        {
+            using var request = new HttpRequestMessage(route.Method, route.Path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
     }
 
 }

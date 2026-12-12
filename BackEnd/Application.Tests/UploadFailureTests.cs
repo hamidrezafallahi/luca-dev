@@ -486,6 +486,7 @@ public class UploadFailureTests
     {
         var users = new Table<User>();
         var user = User.Create("Sara", "sara@example.com", "09120000000", "");
+        typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(user, 1);
         user.SetImage(Stored, 1);
         users.Rows.Add(user);
         var failing = new FakeUploader(failure);
@@ -526,7 +527,7 @@ public class UploadFailureTests
         new(table.Repository<ICategoryRepository>(), SignedIn(), uploader, table);
 
     private static BlogCommandHandler Blogs(Table<Blog> table, FakeUploader uploader) =>
-        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table);
+        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table, null!);
 
     private static SlideCommandHandler Slides(Table<Slide> table, FakeUploader uploader) =>
         new(

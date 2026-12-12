@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Domain/Entities/ArticleIntegrationLink.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'
@@ -16,7 +17,33 @@ on:
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Security/ServiceIdentity*.cs'
       - 'BackEnd/Application/Handler/QueryHandler/Blog*QueryHandler*.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BlogCommandsHandler.cs'
+      - 'BackEnd/Api/Controllers/BlogsController.cs'
+      - 'BackEnd/Application.Tests/UploadFailureTests.cs'
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
+      - 'BackEnd/Application.Tests/CommerceOwnershipTests.cs'
+      - 'BackEnd/Application.Tests/CheckoutPaymentSecurityTests.cs'
+      - 'BackEnd/Application/Common/PaymentGatewayIdentity.cs'
+      - 'BackEnd/Domain/Entities/Payment .cs'
+      - 'BackEnd/Domain/Enums/PaymentStatus.cs'
+      - 'BackEnd/Infrastructure/Repository/PaymentRepository.cs'
+      - 'BackEnd/Application.Tests/PaymentTestActor.cs'
+      - 'BackEnd/Application.Tests/AnalyticsPaymentTests.cs'
+      - 'BackEnd/Application.Tests/PaymentQueryHandlersTests.cs'
+      - 'BackEnd/Application/Common/CheckoutPricing.cs'
+      - 'BackEnd/Application/Handler/**/Payment*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/Discount*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/ShippingMethod*Handler*.cs'
+      - 'BackEnd/Api/Controllers/*Payment*Controller.cs'
+      - 'BackEnd/Infrastructure/Services/payment/**'
+      - 'BackEnd/Application/Handler/**/Cart*Handler.cs'
+      - 'BackEnd/Application/Handler/**/CardQueryHandler.cs'
+      - 'BackEnd/Application/Handler/**/Order*Handler.cs'
+      - 'BackEnd/Application/Common/CustomerAccess.cs'
+      - 'BackEnd/Api/Controllers/Cart*Controller*.cs'
+      - 'BackEnd/Api/Controllers/Order*Controller.cs'
+      - 'BackEnd/Infrastructure/Repository/Cart*Repository.cs'
+      - 'BackEnd/Infrastructure/Repository/Order*Repository.cs'
       - '.github/workflows/t05-content-api.yml'
 permissions:
   contents: read
@@ -53,12 +80,19 @@ jobs:
       - run: dotnet restore BackEnd/OnlineShop.sln
       - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Scaffold delegated approval migration candidate if absent
+        run: |
+          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval.cs' >/dev/null; then
+            dotnet ef migrations add AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
+            touch t05-approval-migration-not-committed
+          fi
+      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - name: Verify committed migration and model drift
         run: |
           git ls-files 'BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks.cs' | grep -q AddArticleIntegrationLinks
           dotnet ef migrations has-pending-model-changes --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - name: Generate SQL for review
-        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
+        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground 20261211124737_AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
       - name: Guard migration scope
         run: |
           if grep -Eq '^(UPDATE|DELETE FROM|ALTER TABLE|DROP TABLE) ' t05-content-migration.sql; then
@@ -66,14 +100,52 @@ jobs:
             exit 1
           fi
           grep -q 'CREATE TABLE "ArticleIntegrationLinks"' t05-content-migration.sql
+      - name: Generate delegated approval delta
+        run: dotnet ef migrations script 20261211124737_AddArticleIntegrationLinks 20261211133714_AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-delegated-approval.sql
+      - name: Review payment evidence migration scope
+        run: |
+          dotnet ef migrations script 20261211133714_AddDelegatedArticleApproval 20261212120000_AddPaymentReconciliationEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-payment-evidence.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-payment-evidence.sql').read_text()
+          statements = [s.strip() for s in sql.split(';') if s.strip()]
+          expected = {
+              'ALTER TABLE "Payment" ADD "GatewayAuthority" character varying(200)',
+              'ALTER TABLE "Payment" ADD "GatewayReference" character varying(200)',
+              'ALTER TABLE "Orders" ADD "CouponReservationHeld" boolean',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayAuthority" ON "Payment" ("GatewayAuthority")',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayReference" ON "Payment" ("GatewayReference")',
+          }
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          assert actual == expected, actual
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
           path: |
+            BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval*.cs
+            t05-delegated-approval.sql
+            t05-payment-evidence.sql
+            BackEnd/Infrastructure/Migrations/*_AddPaymentReconciliationEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
             t05-content-migration.sql
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests|FullyQualifiedName~CommerceOwnershipTests|FullyQualifiedName~CheckoutPaymentSecurityTests|FullyQualifiedName~AnalyticsPaymentTests|FullyQualifiedName~PaymentQueryHandlersTests"
+      - name: Require reviewed committed delegated migration
+        run: |
+          if [ -f t05-approval-migration-not-committed ]; then
+            echo "Review and commit delegated approval migration before merge."
+            exit 1
+          fi
+          if grep -Eq '^(UPDATE|DELETE FROM|DROP TABLE|DROP INDEX|CREATE TABLE) ' t05-delegated-approval.sql; then
+            echo "Unexpected changes in delegated approval migration."
+            exit 1
+          fi
+          if grep '^ALTER TABLE ' t05-delegated-approval.sql | grep -v '^ALTER TABLE "ArticleIntegrationLinks" ADD '; then
+            echo "Unexpected table alteration."
+            exit 1
+          fi
+          grep -q 'ADD "ExternalApprovalId"' t05-delegated-approval.sql

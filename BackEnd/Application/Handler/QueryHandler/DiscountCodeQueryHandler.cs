@@ -6,18 +6,22 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Interfaces;
 
-public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor) : 
+public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor, IUserRepository _users) : 
     IRequestHandler<GetDiscountCodeByCodeQuery, ServiceResult<DiscountCodeDto?>>,
     IRequestHandler<GetDiscountCodeByIdQuery, ServiceResult<DiscountCodeDto?>>,
     IRequestHandler<GetAllDiscountCodesQuery, ServiceResult<ListDto<DiscountCodeDto>>>
 {
             public async Task<ServiceResult<DiscountCodeDto?>> Handle(GetDiscountCodeByCodeQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<DiscountCodeDto?>.Unauthorized();
-            var now = DateTime.Now;
-            var discountCode = _repo.Query(DC => DC.Code  == request.Code.ToLower() ).FirstOrDefault();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<DiscountCodeDto?>.Unauthorized();
+            var userId = actor.Id;
+            var now = DateTime.UtcNow;
+            if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 50)
+                return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف معتبر نیست.");
+            var normalized = request.Code.Trim().ToUpperInvariant();
+            var matches = await _repo.Query(dc => dc.Code == normalized).Take(2).ToListAsync(cancellationToken);
+            var discountCode = matches.Count == 1 ? matches[0] : null;
             if (discountCode == null)
                 return  ServiceResult <DiscountCodeDto?>.Failed("کد تخفیف پیدا نشد");
 
@@ -33,7 +37,7 @@ public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConf
             if (discountCode.UsedCount >= discountCode.UsageLimit)
                 return ServiceResult<DiscountCodeDto?>.Failed("تعداد دفعات استفاده از کد تخفیف به اتمام رسیده");
 
-            if (discountCode.UserId is not null && discountCode.UserId != userId.Value)
+            if (discountCode.UserId is not null && discountCode.UserId != userId)
                 return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف متعلق به این کاربر نمی‌باشد");
 
             var dto = new DiscountCodeDto
@@ -54,32 +58,17 @@ public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConf
         }
             public async Task<ServiceResult<DiscountCodeDto?>> Handle(GetDiscountCodeByIdQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-            return ServiceResult<DiscountCodeDto?>.Unauthorized();
-            var now = DateTime.Now;
-            var discountCode = _repo.Query(DC => DC.Id == request.Id).FirstOrDefault();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<DiscountCodeDto?>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<DiscountCodeDto?>();
+            var discountCode = await _repo.Query(DC => DC.Id == request.Id).FirstOrDefaultAsync(cancellationToken);
             if (discountCode == null)
                 return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف پیدا نشد");
-
-            if (!(discountCode.StartDate <= now && discountCode.EndDate >= now))
-                return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف اعتبار زمانی ندارد");
-
-            if (!discountCode.IsActive)
-                return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف فعال نیست");
-
-            if (!discountCode.IsValid)
-                return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف معتبر نیست");
-
-            if (discountCode.UsedCount >= discountCode.UsageLimit)
-                return ServiceResult<DiscountCodeDto?>.Failed("تعداد دفعات استفاده از کد تخفیف به اتمام رسیده");
-
-            if (discountCode.UserId is not null && discountCode.UserId != userId.Value)
-                return ServiceResult<DiscountCodeDto?>.Failed("کد تخفیف متعلق به این کاربر نمی‌باشد");
 
             var dto = new DiscountCodeDto
             {
                 Id = discountCode.Id,
+                IsActive = discountCode.IsActive,
                 Code = discountCode.Code,
                 Amount = discountCode.Amount,
                 IsPercent = discountCode.IsPercent,
@@ -95,9 +84,12 @@ public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConf
         }
             public async Task<ServiceResult<ListDto<DiscountCodeDto>>> Handle(GetAllDiscountCodesQuery request, CancellationToken cancellationToken)
         {
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<ListDto<DiscountCodeDto>>.Unauthorized();
+            if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<ListDto<DiscountCodeDto>>();
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
-            var now = DateTime.Now;
+            var now = DateTime.UtcNow;
         IQueryable<DiscountCode> query;
 
             if (!request.OnlyActives.HasValue || request.OnlyActives == false)
@@ -118,7 +110,7 @@ public class DiscountCodeQueryHandler(IDiscountCodeRepository _repo, IEntityConf
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
  
-            var dtos = query.Select(discount => new DiscountCodeDto
+            var dtos = pagedDiscountCode.Select(discount => new DiscountCodeDto
             {
                 Id = discount.Id,
                 IsActive=discount.IsActive,

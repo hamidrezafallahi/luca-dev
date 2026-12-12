@@ -11,6 +11,8 @@ namespace WebApi.Controllers
 {
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class DiscountCodesController : BaseController
     {
         private readonly IMediator _mediator;
@@ -22,19 +24,23 @@ namespace WebApi.Controllers
 
         // GET: api/discountcodes
         [HttpGet]
+        [Authorize(Roles = "SuperAdmin,Admin")]
         public async Task<ActionResult<ListDto<DiscountCodeDto>>> GetAll([FromQuery] GetAllDiscountCodesQuery query)
         {
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
         [HttpGet("{id}")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
         public async Task<ActionResult<DiscountCodeDto>> GetById(int id)
         {
             var result = await _mediator.Send(new GetDiscountCodeByIdQuery { Id = id });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -49,35 +55,38 @@ namespace WebApi.Controllers
             });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         // POST: api/discountcodes
         [HttpPost]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Create([FromBody] CreateDiscountCodeCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // PUT: api/discountcodes/5
         [HttpPut]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Update([FromBody] UpdateDiscountCodeCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         [HttpPut("active")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Active([FromBody] ActiveDiscountCodeCommand command)
         {
@@ -87,17 +96,19 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
         [HttpDelete("{Id}")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Delete(int id)
         {
             var result = await _mediator.Send(new DeleteDiscountCodeCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 

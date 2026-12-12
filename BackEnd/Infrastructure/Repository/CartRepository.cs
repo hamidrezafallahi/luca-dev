@@ -70,7 +70,11 @@ public class CartRepository : Repository<Cart>, ICartRepository
             .ThenInclude(pd => pd.Discount)
             .Include(c => c.Items.Where(i => !i.IsDeleted))
             .ThenInclude(i => i.ProductOffer)
-            .ThenInclude(o => o.Product)
+            .ThenInclude(o => o.Product).ThenInclude(p => p.Category)
+            .Include(c => c.Items.Where(i => !i.IsDeleted))
+            .ThenInclude(i => i.ProductOffer).ThenInclude(o => o.Product).ThenInclude(p => p.Brand)
+            .Include(c => c.Items.Where(i => !i.IsDeleted))
+            .ThenInclude(i => i.ProductOffer).ThenInclude(o => o.Supplier)
             .FirstOrDefaultAsync();
     }
 

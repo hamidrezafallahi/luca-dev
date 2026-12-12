@@ -1,4 +1,5 @@
 ﻿using Application.Commands;
+using Application.Capabilities.Content;
 using Application.Common;
 using Application.Common.Interfaces;
 using Application.Dtos;
@@ -15,7 +16,8 @@ public class BlogCommandHandler(
             IBlogContentQualityService _qualityService,
             IHttpContextAccessor _accessor,
             IUploaderService _uploaderService,
-            IUnitOfWork _unitOfWork) :
+            IUnitOfWork _unitOfWork,
+            IArticleIntegrationStore _articleIntegrationStore) :
         IRequestHandler<CreateBlogCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateBlogCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteBlogCommand, ServiceResult<IdDto>>,
@@ -200,6 +202,12 @@ public class BlogCommandHandler(
         var blog = await _blogRepository.GetByIdAsync(request.Id);
         if (blog == null)
             return ServiceResult<IdDto>.Failed("بلاگ پیدا نشد");
+
+        // Imported articles must not be activated via the legacy human/content-editor route.
+        // Keep emergency unpublish available; ordinary blogs retain the existing workflow.
+        if (request.IsActive && await _articleIntegrationStore.Links
+            .AnyAsync(link => link.BlogId == blog.Id, cancellationToken))
+            return ServiceResult<IdDto>.Failed("انتشار مقاله یکپارچه فقط از مسیر تأیید و انتشار اختصاصی مجاز است.", ErrorCodes.Forbidden);
 
         blog.SetActive(request.IsActive, userId.Value);
         await _blogRepository.SaveChangesAsync(cancellationToken);

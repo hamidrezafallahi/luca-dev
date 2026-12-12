@@ -43,6 +43,18 @@ public class ServiceIdentityTests
     }
 
     [Fact]
+    public void Workload_resource_permission_is_explicit_and_never_implicit()
+    {
+        var resource = "https://api.example.test/mcp/service";
+        var descriptor = ServiceClientProvisioning.CreateDescriptor("studio-mcp", new string('x', 43),
+            [ServiceIdentityPolicies.ReadScope], resource);
+        Assert.Contains(Permissions.Prefixes.Resource + resource, descriptor.Permissions);
+        Assert.Equal(4, descriptor.Permissions.Count);
+        Assert.Throws<InvalidOperationException>(() => ServiceClientProvisioning.CreateDescriptor(
+            "studio-mcp", new string('x', 43), [ServiceIdentityPolicies.ReadScope], "https://api.example.test/other"));
+    }
+
+    [Fact]
     public void Descriptor_rejects_short_secrets_and_empty_scopes()
     {
         Assert.Throws<InvalidOperationException>(() => ServiceClientProvisioning.CreateDescriptor(

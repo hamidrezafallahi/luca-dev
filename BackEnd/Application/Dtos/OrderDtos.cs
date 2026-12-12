@@ -48,6 +48,13 @@ public class TotalPriceDto
     public class OrderIdDto
     {
         public int OrderId { get; set; }
+        public decimal ItemsTotal { get; set; }
+        public decimal ShippingCost { get; set; }
+        public decimal DiscountAmount { get; set; }
+        public decimal FinalAmount { get; set; }
+        public string AddressName { get; set; } = "";
+        public string ShippingMethodTitle { get; set; } = "";
+        public string PaymentMethodTitle { get; set; } = "";
     }
 
 

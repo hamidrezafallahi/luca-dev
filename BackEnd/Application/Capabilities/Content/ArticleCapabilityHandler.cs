@@ -33,13 +33,7 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
     private async Task<bool> Unchanged(ArticleIntegrationLink link, CancellationToken ct) =>
         !link.Blog.IsDeleted && Snapshot(link.Blog) == link.SnapshotHash &&
         !await store.BlogTags.AnyAsync(t => t.BlogId == link.BlogId && !t.IsDeleted, ct);
-    private string? Url(Blog b)
-    {
-        if (!Uri.TryCreate(config["ContentIntegration:PublicBaseUrl"], UriKind.Absolute, out var uri) ||
-            uri.Scheme != "https" || uri.AbsolutePath != "/" || uri.UserInfo.Length != 0 ||
-            uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
-        return new Uri(uri, "fa/blog/" + b.Slug).AbsoluteUri;
-    }
+    private string? Url(Blog b) => ArticleApprovalAuthority.PublicUrl(config, b);
     private async Task<ArticleOutcome> Receipt(ArticleIntegrationLink link, CancellationToken ct)
     {
         var unchanged = await Unchanged(link, ct);
@@ -52,7 +46,10 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             protocol = Protocol, status, url = published ? Url(link.Blog) : null,
             client_id = link.ClientId, content_id = link.ExternalId, revision = link.Revision,
             intent_id = link.IntentId, content_hash = link.ContentHash,
-            snapshot_hash = link.SnapshotHash, draft_key = link.DraftKey, publish_key = link.PublishKey,
+            snapshot_hash = link.SnapshotHash,
+            draft_version = link.ImportedBlogVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            external_approval_id = link.ExternalApprovalId,
+            draft_key = link.DraftKey, publish_key = link.PublishKey,
             approved_until = link.ApprovalExpiresAt, published_at = link.PublishedAt
         });
     }
@@ -82,7 +79,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             store.Add(blog);
             await store.SaveAsync(ct);
             var link = ArticleIntegrationLink.Create(request.ClientId, input.ContentId!, input.Revision,
-                input.IntentId!, input.ContentHash!, Snapshot(blog), requestHash, request.Key, blog.Id, DateTime.UtcNow);
+                input.IntentId!, input.ContentHash!, Snapshot(blog), requestHash, request.Key, blog.Id, DateTime.UtcNow,
+                ArticleApprovalAuthority.BlogVersion(blog));
             store.Add(link);
             await store.SaveAsync(ct);
             return new ArticleOutcome(201, (await Receipt(link, ct)).Payload);
@@ -97,6 +95,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             if (!await IsAdmin(request.AdminId, ct)) return ArticleOutcome.Error(403, "admin_required");
             var link = await store.Links.Include(x => x.Blog).SingleOrDefaultAsync(x => x.BlogId == request.BlogId, ct);
             if (link is null) return NotFound();
+            if (request.Input.Approval is not null || ArticleApprovalAuthority.IsConfigured(config, link.ClientId))
+                return ArticleOutcome.Error(403, "delegated_approval_required");
             if (!Matches(link, request.Input) || link.Blog.IsActive || link.PublishedAt.HasValue ||
                 !await Unchanged(link, ct)) return Conflict("revision_changed");
             link.Approve(request.AdminId, DateTime.UtcNow, link.Blog.UpdatedAt);
@@ -121,19 +121,43 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
                     ? await Receipt(link, ct) : Conflict("idempotency_key_reused");
             if (link.Blog.IsActive || link.PublishedAt.HasValue || !await Unchanged(link, ct))
                 return Conflict("revision_changed");
-            if (!link.CanPublish(DateTime.UtcNow) || !await IsAdmin(link.ApprovedBy!.Value, ct))
-                return ArticleOutcome.Error(403, "approval_required");
-            if (link.ApprovedBlogUpdatedAt != link.Blog.UpdatedAt)
-                return Conflict("approval_stale");
+            var delegated = ArticleApprovalAuthority.IsConfigured(config, request.ClientId);
+            if (delegated)
+            {
+                if (!ArticleApprovalAuthority.Verify(config, link, request.Key, request.Input.Approval,
+                    DateTime.UtcNow, out _)) return ArticleOutcome.Error(403, "invalid_signed_approval");
+                if (await store.Links.AnyAsync(x => x.ClientId == request.ClientId &&
+                    x.ExternalApprovalId == request.Input.Approval!.ApprovalId, ct))
+                    return Conflict("approval_already_used");
+            }
+            else
+            {
+                if (request.Input.Approval is not null || !link.CanPublish(DateTime.UtcNow) ||
+                    !await IsAdmin(link.ApprovedBy!.Value, ct))
+                    return ArticleOutcome.Error(403, "approval_required");
+                if (link.ApprovedBlogUpdatedAt != link.Blog.UpdatedAt)
+                    return Conflict("approval_stale");
+            }
             if (Author(request.ClientId) != link.Blog.AuthorId || !await IsAuthor(link.Blog.AuthorId, ct))
                 return ArticleOutcome.Error(403, "author_not_configured");
             if (Url(link.Blog) is null) return ArticleOutcome.Error(503, "public_url_not_configured");
             var verdict = await quality.ValidateAsync(Quality(link.Blog, link.BlogId), ct);
             if (!verdict.IsValid) return new ArticleOutcome(422, new { error = "content_quality", errors = verdict.Errors });
             var now = DateTime.UtcNow;
-            if (!link.CanPublish(now)) return ArticleOutcome.Error(403, "approval_expired");
+            if (delegated)
+            {
+                if (!ArticleApprovalAuthority.Verify(config, link, request.Key, request.Input.Approval, now, out var digest))
+                    return ArticleOutcome.Error(403, "invalid_signed_approval");
+                var approval = request.Input.Approval!;
+                link.PublishDelegated(request.Key, now, DateTimeOffset.FromUnixTimeSeconds(approval.ExpiresAt).UtcDateTime,
+                    approval.ApprovalId!, approval.ApproverId!, approval.KeyId!, approval.PolicyRevision, digest);
+            }
+            else
+            {
+                if (!link.CanPublish(now)) return ArticleOutcome.Error(403, "approval_expired");
+                link.Publish(request.Key, now);
+            }
             link.Blog.SetActive(true, 0);
-            link.Publish(request.Key, now);
             await store.SaveAsync(ct);
             return await Receipt(link, ct);
         }, ct);
@@ -149,7 +173,9 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         {
             ok = true, protocol = Protocol, site_label = "Luca", scopes = request.Scopes,
             draft_configured = author > 0 && await IsAuthor(author, ct),
-            publish_enabled = Publishing, approval_mode = "site_admin", media_supported = false
+            publish_enabled = Publishing,
+            approval_mode = ArticleApprovalAuthority.IsConfigured(config, request.ClientId) ? "signed_v1" : "site_admin",
+            approval_key_id = ArticleApprovalAuthority.KeyId(config, request.ClientId), media_supported = false
         });
     }
 

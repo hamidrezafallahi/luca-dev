@@ -46,7 +46,8 @@ public sealed class AnalyticsPaymentTests
 
         Assert.False(result.Data?.IsSuccess);
         Assert.Equal(OrderStatus.Pending, fixture.Order.Status);
-        Assert.Equal(PaymentStatus.Failed, fixture.Payment.Status);
+        Assert.Equal(PaymentStatus.Unknown, fixture.Payment.Status);
+        Assert.True(result.Data?.RequiresReconciliation);
         Assert.Empty(fixture.ConvertedPayments);
         Assert.Equal(status == "OK" ? ["verify", "save", "commit"] : new[] { "save", "commit" },
             fixture.Operations);
@@ -61,6 +62,19 @@ public sealed class AnalyticsPaymentTests
 
         Assert.Empty(fixture.ConvertedPayments);
         Assert.Equal(["verify", "save", "commit"], fixture.Operations);
+    }
+
+    [Fact]
+    public async Task Paid_receipt_requires_exact_original_authority_and_order()
+    {
+        var fixture = new PaymentFixture(gatewaySuccess: true);
+        Assert.True((await fixture.VerifyAsync()).Data?.IsSuccess);
+        Assert.True((await fixture.VerifyAsync(authority: "other-authority")).IsForbidden);
+        Assert.True((await fixture.VerifyAsync(orderId: 99)).IsForbidden);
+        Assert.True((await fixture.VerifyAsync()).Data?.IsSuccess);
+        Assert.Equal("gateway-authority", fixture.Payment.GatewayAuthority);
+        Assert.Equal("gateway-reference", fixture.Payment.GatewayReference);
+        Assert.Single(fixture.ConvertedPayments);
     }
 
     private sealed class PaymentFixture
@@ -80,8 +94,10 @@ public sealed class AnalyticsPaymentTests
         {
             typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(Order, OrderId);
             typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(Payment, PaymentId);
-            Order.Items.Add(OrderItem.Create(OrderId, 1, Payment.Amount, 1, UserId));
-            Payment.SetTransactionId(Authority, UserId);
+            var offer = ProductOffers.Create(1, 1, Payment.Amount, 1, UserId);
+            typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(offer, 1);
+            Order.AddItem(offer, 1, UserId);
+            Payment.BindGatewayAuthority(Authority, UserId);
             var orders = Proxy<IOrderRepository>((method, args) => method.Name switch
             {
                 nameof(IOrderRepository.LockForUpdateAsync) when (int)args[0]! == OrderId => Task.CompletedTask,
@@ -90,10 +106,11 @@ public sealed class AnalyticsPaymentTests
             });
             var payments = Proxy<IPaymentRepository>((method, args) => method.Name switch
             {
-                nameof(IPaymentRepository.GetByTransactionIdAsync) =>
-                    Task.FromResult(Payment.TransactionId == (string)args[0]! ? Payment : null),
-                nameof(IPaymentRepository.GetByOrderIdAsync) when (int)args[0]! == OrderId =>
+                nameof(IPaymentRepository.FindGatewayAttemptAsync) =>
+                    Task.FromResult(Payment.GatewayAuthority == (string)args[0]! ? Payment : null),
+                nameof(IPaymentRepository.GetPaymentAttemptsAsync) when (int)args[0]! == OrderId =>
                     Task.FromResult(new List<Payment> { Payment }),
+                nameof(IPaymentRepository.IsGatewayReferenceUsedAsync) => Task.FromResult(false),
                 nameof(IPaymentRepository.Query) => new PaymentQuery(
                     new[] { Payment }.AsQueryable().Where((Expression<Func<Payment, bool>>)args[0]!)),
                 nameof(IPaymentRepository.SaveChangesAsync) => SaveAsync(),
@@ -111,11 +128,11 @@ public sealed class AnalyticsPaymentTests
             };
             var observer = new ConversionObserver(Operations, ConvertedPayments);
             _handler = new VerifyPaymentCommandHandler(orders, payments, carts, accessor,
-                new Gateway(Operations, gatewaySuccess), new UnitOfWork(Operations, commitFails), observer);
+                new Gateway(Operations, gatewaySuccess), new UnitOfWork(Operations, commitFails), observer, PaymentTestActor.Repository(UserId, 6));
         }
 
-        public Task<global::Common.ServiceResult<PaymentVerifyResponseDto>> VerifyAsync(string status = "OK") =>
-            _handler.Handle(new VerifyPaymentCommand { Authority = Authority, OrderId = OrderId, Status = status },
+        public Task<global::Common.ServiceResult<PaymentVerifyResponseDto>> VerifyAsync(string status = "OK", string authority = Authority, int orderId = OrderId) =>
+            _handler.Handle(new VerifyPaymentCommand { Authority = authority, OrderId = orderId, Status = status },
                 CancellationToken.None);
 
         private Task<int> SaveAsync()

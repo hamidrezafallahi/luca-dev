@@ -4,7 +4,8 @@ import React, {
 } from 'react';
 
 import { useTranslations } from 'next-intl';
-import { shallowEqual } from 'react-redux';
+import { shallowEqual, useDispatch } from 'react-redux';
+import { resetShoppingCart } from '@slice/shoppingCartSlice';
 
 import type { IOrderSummarySnapshot } from '@components/molecules/finalizeOrder';
 import { Button } from '@components/atoms/defaultElements/customButton';
@@ -33,6 +34,7 @@ function SubmitButton(_: IProps) {
     snapshot: IOrderSummarySnapshot | undefined;
   }>({ open: false, id: undefined, snapshot: undefined });
   const t = useTranslations();
+  const dispatch = useDispatch();
 
   const { ShoppingCart } = useAppSelector(
     (state) => ({
@@ -51,7 +53,7 @@ function SubmitButton(_: IProps) {
     if (!canPlaceOrder) return;
 
     try {
-      const order: IBaseQueryResponse<{ orderId: number }> = await itemMutate({
+      const order: IBaseQueryResponse<{ orderId: number; itemsTotal: number; shippingCost: number; discountAmount: number; finalAmount: number; addressName: string; shippingMethodTitle: string; paymentMethodTitle: string }> = await itemMutate({
         url: '/Orders/CheckoutCart',
         body: {
           shippingAddressId: ShoppingCart.address!.id,
@@ -65,18 +67,19 @@ function SubmitButton(_: IProps) {
       }).unwrap();
 
       if (order.isSuccess) {
-        const itemsTotal = ShoppingCart.finalTotal ?? 0;
-        const shippingCost = ShoppingCart.shippingMethod?.price ?? 0;
         const snapshot: IOrderSummarySnapshot = {
-          addressName: ShoppingCart.address?.name ?? '',
-          shippingMethodTitle: ShoppingCart.shippingMethod?.title ?? '',
-          paymentMethodTitle: ShoppingCart.paymentMethod?.title ?? '',
-          itemsTotal,
-          shippingCost,
-          discountCodeAmount: ShoppingCart.discountCodeAmount ?? 0,
-          finalAmount: itemsTotal + shippingCost,
+          addressName: order.data.addressName,
+          shippingMethodTitle: order.data.shippingMethodTitle,
+          paymentMethodTitle: order.data.paymentMethodTitle,
+          itemsTotal: order.data.itemsTotal,
+          shippingCost: order.data.shippingCost,
+          discountCodeAmount: order.data.discountAmount,
+          finalAmount: order.data.finalAmount,
         };
 
+        // Checkout already reserved and removed these items server-side. Do not
+        // clear a later basket when the gateway callback arrives.
+        dispatch(resetShoppingCart());
         setModalData({
           open: true,
           id: order.data.orderId,

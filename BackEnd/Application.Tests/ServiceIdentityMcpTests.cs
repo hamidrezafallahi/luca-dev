@@ -1,0 +1,309 @@
+using Api.AgentInterface;
+using Api.Security;
+using Application.Capabilities.Content;
+using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
+using ModelContextProtocol;
+using OpenIddict.Abstractions;
+using Npgsql;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Application.Tests;
+
+public sealed class ServiceIdentityMcpTests
+{
+    [ServiceIdentityPostgresFact]
+    public async Task Actual_oauth_and_sdk_isolate_public_and_workload_resources_and_scopes()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("service_identity_ci", parsed.Database);
+        var suffix = Guid.NewGuid().ToString("N");
+        var legacy = "rest-" + suffix;
+        var reader = "reader-" + suffix;
+        var writer = "writer-" + suffix;
+        const string resource = "https://localhost/mcp/service";
+        var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ServiceIdentity:Enabled"] = "true",
+            ["ServiceIdentity:Issuer"] = "https://localhost/api/service-identity/",
+            ["ConnectionStrings:ServiceIdentity"] = connection,
+            ["ContentIntegration:Enabled"] = "true",
+            ["AgentInterface:Enabled"] = "true",
+            ["AgentInterface:PublicOrigin"] = "https://localhost/",
+            ["AgentInterface:ServiceEnabled"] = "true",
+            [$"ServiceIdentity:WorkloadMcpClients:{reader}"] = "true",
+            [$"ServiceIdentity:WorkloadMcpClients:{writer}"] = "true"
+        });
+        // Each test host owns its fake handlers; do not discover unrelated fixtures.
+        builder.Services.AddMediatR(o =>
+        {
+            o.TypeEvaluator = type => type == typeof(AgentInterfaceFakeCatalogHandler) || type == typeof(WorkloadMcpFakeHandler);
+            o.RegisterServicesFromAssemblyContaining<ServiceIdentityMcpTests>();
+        });
+        Assert.True(builder.Services.AddServiceIdentity(builder.Configuration, builder.Environment));
+        Assert.True(AgentInterfaceHosting.AddPilot(builder.Services, builder.Configuration, builder.Environment));
+        await using var app = builder.Build();
+        AgentInterfaceHosting.UseTransportGuard(app);
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapServiceIdentityEndpoints();
+        AgentInterfaceHosting.MapPilot(app);
+        await app.StartAsync();
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            await manager.CreateAsync(ServiceClientProvisioning.CreateDescriptor(legacy, secret, [ServiceIdentityPolicies.ReadScope]));
+            await manager.CreateAsync(ServiceClientProvisioning.CreateDescriptor(reader, secret, [ServiceIdentityPolicies.ReadScope], resource));
+            await manager.CreateAsync(ServiceClientProvisioning.CreateDescriptor(writer, secret,
+                [ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope], resource));
+        }
+        using var http = app.GetTestClient();
+        http.BaseAddress = new Uri("https://localhost/");
+        async Task<HttpResponseMessage> Exchange(string client, string scopes, string? target, string? credential = null)
+        {
+            var fields = new Dictionary<string, string> { ["grant_type"] = "client_credentials",
+                ["client_id"] = client, ["client_secret"] = credential ?? secret, ["scope"] = scopes };
+            if (target is not null) fields["resource"] = target;
+            return await http.PostAsync(ServiceIdentityHosting.TokenPath, new FormUrlEncodedContent(fields));
+        }
+        async Task<string> Token(string client, string scopes, string? target, string? credential = null)
+        {
+            using var response = await Exchange(client, scopes, target, credential);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return body.RootElement.GetProperty("access_token").GetString()!;
+        }
+        async Task<HttpResponseMessage> Raw(string path, string? token, string method = "tools/list", string args = "")
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, path);
+            req.Headers.Accept.ParseAdd("application/json, text/event-stream");
+            req.Headers.Add("MCP-Protocol-Version", "2025-11-25");
+            if (token is not null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"" + args + "}", Encoding.UTF8, "application/json");
+            return await http.SendAsync(req);
+        }
+        using var metadata = await http.GetAsync(WorkloadContentTools.MetadataPath);
+        Assert.Equal(HttpStatusCode.OK, metadata.StatusCode);
+        using var metadataJson = JsonDocument.Parse(await metadata.Content.ReadAsStringAsync());
+        Assert.Equal(resource, metadataJson.RootElement.GetProperty("resource").GetString());
+        Assert.Equal("https://localhost/api/service-identity/", metadataJson.RootElement.GetProperty("authorization_servers")[0].GetString());
+        using var authorizationMetadata = await http.GetAsync("/.well-known/oauth-authorization-server/api/service-identity/");
+        Assert.Equal(HttpStatusCode.OK, authorizationMetadata.StatusCode);
+        using var authorizationJson = JsonDocument.Parse(await authorizationMetadata.Content.ReadAsStringAsync());
+        Assert.Equal("https://localhost/api/service-identity/", authorizationJson.RootElement.GetProperty("issuer").GetString());
+        Assert.Equal("https://localhost/api/service-identity/token", authorizationJson.RootElement.GetProperty("token_endpoint").GetString());
+        Assert.Contains("client_credentials", authorizationJson.RootElement.GetProperty("grant_types_supported").EnumerateArray().Select(x => x.GetString()));
+        using var noToken = await Raw("/mcp/service", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
+        Assert.Contains("resource_metadata", string.Join(",", noToken.Headers.WwwAuthenticate));
+        using var noTarget = await Exchange(reader, ServiceIdentityPolicies.ReadScope, null);
+        Assert.False(noTarget.IsSuccessStatusCode);
+        using var wrongTarget = await Exchange(reader, ServiceIdentityPolicies.ReadScope, "https://localhost/other");
+        Assert.False(wrongTarget.IsSuccessStatusCode);
+        using var wrongGrant = await Exchange(legacy, ServiceIdentityPolicies.ReadScope, resource);
+        Assert.False(wrongGrant.IsSuccessStatusCode);
+        var legacyToken = await Token(legacy, ServiceIdentityPolicies.ReadScope, null);
+        var readToken = await Token(reader, ServiceIdentityPolicies.ReadScope, resource);
+        var fullToken = await Token(writer, string.Join(" ", ServiceIdentityPolicies.ReadScope, ServiceIdentityPolicies.DraftScope, ServiceIdentityPolicies.PublishScope), resource);
+        using var legacyDenied = await Raw("/mcp/service", legacyToken);
+        Assert.Equal(HttpStatusCode.Forbidden, legacyDenied.StatusCode);
+        using (var req = new HttpRequestMessage(HttpMethod.Get, ServiceIdentityHosting.ProbePath))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", readToken);
+            using var denied = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        using var publicHttp = app.GetTestClient();
+        publicHttp.BaseAddress = new Uri("https://localhost/");
+        await using var publicMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri("https://localhost/mcp"), Name = "public-test" }, publicHttp));
+        Assert.Equal(new[] { "compare_products", "get_article", "get_faq", "get_page_metadata", "get_product_availability", "get_product_details", "get_product_specifications", "get_store_info", "list_brands", "list_categories", "list_public_offers", "list_shipping_methods", "search_articles", "search_products" }, (await publicMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        using var readerHttp = app.GetTestClient();
+        readerHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", readToken);
+        await using var readMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(resource), Name = "reader-test" }, readerHttp));
+        Assert.Equal(new[] { "content_health", "get_operation_status" }, (await readMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var health = await readMcp.CallToolAsync("content_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, health.IsError);
+        Assert.Equal(WorkloadContentTools.Profile, health.StructuredContent!.Value.GetProperty("profile").GetString());
+        Assert.Equal(reader, health.StructuredContent.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        Assert.Equal(reader, health.StructuredContent.Value.GetProperty("client_id").GetString());
+        Assert.Equal(resource, health.StructuredContent.Value.GetProperty("resource").GetString());
+        // Direct tool calls with insufficient scope cannot reach the business handler.
+        using var direct = await Raw("/mcp/service", readToken, "tools/call",
+            ",\"params\":{\"name\":\"publish_article\",\"arguments\":{}}");
+        Assert.DoesNotContain("fake-publish-dispatched", await direct.Content.ReadAsStringAsync());
+        using var writerHttp = app.GetTestClient();
+        writerHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fullToken);
+        await using var writeMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(resource), Name = "writer-test" }, writerHttp));
+        var listedTools = await writeMcp.ListToolsAsync();
+        Assert.Equal(new[] { "content_health", "create_article_draft", "get_operation_status", "publish_article" },
+            listedTools.Select(t => t.Name).Order().ToArray());
+        // The published schema must expose only the typed request, never service dependencies.
+        var publishSchema = listedTools.Single(t => t.Name == "publish_article").ProtocolTool.InputSchema;
+        Assert.Equal("request", Assert.Single(publishSchema.GetProperty("properties").EnumerateObject()).Name);
+        var requestSchema = publishSchema.GetProperty("properties").GetProperty("request");
+        Assert.Contains("idempotency_key", requestSchema.GetRawText());
+        Assert.Contains("article_id", requestSchema.GetRawText());
+        var draft = ArticleIntegrationTests.Draft(suffix);
+        var draftArgs = new Dictionary<string, object?> { ["request"] = new { idempotency_key = "draft-" + suffix,
+            input = JsonSerializer.SerializeToElement(draft, new JsonSerializerOptions(JsonSerializerDefaults.Web)) } };
+        var created = await writeMcp.CallToolAsync("create_article_draft", draftArgs);
+        Assert.NotEqual(true, created.IsError);
+        Assert.Equal(201, created.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        Assert.Equal(writer, created.StructuredContent.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var unsigned = await writeMcp.CallToolAsync("publish_article", new Dictionary<string, object?> { ["request"] = new {
+            idempotency_key = "publish-" + suffix, article_id = 1, input = new { revision = 1, content_hash = new string('a',64),
+                snapshot_hash = new string('b',64), intent_id = "fixture" } } });
+        Assert.True(unsigned.IsError);
+        Assert.Equal(403, unsigned.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        // Validly shaped signed arguments must not dispatch when the caller lacks publish scope,
+        // and caller-supplied identity must not substitute for the authenticated client.
+        var approval = new SignedArticleApproval("fixture", "fixture-approval", "fixture-owner", 1, "1", 1, 2, "fixture-not-a-valid-signature");
+        Dictionary<string, object?> Signed(string? assertedClient) => new() { ["request"] = new { idempotency_key = "publish-" + suffix,
+            article_id = 1, input = JsonSerializer.SerializeToElement(new ArticleRevisionInput(1, new string('a',64),
+                new string('b',64), "fixture", assertedClient, approval), new JsonSerializerOptions(JsonSerializerDefaults.Web)) } };
+        try
+        {
+            var forbidden = await readMcp.CallToolAsync("publish_article", Signed(null));
+            Assert.True(forbidden.IsError);
+            Assert.DoesNotContain("fake-publish-dispatched", JsonSerializer.Serialize(forbidden));
+        }
+        catch (McpException) { /* SDK reports absent/unauthorized tool at protocol level. */ }
+        var spoofed = await writeMcp.CallToolAsync("publish_article", Signed(reader));
+        Assert.True(spoofed.IsError);
+        Assert.Equal(422, spoofed.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        var dispatched = await writeMcp.CallToolAsync("publish_article", Signed(null));
+        // Fake handler only: real RSA is checked in ArticleIntegrationPostgresTests.
+        Assert.NotEqual(true, dispatched.IsError);
+        Assert.Equal(writer, dispatched.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var absent = await writeMcp.CallToolAsync("get_operation_status", new Dictionary<string, object?>
+            { ["request"] = new { operation_key = "publish-" + suffix } });
+        Assert.True(absent.IsError);
+        Assert.Equal(404, absent.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+
+        // Removing the operator marker is not a downgrade to REST when the DB grant remains.
+        builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
+        using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
+        Assert.False(fallback.IsSuccessStatusCode);
+        using var missingMarker = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Forbidden, missingMarker.StatusCode);
+        // Remove the resource permission while token is still valid. No read/list/call allowed.
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            var existing = (await manager.FindByClientIdAsync(reader))!;
+            var descriptor = new OpenIddictApplicationDescriptor();
+            await manager.PopulateAsync(descriptor, existing);
+            descriptor.Permissions.Remove(Permissions.Prefixes.Resource + resource);
+            await manager.UpdateAsync(existing, descriptor);
+        }
+        using var revoked = await Raw("/mcp/service", readToken);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+
+        // Distinguish grant removal (403) from revocation of a bearer token.
+        // Restore only the synthetic writer marker removed by this test.
+        builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = "true";
+        var beforeRotation = await writeMcp.CallToolAsync("content_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, beforeRotation.IsError);
+        Assert.Equal(writer, beforeRotation.StructuredContent!.Value.GetProperty("client_id").GetString());
+
+        // Mirror the operator rotation manager operations without a process-wide
+        // environment variable, which could interfere with parallel tests.
+        var replacementSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+            var existing = (await manager.FindByClientIdAsync(writer))!;
+            await manager.UpdateAsync(existing, replacementSecret);
+            await tokens.RevokeByApplicationIdAsync((await manager.GetIdAsync(existing))!);
+        }
+        using var oldCredential = await Exchange(writer, ServiceIdentityPolicies.ReadScope, resource);
+        Assert.Contains(oldCredential.StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized });
+        using (var error = JsonDocument.Parse(await oldCredential.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(Errors.InvalidClient, error.RootElement.GetProperty("error").GetString());
+            Assert.False(error.RootElement.TryGetProperty("access_token", out _));
+        }
+        const string healthArgs = ",\"params\":{\"name\":\"content_health\",\"arguments\":{}}";
+        using var oldList = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldList.StatusCode);
+        using var oldCall = await Raw("/mcp/service", fullToken, "tools/call", healthArgs);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldCall.StatusCode);
+
+        var replacementToken = await Token(writer, ServiceIdentityPolicies.ReadScope, resource, replacementSecret);
+        using var replacementHttp = app.GetTestClient();
+        replacementHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", replacementToken);
+        await using var replacementMcp = await McpClient.CreateAsync(new HttpClientTransport(
+            new() { Endpoint = new Uri(resource), Name = "rotated-writer-test" }, replacementHttp));
+        Assert.Equal(new[] { "content_health", "get_operation_status" },
+            (await replacementMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var replacementHealth = await replacementMcp.CallToolAsync("content_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, replacementHealth.IsError);
+        Assert.Equal(writer, replacementHealth.StructuredContent!.Value.GetProperty("client_id").GetString());
+        Assert.Equal(resource, replacementHealth.StructuredContent.Value.GetProperty("resource").GetString());
+
+        // Exercise the real operator revoke path; retain the client record,
+        // clear current permissions and revoke stored token entries.
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ServiceIdentity:Provision:ClientId"] = writer
+            }).Build();
+            await ServiceClientProvisioning.RunAsync("revoke", config, manager, tokens,
+                scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("T05McpTest"));
+        }
+        using var revokedCredential = await Exchange(writer, ServiceIdentityPolicies.ReadScope, resource, replacementSecret);
+        Assert.Contains(revokedCredential.StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized });
+        using (var error = JsonDocument.Parse(await revokedCredential.Content.ReadAsStringAsync()))
+        {
+            Assert.False(error.RootElement.TryGetProperty("access_token", out _));
+            Assert.False(string.IsNullOrWhiteSpace(error.RootElement.GetProperty("error").GetString()));
+        }
+        using var revokedList = await Raw("/mcp/service", replacementToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedList.StatusCode);
+        using var revokedCall = await Raw("/mcp/service", replacementToken, "tools/call", healthArgs);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedCall.StatusCode);
+        using var stillRevoked = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, stillRevoked.StatusCode);
+    }
+}
+
+// Fake only the application handler boundary. Actual OAuth, PostgreSQL identity DB, SDK,
+// HTTP transport, scope/resource authorization and structured serialization are exercised above.
+// Real article transactions/signature verification use ArticleIntegrationPostgresTests.
+public sealed class WorkloadMcpFakeHandler :
+    IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>,
+    IRequestHandler<CreateArticleDraft, ArticleOutcome>,
+    IRequestHandler<PublishArticleDraft, ArticleOutcome>,
+    IRequestHandler<GetArticleOperation, ArticleOutcome>
+{
+    public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
+    public Task<ArticleOutcome> Handle(CreateArticleDraft q, CancellationToken ct) =>
+        Task.FromResult(new ArticleOutcome(201, new { client_id = q.ClientId, draft_key = q.Key }));
+    public Task<ArticleOutcome> Handle(PublishArticleDraft q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-publish-dispatched", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Error(404, "not_found"));
+}

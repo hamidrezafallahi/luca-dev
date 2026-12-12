@@ -24,6 +24,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -33,6 +34,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetAllDiscountsIdQuery());
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -42,6 +44,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetAllDiscountsSlugsQuery());
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -51,6 +54,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -61,6 +65,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetActiveDiscountsQuery());
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -70,6 +75,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(new GetDiscountByIdQuery { Id = id });
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -80,6 +86,7 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -89,13 +96,14 @@ public class DiscountsController : BaseController
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
 
     // POST: api/discounts
     [HttpPost]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
 
     public async Task<ActionResult<IdDto>> Create([FromBody] CreateDiscountCommand command)
     {
@@ -104,22 +112,24 @@ public class DiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
     // PUT: api/discounts/{id}
     [HttpPut]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
 
     public async Task<ActionResult<IdDto>> Update([FromBody] UpdateDiscountCommand command)
     {
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
     [HttpPut("active")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
 
     public async Task<ActionResult<IdDto>> Active([FromBody] ActiveDiscountCommand command)
     {
@@ -129,12 +139,13 @@ public class DiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
     // DELETE: api/discounts/{id}
     [HttpDelete("{id}")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
 
     public async Task<ActionResult<IdDto>> Delete(int id)
     {
@@ -142,6 +153,7 @@ public class DiscountsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 }

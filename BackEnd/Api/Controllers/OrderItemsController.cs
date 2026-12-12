@@ -4,11 +4,14 @@ using Application.Dtos;
 using Application.Queries;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 
 namespace WebApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+[Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class OrderItemsController : BaseController
     {
         private readonly IMediator _mediator;
@@ -18,11 +21,13 @@ namespace WebApi.Controllers
             _mediator = mediator;
         }
         [HttpGet]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<ListDto<DisplayOrderItemDto>>> GetBlogs([FromQuery] GetOrderItemsQuery query)
         {
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
@@ -31,6 +36,7 @@ namespace WebApi.Controllers
         {
             var result = await _mediator.Send(new GetItemsByOrderIdQuery { OrderId = orderId });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -41,6 +47,7 @@ namespace WebApi.Controllers
         {
             var result = await _mediator.Send(new GetOrderItemByIdQuery { Id = id });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
 
@@ -52,6 +59,7 @@ namespace WebApi.Controllers
         {
             var result = await _mediator.Send(new CalculateTotalPriceQuery { OrderId= orderId });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -63,6 +71,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
@@ -73,6 +82,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         [HttpPut("active")]
@@ -84,6 +94,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -93,6 +104,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(new DeleteOrderItemCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
        

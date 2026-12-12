@@ -18,6 +18,8 @@ namespace OnlineShop.Domain.Entities
         public PaymentMethod PaymentMethod { get; private set; } = default!;
         public PaymentStatus Status { get; private set; } = PaymentStatus.Pending;
         public string? TransactionId { get; private set; }
+        public string? GatewayAuthority { get; private set; }
+        public string? GatewayReference { get; private set; }
 
         // ================= Factory =================
         public static Payment Create(int orderId, decimal amount, int paymentMethodId, int currentUserId)
@@ -36,6 +38,38 @@ namespace OnlineShop.Domain.Entities
 
             payment.MarkCreated(currentUserId);
             return payment;
+        }
+
+        // The reservation is committed before the provider call. If the process
+        // stops at any point, absence of an authority is NOT proof of failure.
+        public void MarkDispatchUnknown(int actorId)
+        {
+            if (Status == PaymentStatus.Success || Status == PaymentStatus.Cancelled)
+                throw new DomainException("وضعیت پرداخت قابل تغییر نیست.");
+            Status = PaymentStatus.Unknown;
+            MarkUpdated(actorId);
+        }
+
+        public void BindGatewayAuthority(string authority, int actorId)
+        {
+            if (Status == PaymentStatus.Success || Status == PaymentStatus.Cancelled ||
+                string.IsNullOrWhiteSpace(authority) || authority.Length > 200 ||
+                (GatewayAuthority != null && GatewayAuthority != authority))
+                throw new DomainException("شناسه درگاه معتبر نیست.");
+            GatewayAuthority = authority;
+            TransactionId = authority;
+            Status = PaymentStatus.Pending;
+            MarkUpdated(actorId);
+        }
+
+        public void SettleGatewayPayment(string authority, string reference, int actorId)
+        {
+            if (GatewayAuthority != authority ||
+                Status is not (PaymentStatus.Pending or PaymentStatus.Unknown) ||
+                string.IsNullOrWhiteSpace(reference) || reference.Length > 200)
+                throw new DomainException("شواهد پرداخت معتبر نیست.");
+            GatewayReference = reference;
+            MarkAsPaid(reference, actorId);
         }
 
         // ================= Behaviors =================
