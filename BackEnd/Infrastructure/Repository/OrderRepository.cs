@@ -247,6 +247,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 item.Delete(currentUserId);
             }
 
+            cart.Touch(currentUserId);
             await _context.Orders.AddAsync(order);
             await _context.SaveChangesAsync();
             return order.Id;

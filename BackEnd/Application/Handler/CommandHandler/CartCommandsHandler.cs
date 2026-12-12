@@ -1,13 +1,14 @@
 ﻿using Application.Commands;
 using Microsoft.EntityFrameworkCore;
 using Application.Common;
+using Application.Common.Interfaces;
 using Common;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
-    public class CartCommandHandler(ICartRepository _repo, ICartItemRepository _itemRepo, IProductOfferRepository _offerRepo, IHttpContextAccessor _accessor, IUserRepository _users) : 
+    public class CartCommandHandler(ICartRepository _repo, ICartItemRepository _itemRepo, IProductOfferRepository _offerRepo, IHttpContextAccessor _accessor, IUserRepository _users, IUnitOfWork _unitOfWork) : 
         IRequestHandler<UpdateCartCommand, ServiceResult<IdDto>>,
         IRequestHandler<AddOrUpdateCartItemCommand, ServiceResult<CartReadModel>>,
         IRequestHandler<UpdateCartItemCommand, ServiceResult<IdDto>>,
@@ -20,6 +21,39 @@ using OnlineShop.Domain.Interfaces;
         IRequestHandler<ActiveCartCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteCartCommand, ServiceResult<IdDto>>
     {
+    // Serialize the existing REST writes with MCP compare-and-set and checkout.
+    // The core handlers retain their existing auth, envelopes and business behavior.
+    private async Task<ServiceResult<T>> WithCartLock<T>(Func<Task<ServiceResult<T>>> work, CancellationToken ct, int? staffCartId = null) where T : class
+    {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<T>.Unauthorized();
+        var ownerId = actor.Id;
+        if (staffCartId.HasValue)
+        {
+            if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<T>();
+            var owner = await _repo.Query(c => c.Id == staffCartId.Value).AsNoTracking()
+                .Select(c => (int?)c.UserId).SingleOrDefaultAsync(ct);
+            if (!owner.HasValue) return CustomerAccess.CommerceDenied<T>();
+            ownerId = owner.Value;
+        }
+        await using var tx = await _unitOfWork.BeginTransactionAsync(ct);
+        await _repo.LockOwnerAsync(ownerId, ct);
+        var result = await work();
+        if (result.IsSuccess)
+        {
+            var cart = await _repo.Query(c => c.UserId == ownerId).SingleOrDefaultAsync(ct);
+            if (cart != null)
+            {
+                cart.Touch(actor.Id);
+                await _repo.SaveChangesAsync(ct);
+            }
+        }
+        // Some historical REST handlers purge invalid rows even on failure.
+        // Preserve that behavior; the revision includes the actual remaining items.
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
     // آیتم‌هایی که محصول/پیشنهادشان حذف شده یا پیدا نمی‌شود، از سبد کاربر پاک می‌شوند
     private static bool IsUnavailable(CartItem i) =>
         i.ProductOffer == null || i.ProductOffer.IsDeleted ||
@@ -32,7 +66,10 @@ using OnlineShop.Domain.Interfaces;
         return removed;
     }
 
-        public async Task<ServiceResult<IdDto>> Handle(UpdateCartCommand request, CancellationToken cancellationToken)
+        public Task<ServiceResult<IdDto>> Handle(UpdateCartCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(UpdateCartCommand request, CancellationToken cancellationToken)
         {
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
             if (actor == null) return ServiceResult<IdDto>.Unauthorized();
@@ -69,7 +106,10 @@ using OnlineShop.Domain.Interfaces;
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
         }
-        public async Task<ServiceResult<CartReadModel>> Handle(AddOrUpdateCartItemCommand request, CancellationToken cancellationToken)
+        public Task<ServiceResult<CartReadModel>> Handle(AddOrUpdateCartItemCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<CartReadModel>> HandleCore(AddOrUpdateCartItemCommand request, CancellationToken cancellationToken)
         {
             
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
@@ -121,7 +161,10 @@ using OnlineShop.Domain.Interfaces;
 
             return ServiceResult<CartReadModel>.Ok(updatedCart);
         }
-    public async Task<ServiceResult<IdDto>> Handle(UpdateCartItemCommand request, CancellationToken cancellationToken)
+    public Task<ServiceResult<IdDto>> Handle(UpdateCartItemCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(UpdateCartItemCommand request, CancellationToken cancellationToken)
     {
        
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
@@ -164,7 +207,10 @@ using OnlineShop.Domain.Interfaces;
         return ServiceResult<IdDto>.Ok(new IdDto {Id= updatedCart?.Id });
     }
 
-    public async Task<ServiceResult<CartReadModel>> Handle(DecreaseCartItemCommand request, CancellationToken cancellationToken)
+    public Task<ServiceResult<CartReadModel>> Handle(DecreaseCartItemCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<CartReadModel>> HandleCore(DecreaseCartItemCommand request, CancellationToken cancellationToken)
         {
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
             if (actor == null) return ServiceResult<CartReadModel>.Unauthorized();
@@ -200,7 +246,10 @@ using OnlineShop.Domain.Interfaces;
 
             return ServiceResult<CartReadModel>.Ok(updatedCart);
         }
-        public async Task<ServiceResult<IdDto>> Handle(DeleteCartItemCommand request, CancellationToken cancellationToken)
+        public Task<ServiceResult<IdDto>> Handle(DeleteCartItemCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(DeleteCartItemCommand request, CancellationToken cancellationToken)
         {
  
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
@@ -231,7 +280,10 @@ using OnlineShop.Domain.Interfaces;
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = updatedCart?.Id });
         }
-    public async Task<ServiceResult<IdDto>> Handle(ActiveCartItemCommand request, CancellationToken cancellationToken)
+    public Task<ServiceResult<IdDto>> Handle(ActiveCartItemCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(ActiveCartItemCommand request, CancellationToken cancellationToken)
     {
 
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
@@ -259,7 +311,10 @@ using OnlineShop.Domain.Interfaces;
         return ServiceResult<IdDto>.Ok(new IdDto {Id=updatedCart?.Id });
     }
 
-    public async Task<ServiceResult<CartReadModel>> Handle(SyncCartCommand request, CancellationToken cancellationToken)
+    public Task<ServiceResult<CartReadModel>> Handle(SyncCartCommand request, CancellationToken cancellationToken) =>
+        WithCartLock(() => HandleCore(request, cancellationToken), cancellationToken);
+
+    private async Task<ServiceResult<CartReadModel>> HandleCore(SyncCartCommand request, CancellationToken cancellationToken)
         {
 
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
@@ -313,7 +368,10 @@ using OnlineShop.Domain.Interfaces;
             return ServiceResult<CartReadModel>.Ok(updatedCart);
         }
     
-    public async Task<ServiceResult<IdDto>> Handle(CreateCartCommand request, CancellationToken ct)
+    public Task<ServiceResult<IdDto>> Handle(CreateCartCommand request, CancellationToken ct) =>
+        WithCartLock(() => HandleCore(request, ct), ct);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(CreateCartCommand request, CancellationToken ct)
     {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
         if (actor == null) return ServiceResult<IdDto>.Unauthorized();
@@ -334,7 +392,10 @@ using OnlineShop.Domain.Interfaces;
         return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
     }
 
-    public async Task<ServiceResult<IdDto>> Handle(ClearCartCommand request, CancellationToken ct)
+    public Task<ServiceResult<IdDto>> Handle(ClearCartCommand request, CancellationToken ct) =>
+        WithCartLock(() => HandleCore(request, ct), ct);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(ClearCartCommand request, CancellationToken ct)
     {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
         if (actor == null) return ServiceResult<IdDto>.Unauthorized();
@@ -345,7 +406,10 @@ using OnlineShop.Domain.Interfaces;
         return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
     }
 
-    public async Task<ServiceResult<IdDto>> Handle(ActiveCartCommand request, CancellationToken ct)
+    public Task<ServiceResult<IdDto>> Handle(ActiveCartCommand request, CancellationToken ct) =>
+        WithCartLock(() => HandleCore(request, ct), ct, request.Id);
+
+    private async Task<ServiceResult<IdDto>> HandleCore(ActiveCartCommand request, CancellationToken ct)
     {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
         if (actor == null) return ServiceResult<IdDto>.Unauthorized();

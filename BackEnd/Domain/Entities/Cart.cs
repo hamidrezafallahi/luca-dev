@@ -34,6 +34,9 @@ namespace OnlineShop.Domain.Entities
             return cart;
         }
 
+        // Shared cart revision stamp for application-level compare-and-set.
+        public void Touch(int actorId) => MarkUpdated(actorId);
+
         // ===== Behavior Methods =====
         public void AddItem(int productId,int productOfferId, int quantity, decimal unitPrice, int currentUserId)
         {

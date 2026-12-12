@@ -114,7 +114,7 @@ public sealed class CommerceOwnershipTests
         var offers = new ProductOfferRepository(db);
         var cartQueries = new CartQueryHandler(carts, accessor, null!, users);
         var itemQueries = new CartItemQueryHandler(items, null!, carts, accessor, users);
-        var cartCommands = new CartCommandHandler(carts, items, offers, accessor, users);
+        var cartCommands = new CartCommandHandler(carts, items, offers, accessor, users, new EfUnitOfWork(db));
         var orderQueries = new OrderQueryHandler(orders, orderItems, null!, accessor, users);
         var orderItemQueries = new OrderItemsQueryHandler(orderItems, null!, accessor, users, orders);
         var orderCommands = new OrderCommandHandler(orders, orderItems, new CheckoutJobFixture(), accessor, new DiscountCodeRepository(db), carts, new EfUnitOfWork(db), users, new Infrastructure.Repository.ShippingMethodRepository(db), new PaymentMethodRepository(db));
@@ -338,6 +338,93 @@ public sealed class CommerceOwnershipTests
         await db.SaveChangesAsync(ct);
         db.ChangeTracker.Clear();
         Assert.True((await cartCommands.Handle(new AddOrUpdateCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 2 }, ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        // LUC-MCP-09: exercise the actual shopping handlers in independent
+        // PostgreSQL contexts. Restore the original checkout fixture afterward.
+        ShoppingCartHandler Shopping(AppDbContext context) => new(new UserRepository(context),
+            new CartRepository(context), new ProductOfferRepository(context),
+            new Infrastructure.Repository.ShippingMethodRepository(context),
+            new DiscountCodeRepository(context), new EfUnitOfWork(context));
+        await using (var shopDb = NewContext())
+        {
+            var shop = Shopping(shopDb);
+            foreach (var actorId in new[] { 0, disabled.Id, staff.Id, contentEditor.Id, int.MaxValue })
+            {
+                Assert.Equal("denied", (await shop.Handle(new GetMyCart(actorId), ct)).Error);
+                Assert.Equal("denied", (await shop.Handle(new ChangeMyCart(actorId, new string('a', 64), CartChange.Clear), ct)).Error);
+            }
+            var initial = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.True(initial.Editable);
+            var line = Assert.Single(initial.Items);
+            Assert.Equal(2, line.Quantity);
+            Assert.True(line.Available);
+            Assert.Equal(offer.Id, line.OfferId);
+            var otherView = (await shop.Handle(new GetMyCart(other.Id), ct)).Data!;
+            Assert.Equal(otherItemId, Assert.Single(otherView.Items).Id);
+            Assert.NotEqual(initial.Revision, otherView.Revision);
+            Assert.Equal("not_found", (await shop.Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Remove, ItemId: otherItemId), ct)).Error);
+            Assert.Equal("cart_conflict", (await shop.Handle(new ChangeMyCart(other.Id, initial.Revision, CartChange.Clear), ct)).Error);
+            Assert.Equal("invalid_arguments", (await shop.Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Update, ItemId: line.Id, Quantity: 0), ct)).Error);
+            Assert.Equal("offer_unavailable", (await shop.Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Update, ItemId: line.Id, Quantity: 100), ct)).Error);
+            Assert.Equal("item_exists_use_update", (await shop.Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Add, OfferId: offer.Id, Quantity: 1), ct)).Error);
+            Assert.True((await shop.Handle(new ValidateMyCart(owner.Id), ct)).Data!.Valid);
+            var quote = (await shop.Handle(new PreviewMyCart(owner.Id, shipping.Id, coupon.Code.ToLowerInvariant()), ct)).Data!;
+            Assert.Equal(200m, quote.ItemsTotal);
+            Assert.Equal(40m, quote.ProductDiscount);
+            Assert.Equal(16m, quote.CouponDiscount);
+            Assert.Equal(10m, quote.ShippingCost);
+            Assert.Equal(154m, quote.EstimatedTotal);
+            Assert.True(quote.ShippingIncluded);
+            Assert.Equal("coupon_invalid", (await shop.Handle(new PreviewMyCart(owner.Id, shipping.Id, foreignCoupon.Code), ct)).Error);
+            Assert.False((await shop.Handle(new ValidateMyCoupon(owner.Id, foreignCoupon.Code), ct)).Data!.Valid);
+            Assert.False((await shop.Handle(new ValidateMyCoupon(owner.Id, "MISSING-" + suffix), ct)).Data!.Valid);
+            Assert.Equal(16m, (await shop.Handle(new ValidateMyCoupon(owner.Id, coupon.Code), ct)).Data!.DiscountAmount);
+            Assert.Equal("shipping_unavailable", (await shop.Handle(new PreviewMyCart(owner.Id, int.MaxValue, null), ct)).Error);
+
+            await using var racingDb1 = NewContext();
+            await using var racingDb2 = NewContext();
+            var competing = await Task.WhenAll(
+                Shopping(racingDb1).Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Update, ItemId: line.Id, Quantity: 3), ct),
+                Shopping(racingDb2).Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Update, ItemId: line.Id, Quantity: 4), ct));
+            Assert.Single(competing.Where(x => x.Ok));
+            Assert.Equal("cart_conflict", Assert.Single(competing.Where(x => !x.Ok)).Error);
+            shopDb.ChangeTracker.Clear();
+            var changed = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.NotEqual(initial.Revision, changed.Revision);
+            Assert.Equal("cart_conflict", (await shop.Handle(new ChangeMyCart(owner.Id, initial.Revision, CartChange.Clear), ct)).Error);
+
+            // A normal storefront write also invalidates a delegated revision.
+            Assert.True((await cartCommands.Handle(new UpdateCartItemCommand { Id = line.Id, ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 5 }, ct)).IsSuccess);
+            db.ChangeTracker.Clear();
+            Assert.Equal("cart_conflict", (await shop.Handle(new ChangeMyCart(owner.Id, changed.Revision, CartChange.Clear), ct)).Error);
+            shopDb.ChangeTracker.Clear();
+            var current = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.Equal(5, Assert.Single(current.Items).Quantity);
+            var removed = await shop.Handle(new ChangeMyCart(owner.Id, current.Revision, CartChange.Remove, ItemId: line.Id), ct);
+            Assert.True(removed.Ok);
+            shopDb.ChangeTracker.Clear();
+            var empty = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.Empty(empty.Items);
+            Assert.False((await shop.Handle(new ValidateMyCart(owner.Id), ct)).Data!.Valid);
+            var added = await shop.Handle(new ChangeMyCart(owner.Id, empty.Revision, CartChange.Add, OfferId: offer.Id, Quantity: 2), ct);
+            Assert.True(added.Ok);
+            shopDb.ChangeTracker.Clear();
+            var restored = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.Equal(2, Assert.Single(restored.Items).Quantity);
+            var cleared = await shop.Handle(new ChangeMyCart(owner.Id, restored.Revision, CartChange.Clear), ct);
+            Assert.True(cleared.Ok);
+            shopDb.ChangeTracker.Clear();
+            var clearedView = (await shop.Handle(new GetMyCart(owner.Id), ct)).Data!;
+            Assert.Empty(clearedView.Items);
+            Assert.False((await shop.Handle(new ChangeMyCart(owner.Id, clearedView.Revision, CartChange.Clear), ct)).Data!.Changed);
+            shopDb.ChangeTracker.Clear();
+            Assert.True((await shop.Handle(new ChangeMyCart(owner.Id, clearedView.Revision, CartChange.Add, OfferId: offer.Id, Quantity: 2), ct)).Ok);
+            Assert.Equal(3, Assert.Single((await shop.Handle(new GetMyCart(other.Id), ct)).Data!.Items).Quantity);
+            Assert.Equal(16, await shopDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+            Assert.Equal(0, await shopDb.DiscountCode.AsNoTracking().Where(c => c.Id == coupon.Id).Select(c => c.UsedCount).SingleAsync(ct));
+            Assert.Equal(0, await shopDb.DiscountCode.AsNoTracking().Where(c => c.Id == foreignCoupon.Id).Select(c => c.UsedCount).SingleAsync(ct));
+            Assert.Equal(2, await shopDb.Orders.AsNoTracking().CountAsync(o => o.UserId == owner.Id, ct));
+        }
         db.ChangeTracker.Clear();
         CheckoutCartCommand Checkout(string? promo, int? shippingId = null, int? methodId = null) => new()
         {

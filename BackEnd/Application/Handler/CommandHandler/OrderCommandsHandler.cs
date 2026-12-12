@@ -57,6 +57,7 @@ using OnlineShop.Domain.Enums;
             return CustomerAccess.CommerceDenied<OrderIdDto>();
 
         await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        await _cartRepo.LockOwnerAsync(userId, cancellationToken);
         await _repo.LockCheckoutAsync(userId, request.ShippingAddressId, request.ShippingMethodId,
             request.PaymentMethodId, code, cancellationToken);
         address = await _repo.GetUserAddressByIdAsync(request.ShippingAddressId);

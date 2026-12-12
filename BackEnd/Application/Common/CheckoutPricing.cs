@@ -16,6 +16,14 @@ public static class CheckoutPricing
     public static CheckoutQuote? Calculate(IEnumerable<CartItem> items, decimal shipping,
         DiscountCode? coupon, int actorId, DateTime now)
     {
+        var quote = CalculatePreview(items, shipping, coupon, actorId, now);
+        return quote != null && IsGatewayAmountValid(quote.Final) ? quote : null;
+    }
+
+    // Observational basket quote, deliberately independent of gateway constraints.
+    public static CheckoutQuote? CalculatePreview(IEnumerable<CartItem> items, decimal shipping,
+        DiscountCode? coupon, int actorId, DateTime now)
+    {
         if (shipping < 0 || shipping > Maximum || shipping != Round(shipping)) return null;
         var rows = items.Where(i => !i.IsDeleted && i.IsActive).ToList();
         if (rows.Count == 0 || rows.Any(i => i.Quantity <= 0)) return null;
@@ -62,6 +70,6 @@ public static class CheckoutPricing
         }
         var discount = productDiscount + codeDiscount;
         var final = total - discount + shipping;
-        return !IsGatewayAmountValid(final) ? null : new(total, shipping, discount, final);
+        return final < 0 || final > Maximum ? null : new(total, shipping, discount, final);
     }
 }

@@ -131,7 +131,7 @@ public sealed class CustomerOAuthTests
         {
             var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             await applications.CreateAsync(CustomerOAuth.CreateDescriptor(clientId, Redirect, [Scope], Resource));
-            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope, "customer.addresses.read", "customer.orders.read"], Resource));
+            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope, "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write"], Resource));
             await applications.CreateAsync(ServiceClientProvisioning.CreateDescriptor(machine, machineSecret, [ServiceIdentityPolicies.ReadScope], WorkloadResource));
         }
         using var http = app.GetTestClient();
@@ -325,6 +325,95 @@ public sealed class CustomerOAuthTests
         Assert.Equal(calls, probe.Calls);
         using var otherService = await Raw("/mcp/service", secondToken);
         Assert.False(otherService.IsSuccessStatusCode);
+        // Shopping discovery is scope-specific. Write is never inherited from read.
+        var cartReadToken = await Token(await Code(otherClient, "customer.cart.read", otherHuman), otherClient);
+        using var cartReadHttp = app.GetTestClient();
+        cartReadHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cartReadToken);
+        await using var cartReadMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "cart-read" }, cartReadHttp));
+        Assert.Equal(new[] { "customer_health", "get_my_cart", "preview_cart_total", "validate_cart", "validate_discount_code" },
+            (await cartReadMcp.ListToolsAsync()).Select(x => x.Name).Order().ToArray());
+        var cartRead = await cartReadMcp.CallToolAsync("get_my_cart", new Dictionary<string, object?>());
+        Assert.NotEqual(true, cartRead.IsError);
+        var revision = cartRead.StructuredContent!.Value.GetProperty("data").GetProperty("revision").GetString()!;
+        Assert.Equal(CustomerWireHandlers.CartRevision(otherId), revision);
+        var beforeDenied = probe.Changes;
+        string CallArgs(string name, object body) => ",\"params\":" + JsonSerializer.Serialize(new { name, arguments = new { request = body } });
+        using var readCannotWrite = await Raw(CustomerOAuth.McpPath, cartReadToken, "tools/call",
+            CallArgs("add_cart_item", new { expected_revision = revision, offer_id = 1, quantity = 2 }));
+        Assert.Equal(beforeDenied, probe.Changes);
+        var writeOnlyToken = await Token(await Code(otherClient, "customer.cart.write", otherHuman), otherClient);
+        using var writeOnlyHttp = app.GetTestClient();
+        writeOnlyHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", writeOnlyToken);
+        await using var writeOnlyMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "cart-write-only" }, writeOnlyHttp));
+        Assert.Equal("customer_health", Assert.Single(await writeOnlyMcp.ListToolsAsync()).Name);
+        var cartWriteToken = await Token(await Code(otherClient, "customer.cart.read customer.cart.write", otherHuman), otherClient);
+        using var cartWriteHttp = app.GetTestClient();
+        cartWriteHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cartWriteToken);
+        await using var cartWriteMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "cart-write" }, cartWriteHttp));
+        var cartTools = await cartWriteMcp.ListToolsAsync();
+        Assert.Equal(new[] { "add_cart_item", "clear_my_cart", "customer_health", "get_my_cart", "preview_cart_total",
+            "remove_cart_item", "update_cart_item", "validate_cart", "validate_discount_code" }, cartTools.Select(x => x.Name).Order().ToArray());
+        Assert.False(cartTools.Single(x => x.Name == "add_cart_item").ProtocolTool.Annotations?.ReadOnlyHint == true);
+        Assert.True(cartTools.Single(x => x.Name == "clear_my_cart").ProtocolTool.Annotations?.ReadOnlyHint == true);
+        foreach (var tool in cartTools)
+        {
+            var schema = tool.ProtocolTool.InputSchema.GetRawText();
+            Assert.DoesNotContain("customerId", schema);
+            Assert.DoesNotContain("customer_id", schema);
+            Assert.DoesNotContain("userId", schema);
+            Assert.DoesNotContain("user_id", schema);
+        }
+        foreach (var name in new[] { "validate_cart", "preview_cart_total", "validate_discount_code" })
+        {
+            var args = new Dictionary<string, object?>();
+            if (name == "validate_discount_code") args["request"] = new { code = "FIXTURE" };
+            var read = await cartWriteMcp.CallToolAsync(name, args);
+            Assert.NotEqual(true, read.IsError);
+            Assert.Equal(otherId, probe.LastCustomerId);
+        }
+        foreach (var name in new[] { "add_cart_item", "update_cart_item", "remove_cart_item" })
+        {
+            object body = name switch
+            {
+                "add_cart_item" => new { expected_revision = revision, offer_id = 1, quantity = 2 },
+                "update_cart_item" => new { expected_revision = revision, item_id = 1, quantity = 3 },
+                _ => new { expected_revision = revision, item_id = 1 }
+            };
+            var result = await cartWriteMcp.CallToolAsync(name, new Dictionary<string, object?> { ["request"] = body });
+            Assert.NotEqual(true, result.IsError);
+            Assert.Equal(otherId, probe.LastCustomerId);
+        }
+        Assert.Equal(beforeDenied + 3, probe.Changes);
+        using var injectedCartActor = await Raw(CustomerOAuth.McpPath, cartWriteToken, "tools/call",
+            CallArgs("update_cart_item", new { expected_revision = revision, item_id = 1, quantity = 3, customer_id = userId }));
+        Assert.Equal(beforeDenied + 3, probe.Changes);
+        var clearLink = await cartWriteMcp.CallToolAsync("clear_my_cart", new Dictionary<string, object?> { ["request"] = new { expected_revision = revision } });
+        Assert.NotEqual(true, clearLink.IsError);
+        Assert.Equal("https://store.example.test/auth/agent-consent?cart_clear=" + revision,
+            clearLink.StructuredContent!.Value.GetProperty("data").GetProperty("confirmationUrl").GetString());
+        Assert.True(clearLink.StructuredContent.Value.GetProperty("data").GetProperty("requiresHumanConfirmation").GetBoolean());
+        Assert.Equal(beforeDenied + 3, probe.Changes);
+        using var foreignPreview = await HumanRequest(HttpMethod.Get, "/api/customer-oauth/cart/clear-preview?revision=" + revision, human);
+        Assert.Equal(HttpStatusCode.Conflict, foreignPreview.StatusCode);
+        using var ownPreview = await HumanRequest(HttpMethod.Get, "/api/customer-oauth/cart/clear-preview?revision=" + revision, otherHuman);
+        Assert.Equal(HttpStatusCode.OK, ownPreview.StatusCode);
+        async Task<HttpResponseMessage> ConfirmClear(string bearer)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/customer-oauth/cart/clear");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            request.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["revision"] = revision });
+            return await http.SendAsync(request);
+        }
+        using var delegatedClear = await ConfirmClear(cartWriteToken);
+        Assert.False(delegatedClear.IsSuccessStatusCode);
+        using var foreignClear = await ConfirmClear(human);
+        Assert.Equal(HttpStatusCode.Conflict, foreignClear.StatusCode);
+        Assert.Equal(beforeDenied + 3, probe.Changes);
+        using var confirmedClear = await ConfirmClear(otherHuman);
+        Assert.Equal(HttpStatusCode.OK, confirmedClear.StatusCode);
+        Assert.Equal(CartChange.Clear, probe.LastChange);
+        Assert.Equal(otherId, probe.LastCustomerId);
+        Assert.Equal(beforeDenied + 4, probe.Changes);
         // Owner revocation below must leave the other customer's independent grant valid.
 
 
@@ -362,6 +451,11 @@ public sealed class CustomerOAuthTests
         Assert.Equal(HttpStatusCode.NoContent, cleanOther.StatusCode);
         using var otherRevoked = await Raw(CustomerOAuth.McpPath, secondToken);
         Assert.False(otherRevoked.IsSuccessStatusCode);
+        var writesBeforeRevoked = probe.Changes;
+        using var revokedWrite = await Raw(CustomerOAuth.McpPath, cartWriteToken, "tools/call",
+            CallArgs("remove_cart_item", new { expected_revision = revision, item_id = 1 }));
+        Assert.False(revokedWrite.IsSuccessStatusCode);
+        Assert.Equal(writesBeforeRevoked, probe.Changes);
         using var unusedRevoked = await Exchange(unusedCode, verifier);
         Assert.False(unusedRevoked.IsSuccessStatusCode);
         using var replay = await Exchange(code, verifier);
@@ -397,6 +491,9 @@ public sealed class CustomerWireProbe
     public int Calls { get; private set; }
     public int LastCustomerId { get; private set; }
     public void Observe(int id) { Calls++; LastCustomerId = id; }
+    public int Changes { get; private set; }
+    public CartChange? LastChange { get; private set; }
+    public void ObserveChange(CartChange change) { Changes++; LastChange = change; }
 }
 public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
     IRequestHandler<ReadMyProfile, CustomerReadResult<CustomerProfile>>,
@@ -404,7 +501,12 @@ public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
     IRequestHandler<ReadMyAddress, CustomerReadResult<AddressDetails>>,
     IRequestHandler<ListMyOrders, CustomerReadResult<CustomerPage<CustomerOrderSummary>>>,
     IRequestHandler<ReadMyOrder, CustomerReadResult<CustomerOrderDetails>>,
-    IRequestHandler<ReadMyOrderStatus, CustomerReadResult<CustomerOrderStatus>>
+    IRequestHandler<ReadMyOrderStatus, CustomerReadResult<CustomerOrderStatus>>,
+    IRequestHandler<GetMyCart, CustomerReadResult<CustomerCartView>>,
+    IRequestHandler<ValidateMyCart, CustomerReadResult<CartValidation>>,
+    IRequestHandler<PreviewMyCart, CustomerReadResult<CartQuotePreview>>,
+    IRequestHandler<ValidateMyCoupon, CustomerReadResult<CouponValidation>>,
+    IRequestHandler<ChangeMyCart, CustomerReadResult<CartMutationReceipt>>
 {
     private Task<CustomerReadResult<T>> Return<T>(int actor, T value) where T : class
     {
@@ -424,4 +526,22 @@ public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
         Return(q.CustomerId, new CustomerOrderDetails(Order(q.OrderId), "wire-order", new CustomerPage<CustomerOrderItem>([], null)));
     public Task<CustomerReadResult<CustomerOrderStatus>> Handle(ReadMyOrderStatus q, CancellationToken ct) =>
         Return(q.CustomerId, new CustomerOrderStatus(q.OrderId, "Pending", "wire-order"));
+    public static string CartRevision(int actor) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("cart-" + actor))).ToLowerInvariant();
+    public Task<CustomerReadResult<CustomerCartView>> Handle(GetMyCart q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerCartView(CartRevision(q.CustomerId), true,
+            [new CartLine(1, 1, 1, "wire-cart", null, null, 2, true, true, 100m, 100m)]));
+    public Task<CustomerReadResult<CartValidation>> Handle(ValidateMyCart q, CancellationToken ct) =>
+        Return(q.CustomerId, new CartValidation(CartRevision(q.CustomerId), true, null));
+    public Task<CustomerReadResult<CartQuotePreview>> Handle(PreviewMyCart q, CancellationToken ct) =>
+        Return(q.CustomerId, new CartQuotePreview(CartRevision(q.CustomerId), 200m, 0m, 0m, 0m, false, 200m, DateTime.UnixEpoch));
+    public Task<CustomerReadResult<CouponValidation>> Handle(ValidateMyCoupon q, CancellationToken ct) =>
+        Return(q.CustomerId, new CouponValidation(CartRevision(q.CustomerId), false, 0));
+    public Task<CustomerReadResult<CartMutationReceipt>> Handle(ChangeMyCart q, CancellationToken ct)
+    {
+        if (q.Revision != CartRevision(q.CustomerId))
+            return Task.FromResult(CustomerReadResult<CartMutationReceipt>.Fail("cart_conflict"));
+        probe.ObserveChange(q.Change);
+        return Return(q.CustomerId, new CartMutationReceipt(new string('f', 64), true));
+    }
+
 }

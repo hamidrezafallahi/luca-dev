@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using global::Application.Common;
+using global::Application.Capabilities.Customer;
+using MediatR;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -26,7 +28,7 @@ public static class CustomerOAuth
     public const string SubjectPrefix = "customer:";
     public const string ClientPrefix = "customer-client-";
     public const string ClientClaim = "luca_customer_client";
-    public static readonly string[] Scopes = ["customer.profile.read", "customer.addresses.read", "customer.orders.read", "customer.cart.read"];
+    public static readonly string[] Scopes = ["customer.profile.read", "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write"];
     public static bool ReservedClientId(string? id) => id?.StartsWith(ClientPrefix, StringComparison.Ordinal) == true;
     public static bool IsKnownScope(string scope) => Scopes.Contains(scope, StringComparer.Ordinal);
     public static bool Enabled(IConfiguration config) => config.GetValue<bool>("AgentInterface:CustomerEnabled") && config.GetValue<bool>("ServiceIdentity:Enabled");
@@ -129,6 +131,8 @@ public static class CustomerOAuth
         app.MapGet("/api/customer-oauth/grants", ListGrants).RequireAuthorization(HumanPolicy);
         app.MapPost("/api/customer-oauth/grants/{id}/revoke", RevokeGrant).RequireAuthorization(HumanPolicy);
         app.MapPost("/api/customer-oauth/grants/revoke-all", RevokeAll).RequireAuthorization(HumanPolicy);
+        app.MapGet("/api/customer-oauth/cart/clear-preview", CartClearPreview).RequireAuthorization(HumanPolicy);
+        app.MapPost("/api/customer-oauth/cart/clear", ConfirmCartClear).RequireAuthorization(HumanPolicy);
     }
 
     private static IResult Error(string error) => Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
@@ -269,6 +273,36 @@ public static class CustomerOAuth
         if (!CorrectOrigin(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return Results.NotFound();
         var actor = await CustomerAccess.ActiveActorAsync(ctx, users);
         return actor is { RoleId: 6 } ? Results.Ok(new { displayName = actor.FullName }) : Results.Forbid();
+    }
+
+    // Human site JWT only. A delegated MCP bearer cannot execute this operation.
+    // The browser bridge binds confirmation to its current session and revision.
+    private static async Task<IResult> CartClearPreview(HttpContext ctx, IUserRepository users, ISender sender)
+    {
+        ctx.Response.Headers.CacheControl = "no-store";
+        if (!CorrectOrigin(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return Results.NotFound();
+        var actor = await CustomerAccess.ActiveActorAsync(ctx, users);
+        if (actor is not { RoleId: 6 }) return Results.Forbid();
+        var revision = ctx.Request.Query["revision"];
+        if (revision.Count != 1 || !ShoppingCartHandler.ValidRevision(revision[0])) return Results.BadRequest();
+        var result = await sender.Send(new GetMyCart(actor.Id), ctx.RequestAborted);
+        if (!result.Ok || result.Data == null || !result.Data.Editable || result.Data.Revision != revision[0] || result.Data.Items.Count == 0)
+            return Results.Conflict();
+        return Results.Ok(result.Data);
+    }
+
+    private static async Task<IResult> ConfirmCartClear(HttpContext ctx, IUserRepository users, ISender sender)
+    {
+        ctx.Response.Headers.CacheControl = "no-store";
+        if (!CorrectOrigin(ctx, ctx.RequestServices.GetRequiredService<IConfiguration>())) return Results.NotFound();
+        var actor = await CustomerAccess.ActiveActorAsync(ctx, users);
+        if (actor is not { RoleId: 6 }) return Results.Forbid();
+        if (!ctx.Request.HasFormContentType || ctx.Request.ContentLength is > 1024) return Results.BadRequest();
+        var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+        if (form.Count != 1 || form["revision"].Count != 1 || !ShoppingCartHandler.ValidRevision(form["revision"][0]))
+            return Results.BadRequest();
+        var result = await sender.Send(new ChangeMyCart(actor.Id, form["revision"][0]!, CartChange.Clear), ctx.RequestAborted);
+        return result.Ok ? Results.Ok(result.Data) : Results.Conflict();
     }
 
     private static async Task<IResult> ListGrants(HttpContext ctx, IUserRepository users, IOpenIddictAuthorizationManager grants,

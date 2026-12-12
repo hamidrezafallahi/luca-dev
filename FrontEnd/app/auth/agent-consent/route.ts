@@ -12,6 +12,7 @@ const scopeLabels: Record<string, string> = {
   'customer.addresses.read': 'مشاهده آدرس‌ها / Read addresses',
   'customer.orders.read': 'مشاهده سفارش‌ها / Read orders',
   'customer.cart.read': 'مشاهده سبد خرید / Read cart',
+  'customer.cart.write': 'افزودن، تغییر تعداد و حذف اقلام سبد خرید / Edit cart items',
 };
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -93,6 +94,20 @@ export async function GET(req: Request) {
     if (!session.ok) return html('<p>نشست معتبر مشتری لازم است. در تب جداگانه دوباره وارد حساب شوید و صفحه را بارگذاری کنید.</p><a href="/fa/register" target="_blank" rel="noopener noreferrer">Sign in</a>', 401);
     const account = await session.json() as { displayName: string };
     const label = `<p>حساب فعلی / Current account: <strong>${escape(account.displayName)}</strong></p>`;
+    if (params.has('cart_clear')) {
+      const revision = params.get('cart_clear') ?? '';
+      if (params.getAll('cart_clear').length !== 1 || params.has('client_id') || !/^[a-f0-9]{64}$/.test(revision))
+        return html('Invalid cart confirmation.', 400);
+      const result = await upstream(cfg, access, '/api/customer-oauth/cart/clear-preview?revision=' + revision);
+      if (!result.ok) return html('سبد تغییر کرده یا متعلق به این حساب نیست. / Cart changed or belongs to another account.', 409);
+      const cart = await result.json() as { revision: string; editable: boolean; items: { id: number; name: string | null; variantName: string | null; variantValue: string | null; quantity: number }[] };
+      if (cart.revision !== revision || !cart.editable || !cart.items.length || cart.items.length > 100)
+        return html('Invalid cart confirmation.', 409);
+      return html(label + '<h2>تخلیه کامل سبد خرید / Clear entire cart</h2><p>همه اقلام زیر حذف می‌شوند. سفارش یا پرداختی انجام نمی‌شود.</p><ul>' +
+        cart.items.map(item => '<li>' + escape(item.name ?? ('Item #' + item.id)) + ' ' + escape(item.variantName) + ' ' + escape(item.variantValue) + ' × ' + escape(item.quantity) + '</li>').join('') +
+        '</ul><form method="post" action="/auth/agent-consent">' + signed(cfg, access, 'clear-cart', [revision]) +
+        hidden('revision', revision) + '<button type="submit" name="decision" value="approve">تأیید حذف تمام اقلام / Confirm clear</button></form><p><a href="/auth/agent-consent">انصراف / Cancel</a></p>');
+    }
     if (!params.has('client_id')) {
       const result = await upstream(cfg, access, '/api/customer-oauth/grants');
       if (!result.ok) return html('فهرست مجوزها در دسترس نیست.', 503);
@@ -102,7 +117,7 @@ export async function GET(req: Request) {
     }
     const values = requestFields(params, cfg);
     if (!values) return html('درخواست نامعتبر است. / Invalid request.', 400);
-    return html(label + `<p>کلاینت <code>${escape(values[0])}</code> درخواست دسترسی زیر را دارد:</p><ul>${values[3].split(' ').map(s => '<li>' + escape(scopeLabels[s]) + '</li>').join('')}</ul><p>مقصد بازگشت: <code>${escape(values[1])}</code></p><p>این مجوز شامل پرداخت یا تغییر اطلاعات نیست. دسترسی را می‌توانید لغو کنید.</p><form method="post" action="/auth/agent-consent">${signed(cfg, access, 'consent', values)}${fields.map((k, i) => hidden(k, values[i])).join('')}<button type="submit" name="decision" value="approve">تأیید / Allow</button><button type="submit" name="decision" value="deny">رد / Deny</button></form><p><a href="/auth/agent-consent">مدیریت مجوزهای قبلی</a></p>`);
+    return html(label + `<p>کلاینت <code>${escape(values[0])}</code> درخواست دسترسی زیر را دارد:</p><ul>${values[3].split(' ').map(s => '<li>' + escape(scopeLabels[s]) + '</li>').join('')}</ul><p>مقصد بازگشت: <code>${escape(values[1])}</code></p><p>این مجوز شامل پرداخت یا ثبت سفارش نیست. اگر مجوز تغییر سبد انتخاب شده باشد، ایجنت می‌تواند اقلام سبد را تغییر دهد. دسترسی را می‌توانید لغو کنید.</p><form method="post" action="/auth/agent-consent">${signed(cfg, access, 'consent', values)}${fields.map((k, i) => hidden(k, values[i])).join('')}<button type="submit" name="decision" value="approve">تأیید / Allow</button><button type="submit" name="decision" value="deny">رد / Deny</button></form><p><a href="/auth/agent-consent">مدیریت مجوزهای قبلی</a></p>`);
   } catch { return html('سرویس مجوز در دسترس نیست. / Service unavailable.', 503); }
 }
 export async function POST(req: Request) {
@@ -121,6 +136,14 @@ export async function POST(req: Request) {
   const params = new URLSearchParams(raw);
   if ([...params.keys()].some(k => params.getAll(k).length !== 1)) return html('Invalid request.', 400);
   try {
+    if (params.get('operation') === 'clear-cart') {
+      const revision = params.get('revision') ?? '';
+      if (!/^[a-f0-9]{64}$/.test(revision) || params.get('decision') !== 'approve' ||
+        !validTicket(cfg, access, 'clear-cart', [revision], params)) return html('Invalid cart confirmation.', 403);
+      const result = await upstream(cfg, access, '/api/customer-oauth/cart/clear', new URLSearchParams({ revision }));
+      if (!result.ok) return html('تخلیه سبد تأیید نشد؛ وضعیت فعلی را دوباره بررسی کنید. / Clear not confirmed; review the current cart.', result.status);
+      return html('<p>سبد خرید تأییدشده تخلیه شد. / Confirmed cart cleared.</p><p><a href="/auth/agent-consent">مدیریت مجوزها / Manage grants</a></p>');
+    }
     if (params.get('operation') === 'revoke-all') {
       if (!validTicket(cfg, access, 'revoke-all', [], params)) return html('Invalid consent session.', 403);
       const result = await upstream(cfg, access, '/api/customer-oauth/grants/revoke-all', new URLSearchParams());
