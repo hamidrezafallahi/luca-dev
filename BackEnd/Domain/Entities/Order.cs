@@ -235,7 +235,7 @@ namespace OnlineShop.Domain.Entities
         public void DeleteOrder(int currentUserId)
         {
             if (IsDeleted) return;
-            foreach (var item in Items)
+            foreach (var item in Items.Where(i => !i.IsDeleted))
             {
                 item.Delete(currentUserId);
             }

@@ -40,7 +40,7 @@ namespace OnlineShop.Domain.Entities
             if (Status != CartStatus.Active)
                 throw new DomainException("این سبد خرید دیگر فعال نیست و نمی‌توان کالایی به آن اضافه کرد.");
 
-            var existingItem = Items.FirstOrDefault(i => i.ProductOfferId == productOfferId);
+            var existingItem = Items.FirstOrDefault(i => !i.IsDeleted && i.ProductOfferId == productOfferId);
             if (existingItem is null)
             {
                 Items.Add(CartItem.Create(
@@ -63,7 +63,7 @@ namespace OnlineShop.Domain.Entities
         public void UpdateItems(List<CartItem> items, int currentUserId)
         {
             var itemsToRemove = Items
-                .Where(i => !items.Any(newItem => newItem.ProductOfferId == i.ProductOfferId))
+                .Where(i => !i.IsDeleted && !items.Any(newItem => newItem.ProductOfferId == i.ProductOfferId))
                 .ToList();
 
             foreach (var item in itemsToRemove)
@@ -74,7 +74,7 @@ namespace OnlineShop.Domain.Entities
 
             foreach (var newItem in items)
             {
-                var existingItem = Items.FirstOrDefault(i => i.ProductOfferId == newItem.ProductOfferId);
+                var existingItem = Items.FirstOrDefault(i => !i.IsDeleted && i.ProductOfferId == newItem.ProductOfferId);
 
                 if (existingItem == null)
                 {
@@ -99,7 +99,7 @@ namespace OnlineShop.Domain.Entities
 
         public void RemoveItem(int productOfferId, int currentUserId)
         {
-            var item = Items.FirstOrDefault(i => i.ProductOfferId == productOfferId);
+            var item = Items.FirstOrDefault(i => !i.IsDeleted && i.ProductOfferId == productOfferId);
             if (item is null)
                 throw new DomainException("این کالا در سبد خرید پیدا نشد.");
 

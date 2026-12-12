@@ -1,4 +1,5 @@
 ﻿using Application.Commands;
+using Microsoft.EntityFrameworkCore;
 using Application.Common;
 using Common;
 using MediatR;
@@ -6,14 +7,18 @@ using Microsoft.AspNetCore.Http;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
-    public class CartCommandHandler(ICartRepository _repo, ICartItemRepository _itemRepo, IProductOfferRepository _offerRepo, IHttpContextAccessor _accessor) : 
+    public class CartCommandHandler(ICartRepository _repo, ICartItemRepository _itemRepo, IProductOfferRepository _offerRepo, IHttpContextAccessor _accessor, IUserRepository _users) : 
         IRequestHandler<UpdateCartCommand, ServiceResult<IdDto>>,
         IRequestHandler<AddOrUpdateCartItemCommand, ServiceResult<CartReadModel>>,
         IRequestHandler<UpdateCartItemCommand, ServiceResult<IdDto>>,
         IRequestHandler<DecreaseCartItemCommand, ServiceResult<CartReadModel>>,
         IRequestHandler<ActiveCartItemCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteCartItemCommand, ServiceResult<IdDto>>,
-        IRequestHandler<SyncCartCommand, ServiceResult<CartReadModel>>
+        IRequestHandler<SyncCartCommand, ServiceResult<CartReadModel>>,
+        IRequestHandler<CreateCartCommand, ServiceResult<IdDto>>,
+        IRequestHandler<ClearCartCommand, ServiceResult<IdDto>>,
+        IRequestHandler<ActiveCartCommand, ServiceResult<IdDto>>,
+        IRequestHandler<DeleteCartCommand, ServiceResult<IdDto>>
     {
     // آیتم‌هایی که محصول/پیشنهادشان حذف شده یا پیدا نمی‌شود، از سبد کاربر پاک می‌شوند
     private static bool IsUnavailable(CartItem i) =>
@@ -29,11 +34,14 @@ using OnlineShop.Domain.Interfaces;
 
         public async Task<ServiceResult<IdDto>> Handle(UpdateCartCommand request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            var userId = actor.Id;
 
-            var cart = await _repo.GetByIdAsync(request.Id);
-            if (cart == null) return ServiceResult<IdDto>.Failed("سبد خرید یافت نشد");
+            var cart = await _repo.GetByIdWithItemsAsync(request.Id);
+            if (cart == null || cart.UserId != actor.Id || !cart.IsActive || cart.Status != CartStatus.Active ||
+                (request.UserId != 0 && request.UserId != actor.Id))
+                return CustomerAccess.CommerceDenied<IdDto>();
 
             var now = DateTime.UtcNow;
             var cartItems = new List<CartItem>();
@@ -41,7 +49,8 @@ using OnlineShop.Domain.Interfaces;
             foreach (var i in request.Items)
             {
                 var offer = await _offerRepo.GetByIdAsync(i.ProductOfferId);   // ← i.ProductOfferId
-                if (offer == null) continue;
+                if (offer == null || !offer.IsActive || offer.ProductId != i.ProductId || i.Quantity <= 0)
+                    return ServiceResult<IdDto>.Failed("کالای نامعتبر در سبد خرید.");
 
                 var unitPrice = offer.GetFinalPrice(now);
                 var item = CartItem.Create(
@@ -50,12 +59,12 @@ using OnlineShop.Domain.Interfaces;
                     i.ProductOfferId,      // ← تغییر
                     unitPrice,
                     i.Quantity,
-                    userId.Value
+                    userId
                 );
                 cartItems.Add(item);
             }
 
-            cart.UpdateItems(cartItems, userId.Value);
+            cart.UpdateItems(cartItems, userId);
             await _repo.SaveChangesAsync(cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
@@ -63,21 +72,23 @@ using OnlineShop.Domain.Interfaces;
         public async Task<ServiceResult<CartReadModel>> Handle(AddOrUpdateCartItemCommand request, CancellationToken cancellationToken)
         {
             
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<CartReadModel>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<CartReadModel>.Unauthorized();
+            var userId = actor.Id;
 
-            var cart = await _repo.GetUserCartAsync(userId.Value);
+            var cart = await _repo.GetUserCartAsync(userId);
             if (cart == null)
             {
-                cart = Cart.Create(userId.Value, new List<CartItem>(), userId.Value);
+                cart = Cart.Create(userId, new List<CartItem>(), userId);
                 await _repo.AddAsync(cart);
                 await _repo.SaveChangesAsync(cancellationToken);
             }
 
+            if (!cart.IsActive || cart.Status != CartStatus.Active) return CustomerAccess.CommerceDenied<CartReadModel>();
             var now = DateTime.UtcNow;
-            var purged = PurgeUnavailable(cart, userId.Value);
+            var purged = PurgeUnavailable(cart, userId);
             var offer = await _offerRepo.GetByIdAsync(request.ProductOfferId);
-            if (offer == null)
+            if (offer == null || !offer.IsActive || offer.ProductId != request.ProductId || request.Quantity <= 0)
             {
                 if (purged.Count > 0) await _itemRepo.SaveChangesAsync(cancellationToken);
                 return ServiceResult<CartReadModel>.Failed("پیشنهاد محصول یافت نشد");
@@ -89,16 +100,16 @@ using OnlineShop.Domain.Interfaces;
 
             if (existingItem == null)
             {
-                var newItem = CartItem.Create(cart.Id, request.ProductId, request.ProductOfferId, unitPrice, request.Quantity, userId.Value);
+                var newItem = CartItem.Create(cart.Id, request.ProductId, request.ProductOfferId, unitPrice, request.Quantity, userId);
                 await _itemRepo.AddAsync(newItem);
             }
             else
             {
-                existingItem.UpdateQuantity(existingItem.Quantity + request.Quantity, userId.Value);
+                existingItem.UpdateQuantity(existingItem.Quantity + request.Quantity, userId);
             }
 
             await _itemRepo.SaveChangesAsync(cancellationToken);
-            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
             if (updatedCart != null)
             {
                 foreach (var item in updatedCart.Items)
@@ -113,11 +124,15 @@ using OnlineShop.Domain.Interfaces;
     public async Task<ServiceResult<IdDto>> Handle(UpdateCartItemCommand request, CancellationToken cancellationToken)
     {
        
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-        var cart = await _repo.GetUserCartAsync(userId.Value);
-        if (cart == null) return ServiceResult<IdDto>.Failed("سبد یافت نشد");
-        var purged = PurgeUnavailable(cart, userId.Value);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            var userId = actor.Id;
+        var cart = await _repo.GetUserCartAsync(userId);
+        if (cart == null || !cart.IsActive || cart.Status != CartStatus.Active) return CustomerAccess.CommerceDenied<IdDto>();
+        if (request.Id != 0 && !cart.Items.Any(i => i.Id == request.Id && !i.IsDeleted &&
+            i.ProductId == request.ProductId && i.ProductOfferId == request.ProductOfferId))
+            return CustomerAccess.CommerceDenied<IdDto>();
+        var purged = PurgeUnavailable(cart, userId);
         var existingItem = cart.Items.FirstOrDefault(i => !i.IsDeleted && i.ProductId == request.ProductId && i.ProductOfferId == request.ProductOfferId) ?? null;
         if (existingItem == null)
         {
@@ -126,14 +141,16 @@ using OnlineShop.Domain.Interfaces;
             return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
         }
 
+        if ((request.Id != 0 && request.Id != existingItem.Id) || request.Quantity <= 0)
+            return CustomerAccess.CommerceDenied<IdDto>();
         existingItem.Update(request.ProductId,
       request.ProductOfferId,
       request.Quantity,
-      userId.Value);
+      userId);
 
          await _itemRepo.SaveChangesAsync(cancellationToken);
 
-        var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+        var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
 
         if (updatedCart != null)
         {
@@ -144,17 +161,18 @@ using OnlineShop.Domain.Interfaces;
             }
         }
 
-        return ServiceResult<IdDto>.Ok(new IdDto {Id= updatedCart.Id });
+        return ServiceResult<IdDto>.Ok(new IdDto {Id= updatedCart?.Id });
     }
 
     public async Task<ServiceResult<CartReadModel>> Handle(DecreaseCartItemCommand request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<CartReadModel>.Unauthorized();
-            var cart = await _repo.GetUserCartAsync(userId.Value);
-            if (cart == null) return ServiceResult<CartReadModel>.Failed("سبد یافت نشد");
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<CartReadModel>.Unauthorized();
+            var userId = actor.Id;
+            var cart = await _repo.GetUserCartAsync(userId);
+            if (cart == null || !cart.IsActive || cart.Status != CartStatus.Active) return CustomerAccess.CommerceDenied<CartReadModel>();
 
-            var purged = PurgeUnavailable(cart, userId.Value);
+            var purged = PurgeUnavailable(cart, userId);
 
             var existingItem = cart.Items.FirstOrDefault(i => !i.IsDeleted && i.ProductId == request.ProductId && i.ProductOfferId == request.ProductOfferId) ?? null;
             if (existingItem == null && purged.Count == 0) return ServiceResult<CartReadModel>.Failed("این کالا در سبد خرید شما پیدا نشد.");
@@ -162,14 +180,14 @@ using OnlineShop.Domain.Interfaces;
             if (existingItem != null)
             {
                 if (existingItem.Quantity > 1)
-                    existingItem.UpdateQuantity(existingItem.Quantity - 1, userId.Value);
+                    existingItem.UpdateQuantity(existingItem.Quantity - 1, userId);
                 else
-                    existingItem.Delete(userId.Value);
+                    existingItem.Delete(userId);
             }
 
             await _itemRepo.SaveChangesAsync(cancellationToken);
 
-            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
 
             if (updatedCart != null)
             {
@@ -185,20 +203,23 @@ using OnlineShop.Domain.Interfaces;
         public async Task<ServiceResult<IdDto>> Handle(DeleteCartItemCommand request, CancellationToken cancellationToken)
         {
  
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            var userId = actor.Id;
 
-            var cartItem = await _itemRepo.GetByIdAsync(request.Id);
-            if (cartItem == null) return ServiceResult<IdDto>.Failed("آیتم سبد پیدا نشد.");
+            var cartItem = await _itemRepo.Query(i => i.Id == request.Id && !i.Cart.IsDeleted &&
+                i.Cart.UserId == actor.Id && i.Cart.IsActive && i.Cart.Status == CartStatus.Active)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (cartItem == null) return CustomerAccess.CommerceDenied<IdDto>();
 
-            cartItem.Delete(userId.Value);
+            cartItem.Delete(userId);
 
             // هم‌زمان آیتم‌های نامعتبر (محصول حذف‌شده) را هم پاک می‌کنیم
-            var cart = await _repo.GetUserCartAsync(userId.Value);
-            if (cart != null) PurgeUnavailable(cart, userId.Value);
+            var cart = await _repo.GetUserCartAsync(userId);
+            if (cart != null) PurgeUnavailable(cart, userId);
             await _itemRepo.SaveChangesAsync(cancellationToken);
 
-            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
             if (updatedCart != null)
             {
                 foreach (var item in updatedCart.Items)
@@ -208,21 +229,24 @@ using OnlineShop.Domain.Interfaces;
                 }
             }
 
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = updatedCart.Id });
+            return ServiceResult<IdDto>.Ok(new IdDto { Id = updatedCart?.Id });
         }
     public async Task<ServiceResult<IdDto>> Handle(ActiveCartItemCommand request, CancellationToken cancellationToken)
     {
 
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null) return ServiceResult<IdDto>.Unauthorized();
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+            var userId = actor.Id;
 
-        var cartItem = await _itemRepo.GetByIdAsync(request.Id);
-        if (cartItem == null) return ServiceResult<IdDto>.Failed("آیتم سبد پیدا نشد.");
+        var cartItem = await _itemRepo.Query(i => i.Id == request.Id && !i.Cart.IsDeleted &&
+            i.Cart.UserId == actor.Id && i.Cart.IsActive && i.Cart.Status == CartStatus.Active)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (cartItem == null) return CustomerAccess.CommerceDenied<IdDto>();
 
-        cartItem.SetActive(request.IsActive, userId.Value);
+        cartItem.SetActive(request.IsActive, userId);
         await _itemRepo.SaveChangesAsync(cancellationToken);
 
-        var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+        var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
         if (updatedCart != null)
         {
             foreach (var item in updatedCart.Items)
@@ -232,24 +256,33 @@ using OnlineShop.Domain.Interfaces;
             }
         }
 
-        return ServiceResult<IdDto>.Ok(new IdDto {Id=updatedCart.Id });
+        return ServiceResult<IdDto>.Ok(new IdDto {Id=updatedCart?.Id });
     }
 
     public async Task<ServiceResult<CartReadModel>> Handle(SyncCartCommand request, CancellationToken cancellationToken)
         {
 
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<CartReadModel>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<CartReadModel>.Unauthorized();
+            var userId = actor.Id;
 
-            var userCart = await _repo.GetUserCartAsync(userId.Value) ?? Cart.Create(userId.Value, new List<CartItem>(), userId.Value);
-            if (userCart.Id == 0) await _repo.AddAsync(userCart);
+            // Persist a new aggregate before adding items through the separate item repository.
+            var userCart = await _repo.GetUserCartAsync(userId);
+            if (userCart == null)
+            {
+                userCart = Cart.Create(userId, new List<CartItem>(), userId);
+                await _repo.AddAsync(userCart);
+                await _repo.SaveChangesAsync(cancellationToken);
+            }
+            if (!userCart.IsActive || userCart.Status != CartStatus.Active)
+                return CustomerAccess.CommerceDenied<CartReadModel>();
 
             var now = DateTime.UtcNow;
 
             foreach (var clientItem in request.ClientItems)
             {
                 var offer = await _offerRepo.GetByIdAsync(clientItem.ProductOfferId);
-                if (offer == null) continue;
+                if (offer == null || !offer.IsActive || offer.ProductId != clientItem.ProductId || clientItem.Quantity <= 0) continue;
 
                 var unitPrice = offer.BasePrice;
 
@@ -257,18 +290,17 @@ using OnlineShop.Domain.Interfaces;
 
                 if (existing != null)
                 {
-                    existing.UpdateQuantity(clientItem.Quantity, userId.Value);
+                    existing.UpdateQuantity(clientItem.Quantity, userId);
                 }
                 else
                 {
-                    var newItem = CartItem.Create(userCart.Id, clientItem.ProductId, clientItem.ProductOfferId, unitPrice, clientItem.Quantity, userId.Value);
-                    await _itemRepo.AddAsync(newItem);
+                    userCart.AddItem(clientItem.ProductId, clientItem.ProductOfferId, clientItem.Quantity, unitPrice, userId);
                 }
             }
 
             await _itemRepo.SaveChangesAsync(cancellationToken);
 
-            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId.Value);
+            var updatedCart = await _itemRepo.GetUserCartSummaryAsync(userId);
             if (updatedCart != null)
             {
                 foreach (var item in updatedCart.Items)
@@ -280,4 +312,56 @@ using OnlineShop.Domain.Interfaces;
 
             return ServiceResult<CartReadModel>.Ok(updatedCart);
         }
+    
+    public async Task<ServiceResult<IdDto>> Handle(CreateCartCommand request, CancellationToken ct)
+    {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        if (request.UserId != 0 && request.UserId != actor.Id) return CustomerAccess.CommerceDenied<IdDto>();
+        var existing = await _repo.GetUserCartAsync(actor.Id);
+        if (existing != null) return ServiceResult<IdDto>.Failed("سبد خرید از قبل وجود دارد.");
+        var items = new List<CartItem>();
+        foreach (var item in request.Items)
+        {
+            var offer = await _offerRepo.GetByIdAsync(item.ProductOfferId);
+            if (offer == null || !offer.IsActive || offer.ProductId != item.ProductId || item.Quantity <= 0)
+                return ServiceResult<IdDto>.Failed("کالای نامعتبر در سبد خرید.");
+            items.Add(CartItem.Create(0, offer.ProductId, offer.Id, offer.BasePrice, item.Quantity, actor.Id));
+        }
+        var cart = Cart.Create(actor.Id, items, actor.Id);
+        await _repo.AddAsync(cart);
+        await _repo.SaveChangesAsync(ct);
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
     }
+
+    public async Task<ServiceResult<IdDto>> Handle(ClearCartCommand request, CancellationToken ct)
+    {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        var cart = await _repo.GetUserCartAsync(actor.Id);
+        if (cart == null) return ServiceResult<IdDto>.Ok(new IdDto());
+        if (!cart.IsActive || cart.Status != CartStatus.Active) return CustomerAccess.CommerceDenied<IdDto>();
+        await _repo.ClearCartAsync(actor.Id);
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
+    }
+
+    public async Task<ServiceResult<IdDto>> Handle(ActiveCartCommand request, CancellationToken ct)
+    {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IdDto>.Unauthorized();
+        if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<IdDto>();
+        var cart = await _repo.GetByIdAsync(request.Id);
+        if (cart == null || cart.Status != CartStatus.Active) return CustomerAccess.CommerceDenied<IdDto>();
+        cart.SetActive(request.IsActive, actor.Id);
+        await _repo.SaveChangesAsync(ct);
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = cart.Id });
+    }
+
+    // The existing one-to-one User/Cart constraint prevents safely soft-deleting
+    // and recreating a cart. Keep this previously unimplemented route fail-closed.
+    public async Task<ServiceResult<IdDto>> Handle(DeleteCartCommand request, CancellationToken ct)
+    {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        return actor == null ? ServiceResult<IdDto>.Unauthorized() : CustomerAccess.CommerceDenied<IdDto>();
+    }
+}

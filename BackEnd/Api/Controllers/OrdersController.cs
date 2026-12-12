@@ -10,6 +10,7 @@ namespace WebApi.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class OrdersController : BaseController
     {
         private readonly IMediator _mediator;
@@ -27,6 +28,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
@@ -37,16 +39,19 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(new GetOrderWithItemsQuery(id));
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // GET: api/orders/open
         [HttpGet("open")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IEnumerable<OrderDto>>> GetOpenOrders()
         {
             var result = await _mediator.Send(new GetOpenOrdersQuery());
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         [HttpPost("CheckoutCart")]
@@ -55,6 +60,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
        
@@ -65,6 +71,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -76,6 +83,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -87,6 +95,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -95,22 +104,26 @@ namespace WebApi.Controllers
 
         // POST: api/orders/ship
         [HttpPost("ship")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> ShipOrder([FromBody] ShipOrderCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         // POST: api/orders/deliver
         [HttpPost("deliver")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> DeliverOrder([FromBody] DeliverOrderCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -121,6 +134,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -131,6 +145,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -140,11 +155,13 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         [HttpPut("active")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> Active([FromBody] ActiveOrderCommand command)
         {
             if (!ModelState.IsValid)
@@ -153,17 +170,16 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
         [HttpDelete("deleteByjob")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> DeleteOrderAfterTime(int orderId)
         {
-            var command = new DeleteOrderCommand { Id = orderId };
-            var result = await _mediator.Send(command);
-            if (result.IsUnauthorized)
-                return Unauthorized(result);
-            return Ok(result);
+            // Scheduled expiry is an internal job, not an HTTP capability.
+            return StatusCode(403, Common.ServiceResult<IdDto>.Failed("این عملیات فقط توسط پردازش داخلی انجام می‌شود.", Common.ErrorCodes.Forbidden));
         }
 
         [HttpDelete("{orderId}/items/{productId}")]
@@ -178,15 +194,18 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
         [HttpDelete("{Id}")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> Delete(int id)
         {
             var result = await _mediator.Send(new DeleteOrderCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 

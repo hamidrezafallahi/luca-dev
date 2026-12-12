@@ -1,0 +1,339 @@
+using Application.Commands;
+using Application.Dtos;
+using Application.Queries;
+using Application.Handler.QueryHandler;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Tokens;
+using Infrastructure.Services;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using OnlineShop.Domain.Entities;
+using OnlineShop.Domain.Enums;
+using OnlineShop.Infrastructure.Persistence;
+using OnlineShop.Infrastructure.Persistence.Repositories;
+using OnlineShop.Infrastructure.Repositories;
+using System.Security.Claims;
+using Xunit;
+
+namespace Application.Tests;
+
+public sealed class CommerceOwnershipTests
+{
+    [ArticleIntegrationPostgresFact]
+    public async Task Owner_bound_cart_and_order_operations_do_not_trust_ids_or_role_claims()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+        var ct = CancellationToken.None;
+        var suffix = Guid.NewGuid().ToString("N");
+        var customer = await db.Roles.SingleAsync(r => r.RoleName == "Customer", ct);
+        var manager = await db.Roles.SingleAsync(r => r.RoleName == "StoreManager", ct);
+        var editor = await db.Roles.SingleAsync(r => r.RoleName == "ContentEditor", ct);
+        User Make(string label, Role role)
+        {
+            var u = User.Create(label, label + "-" + suffix + "@example.test", "09000000008", "");
+            u.SetSlug(label + "-" + suffix, 0);
+            u.SetRole(role, 0);
+            u.ChangePassword("fixture-only-password-hash", 0);
+            return u;
+        }
+        var owner = Make("cart-owner", customer);
+        var other = Make("cart-other", customer);
+        var staff = Make("cart-manager", manager);
+        var disabled = Make("cart-disabled", customer);
+        var contentEditor = Make("cart-editor", editor);
+        disabled.SetActive(false, 0);
+        db.Users.AddRange(owner, other, staff, disabled, contentEditor);
+        var category = Category.Create("commerce-" + suffix, "", "commerce-" + suffix, "", false, true, null, 0, "commerce-" + suffix);
+        var brand = Brand.Create("commerce-" + suffix, "", 0, "commerce-" + suffix);
+        db.Categories.Add(category);
+        db.Brands.Add(brand);
+        await db.SaveChangesAsync(ct);
+        var product = Product.Create("commerce-" + suffix, "", category.Id, brand.Id, 0, "commerce-" + suffix);
+        db.Products.Add(product);
+        await db.SaveChangesAsync(ct);
+        var offer = ProductOffers.Create(product.Id, staff.Id, 100m, 20, staff.Id);
+        var ownAddress = UserAddress.Create(owner.Id, "Owner", "09000000008", "City", "State", "1234567890", "Owner address", owner.Id);
+        var otherAddress = UserAddress.Create(other.Id, "Other", "09000000008", "City", "State", "1234567890", "Other private address", other.Id);
+        var shipping = ShippingMethod.Create("shipping-" + suffix, "", 1, 10m, false, staff.Id);
+        var payment = PaymentMethod.Create("payment-" + suffix, "fixture-" + suffix, true, null, 0, staff.Id);
+        db.ProductOffers.Add(offer);
+        db.Addresses.AddRange(ownAddress, otherAddress);
+        db.ShippingMethods.Add(shipping);
+        db.PaymentMethod.Add(payment);
+        await db.SaveChangesAsync(ct);
+
+        var ownCart = Cart.Create(owner.Id, [], owner.Id);
+        var otherCart = Cart.Create(other.Id, [], other.Id);
+        ownCart.AddItem(product.Id, offer.Id, 2, offer.BasePrice, owner.Id);
+        otherCart.AddItem(product.Id, offer.Id, 3, offer.BasePrice, other.Id);
+        db.Carts.AddRange(ownCart, otherCart);
+        var ownOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, payment.Id, 10m, 0, null);
+        var otherOrder = Order.Create(other.Id, otherAddress.Id, shipping.Id, payment.Id, 10m, 0, null);
+        var legacyOrder = Order.Create(owner.Id, otherAddress.Id, shipping.Id, payment.Id, 10m, 0, null);
+        ownOrder.AddItem(offer, 2, owner.Id);
+        otherOrder.AddItem(offer, 3, other.Id);
+        legacyOrder.AddItem(offer, 1, owner.Id);
+        offer.DecreaseInventory(6, staff.Id);
+        db.Orders.AddRange(ownOrder, otherOrder, legacyOrder);
+        await db.SaveChangesAsync(ct);
+        var ownItemId = Assert.Single(ownCart.Items).Id;
+        var otherItemId = Assert.Single(otherCart.Items).Id;
+        var otherOrderItem = Assert.Single(otherOrder.Items);
+        var ownOrderItem = Assert.Single(ownOrder.Items);
+
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        void SignIn(User? user, string claimedRole = "Customer") =>
+            accessor.HttpContext!.User = user == null ? new ClaimsPrincipal(new ClaimsIdentity()) :
+                new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()), new Claim(ClaimTypes.Role, claimedRole)], "test"));
+
+        var users = new UserRepository(db);
+        var carts = new CartRepository(db);
+        var items = new CartItemRepository(db);
+        var orders = new OrderRepository(db);
+        var orderItems = new OrderItemRepository(db);
+        var offers = new ProductOfferRepository(db);
+        var cartQueries = new CartQueryHandler(carts, accessor, null!, users);
+        var itemQueries = new CartItemQueryHandler(items, null!, carts, accessor, users);
+        var cartCommands = new CartCommandHandler(carts, items, offers, accessor, users);
+        var orderQueries = new OrderQueryHandler(orders, orderItems, null!, accessor, users);
+        var orderItemQueries = new OrderItemsQueryHandler(orderItems, null!, accessor, users, orders);
+        var orderCommands = new OrderCommandHandler(orders, orderItems, null!, accessor, null!, carts, new EfUnitOfWork(db), users);
+
+        SignIn(null);
+        Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsUnauthorized);
+        Assert.True((await itemQueries.Handle(new GetCartItemByIdQuery { Id = otherItemId }, ct)).IsUnauthorized);
+        Assert.True((await cartCommands.Handle(new DeleteCartItemCommand { Id = otherItemId }, ct)).IsUnauthorized);
+        Assert.True((await orderQueries.Handle(new GetOpenOrdersQuery(), ct)).IsUnauthorized);
+        Assert.True((await orderItemQueries.Handle(new GetOrderItemByIdQuery { Id = otherOrderItem.Id }, ct)).IsUnauthorized);
+        Assert.True((await orderCommands.Handle(new ApplyDiscountCodeCommand { OrderId = otherOrder.Id, CurrentUserId = staff.Id }, ct)).IsUnauthorized);
+
+        SignIn(owner, "Admin"); // a signed-in customer with a stale staff claim still has no staff privileges.
+        Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsForbidden);
+        Assert.True((await itemQueries.Handle(new GetAllCartItemsQuery(), ct)).IsForbidden);
+        Assert.True((await orderQueries.Handle(new GetOpenOrdersQuery(), ct)).IsForbidden);
+        Assert.True((await orderItemQueries.Handle(new GetOrderItemsQuery(), ct)).IsForbidden);
+        Assert.True((await cartQueries.Handle(new GetCartByIdQuery { Id = otherCart.Id }, ct)).IsForbidden);
+        Assert.True((await cartQueries.Handle(new GetDetailCartByIdQuery { Id = otherCart.Id }, ct)).IsForbidden);
+        Assert.True((await itemQueries.Handle(new GetCartItemByIdQuery { Id = otherItemId }, ct)).IsForbidden);
+        Assert.True((await itemQueries.Handle(new GetCartItemsByCartIdQuery { Id = otherCart.Id }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new CreateCartCommand { UserId = other.Id }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new UpdateCartCommand { Id = otherCart.Id, UserId = owner.Id }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new UpdateCartCommand { Id = ownCart.Id, UserId = other.Id }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new UpdateCartItemCommand { Id = otherItemId, ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 9 }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new DeleteCartItemCommand { Id = otherItemId }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new ActiveCartItemCommand { Id = otherItemId, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await cartCommands.Handle(new ActiveCartCommand { Id = otherCart.Id, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await orderQueries.Handle(new GetOrderWithItemsQuery(otherOrder.Id), ct)).IsForbidden);
+        Assert.True((await orderItemQueries.Handle(new GetItemsByOrderIdQuery { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderItemQueries.Handle(new GetOrderItemByIdQuery { Id = otherOrderItem.Id }, ct)).IsForbidden);
+        Assert.True((await orderItemQueries.Handle(new CalculateTotalPriceQuery { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new CheckoutCartCommand { ShippingAddressId = otherAddress.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new DeleteOrderCommand { Id = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ActiveOrderCommand { Id = otherOrder.Id, IsActive = false }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ShipOrderCommand { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new DeliverOrderCommand { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new PayOrderCommand { OrderId = ownOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ConfirmOrderCommand { OrderId = ownOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new AddOrderItemCommand { OrderId = otherOrder.Id, ProductOfferId = offer.Id, Quantity = 1 }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new UpdateOrderItemCommand { Id = otherOrderItem.Id, OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new DeleteOrderItemCommand { Id = otherOrderItem.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ActiveOrderItemCommand { Id = otherOrderItem.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new RemoveOrderItemCommand { OrderId = otherOrder.Id, ProductId = offer.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ApplyDiscountCodeCommand { OrderId = otherOrder.Id, CurrentUserId = staff.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new RemoveDiscountCodeCommand { OrderId = otherOrder.Id, CurrentUserId = staff.Id }, ct)).IsForbidden);
+        Assert.Equal(0, await orders.CreateOrderFromCartAsync(owner.Id, otherAddress.Id, shipping.Id, payment.Id, 10m, 0m, null));
+        Assert.Equal(3, Assert.Single(otherCart.Items).Quantity);
+        Assert.True(Assert.Single(otherCart.Items).IsActive);
+        Assert.False(Assert.Single(otherCart.Items).IsDeleted);
+        Assert.Equal(OrderStatus.Pending, otherOrder.Status);
+        Assert.Equal(14, offer.Inventory);
+
+        // Positive owner workflows, with actual repository and aggregate state.
+        Assert.Equal(owner.Id, (await cartQueries.Handle(new GetCartByIdQuery { Id = ownCart.Id }, ct)).Data!.UserId);
+        Assert.Equal(owner.Id, (await cartQueries.Handle(new GetDetailCartByIdQuery { Id = ownCart.Id }, ct)).Data!.UserId);
+        Assert.True((await cartQueries.Handle(new GetCartsByUserIdQuery(), ct)).IsSuccess);
+        Assert.Equal(ownItemId, (await itemQueries.Handle(new GetCartItemByIdQuery { Id = ownItemId }, ct)).Data!.Id);
+        Assert.Single((await itemQueries.Handle(new GetCartItemsByCartIdQuery { Id = ownCart.Id }, ct)).Data);
+        Assert.True((await cartCommands.Handle(new AddOrUpdateCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 1 }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new DecreaseCartItemCommand { ProductId = product.Id, ProductOfferId = offer.Id }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new UpdateCartItemCommand { Id = ownItemId, ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 4 }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new ActiveCartItemCommand { Id = ownItemId, IsActive = false }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new ActiveCartItemCommand { Id = ownItemId, IsActive = true }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new SyncCartCommand { ClientItems = [new CartItemSyncDto { ProductId = product.Id, ProductOfferId = offer.Id, Quantity = 2 }] }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new DeleteCartItemCommand { Id = ownItemId }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new ClearCartCommand(), ct)).IsSuccess);
+        Assert.Equal(2, (await orderQueries.Handle(new GetOrdersByUserIdQuery(), ct)).Data.Count());
+        Assert.Equal(owner.Id, (await orderQueries.Handle(new GetOrderWithItemsQuery(ownOrder.Id), ct)).Data!.UserId);
+        Assert.NotEqual(otherAddress.FullAddress, (await orderQueries.Handle(new GetOrderWithItemsQuery(legacyOrder.Id), ct)).Data!.ShippingAddress.FullAddress);
+        Assert.Equal(ownOrderItem.Id, (await orderItemQueries.Handle(new GetOrderItemByIdQuery { Id = ownOrderItem.Id }, ct)).Data!.Id);
+        Assert.Single((await orderItemQueries.Handle(new GetItemsByOrderIdQuery { OrderId = ownOrder.Id }, ct)).Data);
+        Assert.Equal(200m, (await orderItemQueries.Handle(new CalculateTotalPriceQuery { OrderId = ownOrder.Id }, ct)).Data.TotalPrice);
+
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = ownOrder.Id }, ct)).IsSuccess);
+        Assert.Equal(OrderStatus.Cancelled, ownOrder.Status);
+        Assert.Equal(16, offer.Inventory);
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = ownOrder.Id }, ct)).IsForbidden);
+        Assert.Equal(16, offer.Inventory);
+        // Existing payment attempt: cancellation must not release stock.
+        var attempted = Payment.Create(legacyOrder.Id, 110m, payment.Id, owner.Id);
+        db.Set<Payment>().Add(attempted);
+        await db.SaveChangesAsync(ct);
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = legacyOrder.Id }, ct)).IsForbidden);
+        Assert.Equal(16, offer.Inventory);
+
+        SignIn(disabled, "Admin");
+        Assert.True((await cartQueries.Handle(new GetCartsByUserIdQuery(), ct)).IsUnauthorized);
+        Assert.True((await cartCommands.Handle(new SyncCartCommand(), ct)).IsUnauthorized);
+        Assert.True((await orderQueries.Handle(new GetOrderWithItemsQuery(otherOrder.Id), ct)).IsUnauthorized);
+        Assert.True((await orderCommands.Handle(new CancelOrderCommand { OrderId = otherOrder.Id }, ct)).IsUnauthorized);
+
+        SignIn(contentEditor, "Admin");
+        Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsForbidden);
+        Assert.True((await orderQueries.Handle(new GetOpenOrdersQuery(), ct)).IsForbidden);
+
+        SignIn(staff, "StoreManager");
+        Assert.True((await cartQueries.Handle(new GetAllCartsQuery(), ct)).IsSuccess);
+        Assert.Equal(other.Id, (await cartQueries.Handle(new GetCartByIdQuery { Id = otherCart.Id }, ct)).Data!.UserId);
+        Assert.True((await itemQueries.Handle(new GetCartItemByIdQuery { Id = otherItemId }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new DeleteCartItemCommand { Id = otherItemId }, ct)).IsForbidden);
+        Assert.True((await orderQueries.Handle(new GetOpenOrdersQuery(), ct)).IsSuccess);
+        Assert.Equal(other.Id, (await orderQueries.Handle(new GetOrderWithItemsQuery(otherOrder.Id), ct)).Data!.UserId);
+        Assert.True((await orderItemQueries.Handle(new GetItemsByOrderIdQuery { OrderId = otherOrder.Id }, ct)).IsSuccess);
+        Assert.True((await orderCommands.Handle(new PayOrderCommand { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new DeleteOrderCommand { Id = legacyOrder.Id }, ct)).IsForbidden);
+        Assert.True((await orderCommands.Handle(new ActiveOrderCommand { Id = otherOrder.Id, IsActive = false }, ct)).IsSuccess);
+        Assert.True((await orderCommands.Handle(new ActiveOrderCommand { Id = otherOrder.Id, IsActive = true }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new ActiveCartCommand { Id = otherCart.Id, IsActive = false }, ct)).IsSuccess);
+        Assert.True((await cartCommands.Handle(new ActiveCartCommand { Id = otherCart.Id, IsActive = true }, ct)).IsSuccess);
+
+        // Paid fixture models the result of the separately tested gateway verification path.
+        otherOrder.Confirm(staff.Id);
+        otherOrder.Pay(staff.Id);
+        await db.SaveChangesAsync(ct);
+        SignIn(owner);
+        Assert.True((await orderCommands.Handle(new ShipOrderCommand { OrderId = otherOrder.Id }, ct)).IsForbidden);
+        SignIn(staff, "StoreManager");
+        Assert.True((await orderCommands.Handle(new ShipOrderCommand { OrderId = otherOrder.Id }, ct)).IsSuccess);
+        Assert.True((await orderCommands.Handle(new DeliverOrderCommand { OrderId = otherOrder.Id }, ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        var persisted = await db.CartItems.AsNoTracking().SingleAsync(i => i.Id == otherItemId, ct);
+        Assert.Equal(3, persisted.Quantity);
+        Assert.False(persisted.IsDeleted);
+        Assert.Equal(OrderStatus.Delivered, (await db.Orders.AsNoTracking().SingleAsync(o => o.Id == otherOrder.Id, ct)).Status);
+        Assert.Equal(OrderStatus.Cancelled, (await db.Orders.AsNoTracking().SingleAsync(o => o.Id == ownOrder.Id, ct)).Status);
+        Assert.Equal(16, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
+    }
+
+    [Fact]
+    public async Task Private_commerce_http_routes_require_authentication_and_staff_lists_reject_customers()
+    {
+        const string key = "commerce-authorization-test-signing-key-long-enough-for-hmac-sha-512!!";
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().AddApplicationPart(typeof(WebApi.Controllers.OrdersController).Assembly);
+        builder.Services.AddAuthentication("Bearer").AddJwtBearer(options =>
+        {
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true, ValidateAudience = true, ValidateLifetime = true,
+                ValidateIssuerSigningKey = true, ClockSkew = TimeSpan.Zero,
+                ValidIssuer = "commerce-test", ValidAudience = "commerce-test",
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key))
+            };
+        });
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        using var http = app.GetTestClient();
+        var routes = new (HttpMethod Method, string Path, bool Staff)[]
+        {
+            (HttpMethod.Get, "/api/carts", true),
+            (HttpMethod.Get, "/api/carts/1", false),
+            (HttpMethod.Get, "/api/carts/detailcart/1?id=2", false),
+            (HttpMethod.Get, "/api/carts/byUserId", false),
+            (HttpMethod.Post, "/api/carts", false),
+            (HttpMethod.Post, "/api/carts/sync", false),
+            (HttpMethod.Post, "/api/carts/clearcart", false),
+            (HttpMethod.Put, "/api/carts", false),
+            (HttpMethod.Put, "/api/carts/active", true),
+            (HttpMethod.Delete, "/api/carts/1", true),
+            (HttpMethod.Get, "/api/cartitems", true),
+            (HttpMethod.Get, "/api/cartitems/cart/1?id=2", false),
+            (HttpMethod.Get, "/api/cartitems/1", false),
+            (HttpMethod.Post, "/api/cartitems", false),
+            (HttpMethod.Post, "/api/cartitems/decrease", false),
+            (HttpMethod.Put, "/api/cartitems", false),
+            (HttpMethod.Put, "/api/cartitems/active", false),
+            (HttpMethod.Delete, "/api/cartitems/1", false),
+            (HttpMethod.Delete, "/api/cartitems/removeproductfromcart/1", false),
+            (HttpMethod.Get, "/api/orders/user", false),
+            (HttpMethod.Get, "/api/orders/1", false),
+            (HttpMethod.Get, "/api/orders/open", true),
+            (HttpMethod.Post, "/api/orders/checkoutcart", false),
+            (HttpMethod.Post, "/api/orders/confirm", false),
+            (HttpMethod.Post, "/api/orders/pay", false),
+            (HttpMethod.Post, "/api/orders/cancel", false),
+            (HttpMethod.Post, "/api/orders/ship", true),
+            (HttpMethod.Post, "/api/orders/deliver", true),
+            (HttpMethod.Post, "/api/orders/apply-discount", false),
+            (HttpMethod.Post, "/api/orders/remove-discount", false),
+            (HttpMethod.Put, "/api/orders/items", false),
+            (HttpMethod.Put, "/api/orders/active", true),
+            (HttpMethod.Delete, "/api/orders/deleteByjob?orderId=1", true),
+            (HttpMethod.Delete, "/api/orders/1/items/1", false),
+            (HttpMethod.Delete, "/api/orders/1", true),
+            (HttpMethod.Get, "/api/orderitems", true),
+            (HttpMethod.Get, "/api/orderitems/order/1", false),
+            (HttpMethod.Get, "/api/orderitems/1", false),
+            (HttpMethod.Get, "/api/orderitems/totalprice/1", false),
+            (HttpMethod.Post, "/api/orderitems/items", false),
+            (HttpMethod.Put, "/api/orderitems/items", false),
+            (HttpMethod.Put, "/api/orderitems/active", false),
+            (HttpMethod.Delete, "/api/orderitems/1", false)
+        };
+        // No mediator is registered: the denied request must stop before controller dispatch.
+        foreach (var route in routes)
+        {
+            using var request = new HttpRequestMessage(route.Method, route.Path);
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Jwt:Key"] = key, ["Jwt:Issuer"] = "commerce-test", ["Jwt:Audience"] = "commerce-test"
+        }).Build();
+        var token = new JwtService(config).GenerateToken(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "7"),
+            new Claim(ClaimTypes.Name, "Fixture"),
+            new Claim(ClaimTypes.Email, "fixture@example.test"),
+            new Claim(ClaimTypes.Role, "Customer")
+        ]);
+        foreach (var route in routes.Where(r => r.Staff))
+        {
+            using var request = new HttpRequestMessage(route.Method, route.Path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+    }
+
+}

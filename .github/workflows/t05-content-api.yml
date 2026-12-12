@@ -20,6 +20,15 @@ on:
       - 'BackEnd/Api/Controllers/BlogsController.cs'
       - 'BackEnd/Application.Tests/UploadFailureTests.cs'
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
+      - 'BackEnd/Application.Tests/CommerceOwnershipTests.cs'
+      - 'BackEnd/Application/Handler/**/Cart*Handler.cs'
+      - 'BackEnd/Application/Handler/**/CardQueryHandler.cs'
+      - 'BackEnd/Application/Handler/**/Order*Handler.cs'
+      - 'BackEnd/Application/Common/CustomerAccess.cs'
+      - 'BackEnd/Api/Controllers/Cart*Controller*.cs'
+      - 'BackEnd/Api/Controllers/Order*Controller.cs'
+      - 'BackEnd/Infrastructure/Repository/Cart*Repository.cs'
+      - 'BackEnd/Infrastructure/Repository/Order*Repository.cs'
       - '.github/workflows/t05-content-api.yml'
 permissions:
   contents: read
@@ -90,7 +99,7 @@ jobs:
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests|FullyQualifiedName~CommerceOwnershipTests"
       - name: Require reviewed committed delegated migration
         run: |
           if [ -f t05-approval-migration-not-committed ]; then

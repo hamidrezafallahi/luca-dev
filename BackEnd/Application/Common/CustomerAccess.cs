@@ -23,6 +23,12 @@ public static class CustomerAccess
     public static bool CanManageUser(User actor, User target) => IsUserStaff(actor) && actor.Outranks(target);
     public static bool CanAccessAddress(User actor, int ownerId) => actor.Id == ownerId || IsAccountAdmin(actor);
 
+    // StoreManager (seed ID 3) is a commerce operator, not a user-account administrator.
+    public static bool IsCommerceStaff(User actor) => IsAccountAdmin(actor) || actor.RoleId == 3;
+    public static bool CanReadCommerce(User actor, int ownerId) => actor.Id == ownerId || IsCommerceStaff(actor);
+    public static global::Common.ServiceResult<T> CommerceDenied<T>() where T : class =>
+        global::Common.ServiceResult<T>.Failed("دسترسی به این منبع مجاز نیست.", global::Common.ErrorCodes.Forbidden);
+
     public static IQueryable<ProductOffers> PublicSupplierOffers(IQueryable<ProductOffers> offers) =>
         offers.Where(o => o.IsActive && !o.IsDeleted && o.Supplier.IsActive && !o.Supplier.IsDeleted &&
             o.Product.IsActive && !o.Product.IsDeleted && o.Product.Category.IsActive && !o.Product.Category.IsDeleted &&

@@ -10,7 +10,7 @@ using OnlineShop.Domain.Interfaces;
 
 namespace Application.Handler.QueryHandler
 {
-    public class CartQueryHandler(ICartRepository _cartRepo, IHttpContextAccessor _accessor, IEntityConfigRepository _configRepo) : 
+    public class CartQueryHandler(ICartRepository _cartRepo, IHttpContextAccessor _accessor, IEntityConfigRepository _configRepo, IUserRepository _users) : 
         IRequestHandler<GetAllCartsQuery, ServiceResult<ListDto<CartDto>>>,
         IRequestHandler<GetCartByIdQuery, ServiceResult<CartDto?>>,
         IRequestHandler<GetDetailCartByIdQuery, ServiceResult<detailCartDto?>>,
@@ -18,6 +18,9 @@ namespace Application.Handler.QueryHandler
     {
         public async Task<ServiceResult<ListDto<CartDto>>> Handle(GetAllCartsQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<ListDto<CartDto>>.Unauthorized();
+        if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<ListDto<CartDto>>();
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
             IQueryable<Cart> query;
@@ -69,10 +72,12 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<CartDto?>> Handle(GetCartByIdQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<CartDto?>.Unauthorized();
             var cart = await _cartRepo.GetByIdWithItemsAsync(request.Id);
 
-            if (cart == null)
-                return ServiceResult<CartDto?>.Failed("سبد خرید پیدا نشد.");
+            if (cart == null || !CustomerAccess.CanReadCommerce(actor, cart.UserId))
+                return CustomerAccess.CommerceDenied<CartDto?>();
 
             var cartDto = new CartDto
             {
@@ -94,12 +99,15 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<detailCartDto?>> Handle(GetDetailCartByIdQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<detailCartDto?>.Unauthorized();
-            var cart = await _cartRepo.GetDetailCartAsync(request.Id, userId.Value);
-            if (cart == null)
-                return ServiceResult<detailCartDto?>.Failed("سبد خرید پیدا نشد.");
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<detailCartDto?>.Unauthorized();
+            var staff = CustomerAccess.IsCommerceStaff(actor);
+            var owner = await _cartRepo.Query(x => x.Id == request.Id && !x.IsDeleted &&
+                (staff || x.UserId == actor.Id))
+                .Select(x => (int?)x.UserId).FirstOrDefaultAsync(cancellationToken);
+            if (owner == null) return CustomerAccess.CommerceDenied<detailCartDto?>();
+            var cart = await _cartRepo.GetDetailCartAsync(owner.Value, request.Id);
+            if (cart == null) return CustomerAccess.CommerceDenied<detailCartDto?>();
             var detailCart = new detailCartDto
             {
                 Id = cart.Id,
@@ -128,10 +136,9 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<CartDto>> Handle(GetCartsByUserIdQuery request, CancellationToken cancellationToken)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<CartDto>.Unauthorized();
-            var cart = await _cartRepo.GetByUserIdWithItemsAsync(userId.Value);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<CartDto>.Unauthorized();
+            var cart = await _cartRepo.GetByUserIdWithItemsAsync(actor.Id);
 
             if (cart == null || !cart.Items.Any(i => !i.IsDeleted))
                 return ServiceResult<CartDto>.Failed("سبد خرید فعالی پیدا نشد.");
@@ -156,13 +163,16 @@ namespace Application.Handler.QueryHandler
         }
 
     }
-    public class CartItemQueryHandler(ICartItemRepository _repo, IEntityConfigRepository _configRepo) :
+    public class CartItemQueryHandler(ICartItemRepository _repo, IEntityConfigRepository _configRepo, ICartRepository _carts, IHttpContextAccessor _accessor, IUserRepository _users) :
         IRequestHandler<GetAllCartItemsQuery, ServiceResult<ListDto<CartItemDto>>>,
         IRequestHandler<GetCartItemByIdQuery, ServiceResult<CartItemDto?>>,
         IRequestHandler<GetCartItemsByCartIdQuery, ServiceResult<IEnumerable<CartItemDto>>>
     {
         public async Task<ServiceResult<ListDto<CartItemDto>>> Handle(GetAllCartItemsQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<ListDto<CartItemDto>>.Unauthorized();
+        if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<ListDto<CartItemDto>>();
             int pageNumber = request.page ?? 1;
             int pageSize = request.pageSize ?? 10;
             IQueryable<CartItem> query;
@@ -170,7 +180,7 @@ namespace Application.Handler.QueryHandler
             {
                 if (!request.OnlyActives.HasValue || request.OnlyActives == false)
                 {
-                    query = _repo.Query()
+                    query = _repo.Query(ci => !ci.Cart.IsDeleted)
                         .Include(ci => ci.ProductOffer)
                         .Include(ci=>ci.Cart)
                             .ThenInclude(c=>c.User)
@@ -181,7 +191,7 @@ namespace Application.Handler.QueryHandler
                 }
                 else
                 {
-                    query = _repo.Query(ci => ci.IsActive).Include(ci => ci.ProductOffer)
+                    query = _repo.Query(ci => ci.IsActive && !ci.Cart.IsDeleted).Include(ci => ci.ProductOffer)
                         .Include(ci => ci.Cart)
                             .ThenInclude(c => c.User)
                         .Include(ci => ci.Product)
@@ -201,7 +211,7 @@ namespace Application.Handler.QueryHandler
                 }
                 else
                 {
-                    query = _repo.Query(b => b.IsActive)                     
+                    query = _repo.Query(b => b.IsActive && !b.Cart.IsDeleted)                     
                         .Include(ci => ci.ProductOffer)
                         .Include(ci => ci.Cart)
                             .ThenInclude(c => c.User)
@@ -223,7 +233,7 @@ namespace Application.Handler.QueryHandler
                 UserName= CI.Cart.User.FullName,
                 ProductOfferId = CI.ProductOfferId,
                 ProductName=CI.Product.Name,
-                ProductImage = CI.Product.Images.Where(i => i.IsMain && !i.IsDeleted).Select(i => i.ImageUrl).First(),
+                ProductImage = CI.Product.Images.Where(i => i.IsMain && !i.IsDeleted).Select(i => i.ImageUrl).FirstOrDefault(),
                 Quantity = CI.Quantity,
                 BasePrice=CI.UnitPrice,
                 FinalPrice=CI.TotalPrice
@@ -250,9 +260,12 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<CartItemDto?>> Handle(GetCartItemByIdQuery request, CancellationToken cancellationToken)
         {
-            var item = await _repo.GetByIdAsync(request.Id);
-            if (item == null)
-                return ServiceResult<CartItemDto?>.Failed("این کالا در سبد خرید پیدا نشد.");
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<CartItemDto?>.Unauthorized();
+            var staff = CustomerAccess.IsCommerceStaff(actor);
+            var item = await _repo.Query(x => x.Id == request.Id && !x.Cart.IsDeleted &&
+                (staff || x.Cart.UserId == actor.Id)).FirstOrDefaultAsync(cancellationToken);
+            if (item == null) return CustomerAccess.CommerceDenied<CartItemDto?>();
 
             var itemDto = new CartItemDto
             {
@@ -267,6 +280,11 @@ namespace Application.Handler.QueryHandler
         }
         public async Task<ServiceResult<IEnumerable<CartItemDto>>> Handle(GetCartItemsByCartIdQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IEnumerable<CartItemDto>>.Unauthorized();
+            var staff = CustomerAccess.IsCommerceStaff(actor);
+            if (!await _carts.Query(x => x.Id == request.Id && (staff || x.UserId == actor.Id)).AnyAsync(cancellationToken))
+                return CustomerAccess.CommerceDenied<IEnumerable<CartItemDto>>();
             var items = await _repo.GetItemsByCartIdAsync(request.Id);
 
             var itemsDto = items.Select(item => new CartItemDto

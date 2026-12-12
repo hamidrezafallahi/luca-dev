@@ -28,7 +28,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 OrderDate = o.OrderDate,
                 Status = o.Status,
                 TotalPrice = o.TotalPrice,
-                ShippingAddress = new UserAddressReadModel
+                ShippingAddress = o.ShippingAddress.UserId != o.UserId ? new UserAddressReadModel() : new UserAddressReadModel
                 {
                     Id = o.ShippingAddress.Id,
                     City = o.ShippingAddress.City,
@@ -36,7 +36,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     PostalCode = o.ShippingAddress.PostalCode,
                     FullAddress = o.ShippingAddress.FullAddress
                 },
-                Items = o.Items.Select(i => new OrderItemReadModel
+                Items = o.Items.Where(i => !i.IsDeleted).Select(i => new OrderItemReadModel
                 {
                     ProductOfferId = i.ProductOfferId,
                     Quantity = i.Quantity,
@@ -85,7 +85,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     Title = order.ShippingMethod.Title,
                     Cost = order.ShippingMethod.Price
                 },
-                ShippingAddress = new UserAddressReadModel
+                ShippingAddress = order.ShippingAddress.UserId != order.UserId ? new UserAddressReadModel() : new UserAddressReadModel
                 {
                     Id = order.ShippingAddress.Id,
                     Name = order.ShippingAddress.Name,
@@ -94,7 +94,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     PostalCode = order.ShippingAddress.PostalCode,
                     FullAddress = order.ShippingAddress.FullAddress
                 },
-                Items = order.Items.Select(i => new OrderItemReadModel
+                Items = order.Items.Where(i => !i.IsDeleted).Select(i => new OrderItemReadModel
                 {
                     ProductOfferId = i.ProductOfferId,
                     Quantity = i.Quantity,
@@ -153,7 +153,7 @@ namespace OnlineShop.Infrastructure.Repositories
 
 
 
-        public async Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId)
+        public async Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId, int? actorId = null)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync();
             await LockForUpdateAsync(orderId);
@@ -165,17 +165,20 @@ namespace OnlineShop.Infrastructure.Repositories
                     (o.Status == OrderStatus.Pending || o.Status == OrderStatus.Confirmed));
 
             if (order == null) return false;
-            order.DeleteOrder(userId);
+            // A manual staff deletion is limited to pending orders; expiry retains its original scope.
+            if (actorId.HasValue && (order.Status != OrderStatus.Pending ||
+                await _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId && !p.IsDeleted))) return false;
             var orderItems = await _context.OrderItems
-                .Where(oi => oi.OrderId == orderId)
+                .Where(oi => oi.OrderId == orderId && !oi.IsDeleted)
                 .ToListAsync();
-            if (orderItems == null) return false;
-            foreach (var item in orderItems)
+            foreach (var item in orderItems.Where(i => !i.IsDeleted))
             {
                 var offer = await _context.ProductOffers.FirstOrDefaultAsync(o => o.Id == item.ProductOfferId);
-                offer.increaseInventory(item.Quantity, userId);
-                item.Delete(userId);
+                if (offer == null) throw new DomainException("پیشنهاد محصول یافت نشد.");
+                offer.increaseInventory(item.Quantity, actorId ?? userId);
+                item.Delete(actorId ?? userId);
             }
+            order.DeleteOrder(actorId ?? userId);
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
             return true;
@@ -190,12 +193,14 @@ namespace OnlineShop.Infrastructure.Repositories
             decimal discountAmount,
             int? discountCodeId)
         {
+            if (!await _context.Addresses.AnyAsync(a => a.Id == shippingAddressId && a.UserId == currentUserId && a.IsActive && !a.IsDeleted))
+                return 0;
             var cart = await _context.Carts
                 .Include(c => c.Items)
                     .ThenInclude(i => i.ProductOffer)
-                .FirstOrDefaultAsync(c => c.UserId == currentUserId && !c.IsDeleted);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId && !c.IsDeleted && c.IsActive && c.Status == CartStatus.Active);
 
-            if (cart == null || !cart.Items.Any()) return 0;
+            if (cart == null || !cart.Items.Any(i => !i.IsDeleted && i.IsActive)) return 0;
 
             var order = Order.Create(
                 currentUserId,
@@ -206,7 +211,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 discountAmount,
                 discountCodeId);
 
-            foreach (var item in cart.Items.Where(i => !i.IsDeleted))
+            foreach (var item in cart.Items.Where(i => !i.IsDeleted && i.IsActive))
             {
                 item.ProductOffer.DecreaseInventory(item.Quantity, currentUserId);
                 order.AddItem(item.ProductOffer, item.Quantity, currentUserId);
@@ -302,6 +307,25 @@ namespace OnlineShop.Infrastructure.Repositories
 
             order.RemoveDiscountCode(currentUserId);
             await _context.SaveChangesAsync();
+            return true;
+        }
+
+        // The application owns the transaction and order row lock. Pending orders
+        // with any payment attempt must go through payment reconciliation instead.
+        public async Task<bool> CancelPendingOrderAsync(int orderId, int ownerId, int actorId, CancellationToken ct)
+        {
+            var order = await _context.Orders.Include(o => o.Items)
+                .ThenInclude(i => i.ProductOffer)
+                .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == ownerId && !o.IsDeleted && o.Status == OrderStatus.Pending, ct);
+            if (order == null || await _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId && !p.IsDeleted, ct))
+                return false;
+            order.Cancel(actorId);
+            foreach (var item in order.Items.Where(i => !i.IsDeleted))
+            {
+                if (item.ProductOffer == null) throw new DomainException("پیشنهاد محصول یافت نشد.");
+                item.ProductOffer.increaseInventory(item.Quantity, actorId);
+            }
+            await _context.SaveChangesAsync(ct);
             return true;
         }
     }
