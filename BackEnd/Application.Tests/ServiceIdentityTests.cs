@@ -84,7 +84,7 @@ public class ServiceIdentityTests
     }
 
     [Theory]
-    [InlineData(Environments.Production, false)]
+    [InlineData("Production", false)]
     [InlineData("Custom", true)]
     public void Identity_rejects_unsupported_runtime(string environment, bool optIn)
     {

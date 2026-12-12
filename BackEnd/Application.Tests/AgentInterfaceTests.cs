@@ -54,8 +54,8 @@ public sealed class AgentInterfaceTests
     }
 
     [Theory]
-    [InlineData(Environments.Production, false, false)]
-    [InlineData(Environments.Production, true, true)]
+    [InlineData("Production", false, false)]
+    [InlineData("Production", true, true)]
     [InlineData("Custom", true, false)]
     public void Runtime_activation_requires_explicit_production_gate(string environment, bool optIn, bool accepted)
     {
