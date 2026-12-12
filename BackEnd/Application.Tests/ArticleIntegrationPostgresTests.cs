@@ -271,15 +271,61 @@ public sealed class ArticleIntegrationPostgresTests
         config["ContentIntegration:DelegatedApprovalEnabled"] = "false";
         Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
         config["ContentIntegration:DelegatedApprovalEnabled"] = "true";
-        Assert.Equal(200, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+
+        // Rotate key ID and actual RSA material before consuming the old approval.
+        // The old assertion is still within its lifetime but must fail closed.
+        using var replacementRsa = RSA.Create(2048);
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:KeyId"] = "test-key-rotated";
+        config["ContentIntegration:ApprovalAuthorities:studio-signed:PublicKeyPem"] = replacementRsa.ExportSubjectPublicKeyInfoPem();
+        Assert.Equal("test-key-rotated", ArticleApprovalAuthority.KeyId(config, "studio-signed"));
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with { Approval = signed } }, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(command, ct)).StatusCode);
+        Assert.Equal(403, (await handler.Handle(new ApproveArticleDraft(admin.Id, id, rev), ct)).StatusCode);
+
+        var rotatedNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var replacementApproval = approval with
+        {
+            KeyId = "test-key-rotated", ApprovalId = "approval-rotated-" + suffix,
+            IssuedAt = rotatedNow, ExpiresAt = rotatedNow + 90
+        };
+        // Relabeling or even signing a fresh message with the old private key cannot
+        // make it valid under the replacement public key.
+        Assert.Equal(403, (await handler.Handle(command with { Input = rev with
+            { Approval = Sign(replacementApproval) } }, ct)).StatusCode);
+        Assert.False(link.Blog.IsActive);
+        Assert.Null(link.PublishKey);
+        Assert.Null(link.ExternalApprovalId);
+        var persistedBefore = await db.ArticleIntegrationLinks.AsNoTracking().Include(x => x.Blog)
+            .SingleAsync(x => x.BlogId == id, ct);
+        Assert.False(persistedBefore.Blog.IsActive);
+        Assert.Null(persistedBefore.PublishKey);
+        Assert.Null(persistedBefore.ExternalApprovalId);
+
+        var replacementSigned = replacementApproval with
+        {
+            Signature = Convert.ToBase64String(replacementRsa.SignData(
+                ArticleApprovalAuthority.Message(expectedAudience, link, key, replacementApproval,
+                    "https://example.test/fa/blog/" + link.Blog.Slug),
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+        };
+        Assert.Equal(200, (await handler.Handle(command with { Input = rev with { Approval = replacementSigned } }, ct)).StatusCode);
         Assert.True(link.Blog.IsActive);
         Assert.Null(link.ApprovedBy);
-        Assert.Equal(approval.ApprovalId, link.ExternalApprovalId);
-        Assert.Equal(approval.ApproverId, link.ExternalApproverId);
-        Assert.Equal("test-key", link.ApprovalKeyId);
+        Assert.Equal(replacementApproval.ApprovalId, link.ExternalApprovalId);
+        Assert.Equal(replacementApproval.ApproverId, link.ExternalApproverId);
+        Assert.Equal("test-key-rotated", link.ApprovalKeyId);
         Assert.NotNull(link.ApprovalSignatureHash);
-        Assert.Equal(200, (await handler.Handle(command, ct)).StatusCode); // receipt only; no repeat write
+        // A previously committed receipt is not a new authorization. Revoking the
+        // signing authority must preserve reconciliation, not enable another write.
+        Assert.Equal(200, (await revokedHandler.Handle(command, ct)).StatusCode);
         Assert.Equal(409, (await handler.Handle(command with { Key = "publish-other-" + suffix, Input = rev with { Approval = signed } }, ct)).StatusCode);
+        Assert.Equal(409, (await handler.Handle(command with { Key = "publish-other-" + suffix, Input = rev with { Approval = replacementSigned } }, ct)).StatusCode);
+        var persistedAfter = await db.ArticleIntegrationLinks.AsNoTracking().Include(x => x.Blog)
+            .SingleAsync(x => x.BlogId == id, ct);
+        Assert.True(persistedAfter.Blog.IsActive);
+        Assert.Equal(key, persistedAfter.PublishKey);
+        Assert.Equal(replacementApproval.ApprovalId, persistedAfter.ExternalApprovalId);
+        Assert.Equal("test-key-rotated", persistedAfter.ApprovalKeyId);
     }
 
     [ArticleIntegrationPostgresFact]

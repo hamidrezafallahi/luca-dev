@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 using ModelContextProtocol;
 using OpenIddict.Abstractions;
@@ -71,16 +72,16 @@ public sealed class ServiceIdentityMcpTests
         }
         using var http = app.GetTestClient();
         http.BaseAddress = new Uri("https://localhost/");
-        async Task<HttpResponseMessage> Exchange(string client, string scopes, string? target)
+        async Task<HttpResponseMessage> Exchange(string client, string scopes, string? target, string? credential = null)
         {
             var fields = new Dictionary<string, string> { ["grant_type"] = "client_credentials",
-                ["client_id"] = client, ["client_secret"] = secret, ["scope"] = scopes };
+                ["client_id"] = client, ["client_secret"] = credential ?? secret, ["scope"] = scopes };
             if (target is not null) fields["resource"] = target;
             return await http.PostAsync(ServiceIdentityHosting.TokenPath, new FormUrlEncodedContent(fields));
         }
-        async Task<string> Token(string client, string scopes, string? target)
+        async Task<string> Token(string client, string scopes, string? target, string? credential = null)
         {
-            using var response = await Exchange(client, scopes, target);
+            using var response = await Exchange(client, scopes, target, credential);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             return body.RootElement.GetProperty("access_token").GetString()!;
@@ -210,6 +211,76 @@ public sealed class ServiceIdentityMcpTests
         }
         using var revoked = await Raw("/mcp/service", readToken);
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+
+        // Distinguish grant removal (403) from revocation of a bearer token.
+        // Restore only the synthetic writer marker removed by this test.
+        builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = "true";
+        var beforeRotation = await writeMcp.CallToolAsync("content_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, beforeRotation.IsError);
+        Assert.Equal(writer, beforeRotation.StructuredContent!.Value.GetProperty("client_id").GetString());
+
+        // Mirror the operator rotation manager operations without a process-wide
+        // environment variable, which could interfere with parallel tests.
+        var replacementSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+            var existing = (await manager.FindByClientIdAsync(writer))!;
+            await manager.UpdateAsync(existing, replacementSecret);
+            await tokens.RevokeByApplicationIdAsync((await manager.GetIdAsync(existing))!);
+        }
+        using var oldCredential = await Exchange(writer, ServiceIdentityPolicies.ReadScope, resource);
+        Assert.Contains(oldCredential.StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized });
+        using (var error = JsonDocument.Parse(await oldCredential.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(Errors.InvalidClient, error.RootElement.GetProperty("error").GetString());
+            Assert.False(error.RootElement.TryGetProperty("access_token", out _));
+        }
+        const string healthArgs = ",\"params\":{\"name\":\"content_health\",\"arguments\":{}}";
+        using var oldList = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldList.StatusCode);
+        using var oldCall = await Raw("/mcp/service", fullToken, "tools/call", healthArgs);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldCall.StatusCode);
+
+        var replacementToken = await Token(writer, ServiceIdentityPolicies.ReadScope, resource, replacementSecret);
+        using var replacementHttp = app.GetTestClient();
+        replacementHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", replacementToken);
+        await using var replacementMcp = await McpClient.CreateAsync(new HttpClientTransport(
+            new() { Endpoint = new Uri(resource), Name = "rotated-writer-test" }, replacementHttp));
+        Assert.Equal(new[] { "content_health", "get_operation_status" },
+            (await replacementMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var replacementHealth = await replacementMcp.CallToolAsync("content_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, replacementHealth.IsError);
+        Assert.Equal(writer, replacementHealth.StructuredContent!.Value.GetProperty("client_id").GetString());
+        Assert.Equal(resource, replacementHealth.StructuredContent.Value.GetProperty("resource").GetString());
+
+        // Exercise the real operator revoke path; retain the client record,
+        // clear current permissions and revoke stored token entries.
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+            var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ServiceIdentity:Provision:ClientId"] = writer
+            }).Build();
+            await ServiceClientProvisioning.RunAsync("revoke", config, manager, tokens,
+                scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("T05McpTest"));
+        }
+        using var revokedCredential = await Exchange(writer, ServiceIdentityPolicies.ReadScope, resource, replacementSecret);
+        Assert.Contains(revokedCredential.StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized });
+        using (var error = JsonDocument.Parse(await revokedCredential.Content.ReadAsStringAsync()))
+        {
+            Assert.False(error.RootElement.TryGetProperty("access_token", out _));
+            Assert.False(string.IsNullOrWhiteSpace(error.RootElement.GetProperty("error").GetString()));
+        }
+        using var revokedList = await Raw("/mcp/service", replacementToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedList.StatusCode);
+        using var revokedCall = await Raw("/mcp/service", replacementToken, "tools/call", healthArgs);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedCall.StatusCode);
+        using var stillRevoked = await Raw("/mcp/service", fullToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, stillRevoked.StatusCode);
     }
 }
 
