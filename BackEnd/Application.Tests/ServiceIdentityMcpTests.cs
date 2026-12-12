@@ -1,6 +1,7 @@
 using Api.AgentInterface;
 using Api.Security;
 using Application.Capabilities.Content;
+using Application.Capabilities.Administration;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -400,6 +401,46 @@ public sealed class ServiceIdentityMcpTests
             LifecycleCall("create_owned_article_revision_with_assets", AssetArgs([1])));
         Assert.DoesNotContain("fake-asset-write", await assetRemoved.Content.ReadAsStringAsync());
 
+        // 11B: administrative reports are not implicit in article read/write scopes.
+        var inventoryArgs = new Dictionary<string, object?> { ["request"] = new { take = 5, stale_days = 90 } };
+        using var adminDisabled = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("get_admin_seo_inventory", inventoryArgs));
+        Assert.DoesNotContain("fake-admin-report", await adminDisabled.Content.ReadAsStringAsync());
+        builder.Configuration[$"AgentInterface:AdministrativeSeoClients:{reader}"] = "true";
+        Assert.Equal(new[] { "audit_article_metadata", "content_health", "get_admin_seo_inventory", "get_operation_status",
+            "list_admin_seo_settings", "list_article_refresh_candidates", "suggest_article_internal_links" },
+            (await readMcp.ListToolsAsync()).Select(t => t.Name).Order().ToArray());
+        var adminInventory = await readMcp.CallToolAsync("get_admin_seo_inventory", inventoryArgs);
+        Assert.NotEqual(true, adminInventory.IsError);
+        Assert.Equal(reader, adminInventory.StructuredContent!.Value.GetProperty("payload").GetProperty("client_id").GetString());
+        var badTake = await readMcp.CallToolAsync("get_admin_seo_inventory",
+            new Dictionary<string, object?> { ["request"] = new { take = 21 } });
+        Assert.True(badTake.IsError);
+        Assert.Equal(422, badTake.StructuredContent!.Value.GetProperty("status_code").GetInt32());
+        using var forgedAdmin = await Raw("/mcp/service", readToken, "tools/call",
+            LifecycleCall("get_admin_seo_inventory", inventoryArgs).Replace("\"take\":5", "\"take\":5,\"client_id\":\"forged\""));
+        Assert.DoesNotContain("fake-admin-report", await forgedAdmin.Content.ReadAsStringAsync());
+        using var otherAdmin = await Raw("/mcp/service", fullToken, "tools/call",
+            LifecycleCall("get_admin_seo_inventory", inventoryArgs));
+        Assert.DoesNotContain("fake-admin-report", await otherAdmin.Content.ReadAsStringAsync());
+        var analyticsArgs = new Dictionary<string, object?> { ["request"] = new { from = "2026-01-01", to_exclusive = "2026-02-01" } };
+        using var analyticsDenied = await Raw("/mcp/service", readToken, "tools/call",
+            LifecycleCall("get_admin_analytics_summary", analyticsArgs));
+        Assert.DoesNotContain("fake-admin-report", await analyticsDenied.Content.ReadAsStringAsync());
+        builder.Configuration[$"AgentInterface:AdministrativeAnalyticsClients:{reader}"] = "true";
+        builder.Configuration[$"AgentInterface:AdministrativeSeoProbeClients:{reader}"] = "true";
+        Assert.Contains((await readMcp.ListToolsAsync()).Select(t => t.Name), x => x == "get_admin_analytics_summary");
+        var analyticsSummary = await readMcp.CallToolAsync("get_admin_analytics_summary", analyticsArgs);
+        Assert.NotEqual(true, analyticsSummary.IsError);
+        var probe = await readMcp.CallToolAsync("check_admin_seo_health", new Dictionary<string, object?>());
+        Assert.NotEqual(true, probe.IsError);
+        builder.Configuration[$"AgentInterface:AdministrativeSeoClients:{reader}"] = null;
+        builder.Configuration[$"AgentInterface:AdministrativeAnalyticsClients:{reader}"] = null;
+        builder.Configuration[$"AgentInterface:AdministrativeSeoProbeClients:{reader}"] = null;
+        using var adminRemoved = await Raw("/mcp/service", readToken, "tools/call",
+            LifecycleCall("get_admin_seo_inventory", inventoryArgs));
+        Assert.DoesNotContain("fake-admin-report", await adminRemoved.Content.ReadAsStringAsync());
+
         // Removing the operator marker is not a downgrade to REST when the DB grant remains.
         builder.Configuration[$"ServiceIdentity:WorkloadMcpClients:{writer}"] = null;
         using var fallback = await Exchange(writer, ServiceIdentityPolicies.ReadScope, null);
@@ -506,7 +547,8 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
     IRequestHandler<PreviewOwnedArticlePublication, ArticleOutcome>,
     IRequestHandler<PublishOwnedArticleRevision, ArticleOutcome>,
     IRequestHandler<ListAllowedArticleTags, ArticleOutcome>,
-    IRequestHandler<GetOwnedArticleAssets, ArticleOutcome>
+    IRequestHandler<GetOwnedArticleAssets, ArticleOutcome>,
+    IRequestHandler<GetAdministrativeSeoReport, ArticleOutcome>
 {
     public Task<ArticleOutcome> Handle(GetArticleIntegrationHealth q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId, scopes = q.Scopes }));
@@ -535,6 +577,8 @@ public sealed class WorkloadMcpFakeHandler(IConfiguration config) :
         Task.FromResult(ArticleOutcome.Ok(new { client_id = q.ClientId }));
     public Task<ArticleOutcome> Handle(GetOwnedArticleAssets q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-asset-read", client_id = q.ClientId }));
+    public Task<ArticleOutcome> Handle(GetAdministrativeSeoReport q, CancellationToken ct) =>
+        Task.FromResult(ArticleOutcome.Ok(new { marker = "fake-admin-report", client_id = q.ClientId, kind = q.Kind.ToString() }));
     public Task<ArticleOutcome> Handle(GetArticleOperation q, CancellationToken ct) =>
         Task.FromResult(ArticleOutcome.Error(404, "not_found"));
 }

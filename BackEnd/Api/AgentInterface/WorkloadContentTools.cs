@@ -57,7 +57,7 @@ public sealed record McpArticleResult(string Profile, [property: JsonPropertyNam
     [property: JsonPropertyName("client_id")] string? ClientId, string? Resource);
 
 /// <summary>Explicit workload tools. No user identity, arbitrary command dispatch or direct DB writes.</summary>
-public static class WorkloadContentTools
+public static partial class WorkloadContentTools
 {
     public const string Profile = "content-article-mcp-v1";
     public const string MetadataPath = "/.well-known/oauth-protected-resource/mcp/service";
@@ -105,6 +105,7 @@ public static class WorkloadContentTools
         if (await ExtendedAssets(http, true) is not null)
             tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(nameof(CreateAssetRevision))!,
                 target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+        await AddAdministrativeSeoTools(http, tools);
     }
 
     private static async Task<ClaimsPrincipal?> ExtendedAssets(HttpContext? http, bool write = false)
