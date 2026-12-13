@@ -45,6 +45,7 @@ namespace OnlineShop.Infrastructure
                 services.AddHangfire(options => options.UsePostgreSqlStorage(connectionString));
                 services.AddHangfireServer();
                 services.AddScoped<IDataInitializer, AnalyticsRetentionInitializer>();
+                services.AddScoped<IDataInitializer, PaymentReconciliationInitializer>();
             }
             services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
             services.AddScoped<IJwtService, JwtService>();
@@ -100,6 +101,9 @@ namespace OnlineShop.Infrastructure
             }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
             services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<KartikPaymentGateway>());
             services.AddScoped<PaymentProviderResolver>();
+            services.AddScoped<PaymentWebhookInbox>();
+            services.AddScoped<global::Application.Handler.CommandHandler.BoundPaymentLifecycle>();
+            services.AddScoped<PaymentReconciliationJob>();
             services.AddScoped<IProductSpecificationRepository, ProductSpecificationRepository>();
             services.AddScoped<IBlogTagRepository, BlogTagRepository>();
             services.AddScoped<IUserTagRepository, UserTagRepository>();

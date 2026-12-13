@@ -39,7 +39,7 @@ public enum ProviderPaymentState { Unknown, Pending, Confirmed, Failed, Cancelle
 public sealed record ProviderPaymentObservation(string ProviderPaymentId, string? ExternalOrderId,
     ProviderPaymentState State, decimal? OriginalAmount, decimal? PayableAmount, string? Currency);
 public sealed record ProviderPaymentNotice(string EventId, string? ProviderPaymentId,
-    string EventType = "", bool IsTest = false);
+    string EventType = "", bool IsTest = false, string? MerchantIdentity = null, string? ExternalOrderId = null);
 
 // The application must persist these identities and amounts before enabling bound dispatch.
 public sealed record PaymentProviderBinding(string StoreId, string Environment, string ExternalOrderId);

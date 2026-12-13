@@ -260,10 +260,32 @@ public sealed class KartikPaymentGatewayTests
         var result = gateway.AuthenticateWebhook(body, header, Now);
         Assert.Equal(Id, result?.ProviderPaymentId);
         Assert.Equal("evt_fixture", result?.EventId);
+        Assert.Equal(Store, result?.MerchantIdentity);
+        Assert.Equal(Order(), result?.ExternalOrderId);
         Assert.True(result!.IsTest);
         Assert.Null(gateway.AuthenticateWebhook(body.Concat(new byte[] { 32 }).ToArray(), header, Now));
         Assert.Null(gateway.AuthenticateWebhook(body, header, Now.AddSeconds(301)));
         Assert.Null(Gateway(http, false).AuthenticateWebhook(body, header, Now));
+        script.Complete();
+    }
+
+    [Fact]
+    public async Task Webhook_endpoint_rejects_unsigned_and_oversized_requests_without_inbox()
+    {
+        using var script = new Script();
+        using var http = new HttpClient(script);
+        var controller = new WebApi.Controllers.PaymentWebhooksController(
+            new PaymentProviderResolver([Gateway(http)]), null!)
+        {
+            ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+            }
+        };
+        Assert.IsType<Microsoft.AspNetCore.Mvc.UnauthorizedResult>(await controller.Kartik(default));
+        controller.Request.ContentLength = 1024 * 1024 + 1;
+        var oversized = Assert.IsType<Microsoft.AspNetCore.Mvc.StatusCodeResult>(await controller.Kartik(default));
+        Assert.Equal(413, oversized.StatusCode);
         script.Complete();
     }
 

@@ -44,3 +44,14 @@ public interface IOrderRepository : IRepository<Order>
     Task<bool> MarkOrderAsPaidAsync(int orderId, int currentUserId);
     Task<bool> SetTrackingCodeAsync(int orderId, string trackingCode, int currentUserId);
 }
+
+// Implemented by the existing order repository. Requires the caller's order-row
+// lock and transaction; never expose this as a customer/admin mutation.
+namespace OnlineShop.Domain.Interfaces
+{
+    public interface IBoundReservationRelease
+    {
+        Task ReleaseBoundReservationAsync(OnlineShop.Domain.Entities.Order order,
+            OnlineShop.Domain.Entities.Payment payment, int actorId, CancellationToken ct);
+    }
+}

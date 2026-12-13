@@ -7,7 +7,7 @@ using OnlineShop.Infrastructure.Persistence;
 
 namespace OnlineShop.Infrastructure.Repositories
 {
-    public class OrderRepository : Repository<Order>, IOrderRepository
+    public class OrderRepository : Repository<Order>, IOrderRepository, IBoundReservationRelease
     {
         public OrderRepository(AppDbContext context) : base(context) { }
 
@@ -368,6 +368,28 @@ namespace OnlineShop.Infrastructure.Repositories
 
         public Task<bool> HasPaymentAttemptAsync(int orderId, CancellationToken ct) =>
             _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId, ct);
+
+        public async Task ReleaseBoundReservationAsync(Order order, Payment payment, int actorId, CancellationToken ct)
+        {
+            if (_context.Database.CurrentTransaction == null || order.Status != OrderStatus.Pending ||
+                order.IsDeleted || payment.OrderId != order.Id ||
+                payment.Status != global::Domain.Enums.Domain.Enums.PaymentStatus.Cancelled ||
+                payment.ReconciliationState != Payment.ReservationReleased ||
+                (order.DiscountCodeId != null && order.CouponReservationHeld != true))
+                throw new DomainException("Payment reservation is not releasable.");
+            await LockReservationRowsAsync(order.Id, order.DiscountCodeId, ct);
+            var items = await _context.OrderItems.Where(i => i.OrderId == order.Id && !i.IsDeleted).ToListAsync(ct);
+            if (items.Count == 0) throw new DomainException("Reservation has no order items.");
+            await ReleaseCouponAsync(order, actorId, ct);
+            foreach (var item in items)
+            {
+                var offer = await _context.ProductOffers.SingleOrDefaultAsync(o => o.Id == item.ProductOfferId, ct);
+                if (offer == null) throw new DomainException("Reserved offer not found.");
+                offer.increaseInventory(item.Quantity, actorId);
+                // Keep order and item history; Cancelled + released payment prevents repeat release.
+            }
+            order.Cancel(actorId);
+        }
 
         private async Task LockReservationRowsAsync(int orderId, int? couponId, CancellationToken ct)
         {
