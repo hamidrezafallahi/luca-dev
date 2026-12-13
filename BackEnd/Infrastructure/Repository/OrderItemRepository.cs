@@ -35,7 +35,7 @@ namespace OnlineShop.Infrastructure.Repositories
         public async Task<decimal> CalculateTotalPriceAsync(int orderId)
         {
             return await Query(oi => oi.OrderId == orderId)
-                .SumAsync(oi => oi.TotalPrice);
+                .SumAsync(oi => oi.UnitPrice * oi.Quantity);
         }
  
     }

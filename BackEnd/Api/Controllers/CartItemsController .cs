@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class CartItemsController : BaseController
     {
         private readonly IMediator _mediator;
@@ -17,21 +19,24 @@ using Microsoft.AspNetCore.Mvc;
             _mediator = mediator;
         }
         [HttpGet]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<List<CartItemDto>>> GetAll([FromQuery] GetAllCartItemsQuery query)
         {
             var result = await _mediator.Send(query);
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
         }
 
         // GET: api/cartitems/cart/{cartId}
         [HttpGet("cart/{cartId}")]
-        public async Task<ActionResult<IEnumerable<CartItemDto>>> GetItemsByCartId([FromQuery] GetCartItemsByCartIdQuery query)
+        public async Task<ActionResult<IEnumerable<CartItemDto>>> GetItemsByCartId(int cartId)
         {
 
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(new GetCartItemsByCartIdQuery { Id = cartId });
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
 
@@ -43,6 +48,7 @@ using Microsoft.AspNetCore.Mvc;
         {
             var result = await _mediator.Send(new GetCartItemByIdQuery { Id = id });
         if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
  
@@ -57,6 +63,7 @@ using Microsoft.AspNetCore.Mvc;
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -71,6 +78,7 @@ using Microsoft.AspNetCore.Mvc;
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -83,6 +91,7 @@ using Microsoft.AspNetCore.Mvc;
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -95,6 +104,7 @@ using Microsoft.AspNetCore.Mvc;
             var result = await _mediator.Send(new DeleteCartItemCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -109,6 +119,7 @@ using Microsoft.AspNetCore.Mvc;
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -118,6 +129,7 @@ using Microsoft.AspNetCore.Mvc;
             var result = await _mediator.Send(new DeleteCartItemCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
     }

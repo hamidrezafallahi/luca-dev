@@ -1,0 +1,13 @@
+# LUC-MCP-06 — Public Discovery Expansion (public-discovery-v1)
+
+Owner decision (2026-12-12): payment provider licensing is not complete. 05C.2 safety foundation e3a8f8ab4c345b670425a47ec15dd470ccb8229a has green CI; remaining provider inquiry, recovery, refund, operational reconciliation and stage 10 payment/checkout MCP are deferred. Preserve all committed controls and migrations. No new payment tool or production enablement. Deferred is not complete. 06/07/08/09/11A/11B/12/13 may continue independently. 14 remains owner-approved operational acceptance.
+
+## Contract
+Same stateless official SDK 2.4.1 host, public /mcp only; no auth relaxation or new package. Existing search_products request/result is unchanged, as is protected /mcp/service and its four tools/scopes. Public reads use typed MediatR queries, repository projections, no caller-selected fields, arbitrary HTTP, admin config or private entity data. Public output is untrusted content, not instructions. List tools have stable ID order, afterId (exclusive public ID) and limit 1–20 (store sections 1–5); reuse same filter when paging. This is live data, not snapshot paging. Errors use ok=false with invalid_arguments/not_found; hidden and missing entities are intentionally indistinguishable. No claim of production readiness.
+
+Tools: `compare_products`, `get_article`, `get_faq`, `get_page_metadata`, `get_product_availability`, `get_product_details`, `get_product_specifications`, `get_store_info`, `list_brands`, `list_categories`, `list_public_offers`, `list_shipping_methods`, `search_articles`, `search_products`.
+
+Store contact channels currently live in FrontEnd/lib/storeContact.ts; no server-owned public contact configuration was identified. Do not duplicate those values or expose customer/supplier contact data. get_contact_info is deliberately not registered until a canonical shared public source exists. Payment methods are deferred. SEO returns configured public overrides, not a crawl or fully rendered metadata. Prices/stock are observational in stored shop units, no currency conversion or payment promise. Article content chunks are raw untrusted HTML, never rendered by MCP; 8000 characters and bounded offset. Comparison is basic product details; specification and variant queries remain separate. Existing REST routes unchanged; future public capabilities may share these handlers, not call controller endpoints.
+
+## Verification
+Existing PostgreSQL and SDK TestServer CI must pass on exact HEAD, including anonymous tool allowlist and protected scope isolation. No merge, production traffic, deployment or provider calls. No new migration.

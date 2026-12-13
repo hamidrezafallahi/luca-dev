@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using static Application.Commands.IdentityManagerCommands;
 [ApiController]
 [Route("api/[controller]")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class UsersController : BaseController
 {
     private readonly IMediator _mediator;
@@ -23,6 +24,7 @@ public class UsersController : BaseController
     {
         var result = await _mediator.Send(new GetUserByIdQuery { IdOrSlug = idOrSlug });
         if (result.IsUnauthorized) return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         if (!result.IsSuccess || result.Data is null) return NotFound(result);
 
         return Ok(result);
@@ -37,7 +39,7 @@ public class UsersController : BaseController
     }
 
     [HttpGet]
-    //[Authorize(Policy = "AdminOnly")]
+    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
     public async Task<ActionResult<List<UserDto>>> GetAll([FromQuery] GetUsersQuery query)
     {
         var result = await _mediator.Send(query);
@@ -46,6 +48,7 @@ public class UsersController : BaseController
         return Ok(result);
     }
     [HttpGet("selectOption")]
+    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
     public async Task<ActionResult<ListDto<SelectOptionDto>>> GetParent4selectOption([FromQuery] GetUsers4selectOptionQuery query)
     {
         var result = await _mediator.Send(query);
@@ -56,7 +59,7 @@ public class UsersController : BaseController
 
     // ===== Update Actions =====
     [HttpPut("profile")]
-    [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+    [Authorize]
 
     public async Task<ActionResult<UserDto>> UpdateProfile(UpdateUserProfileCommand command)
     {
@@ -78,6 +81,7 @@ public class UsersController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -90,6 +94,7 @@ public class UsersController : BaseController
         var result = await _mediator.Send(new DeleteUserCommand { Id = id });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
 
     }

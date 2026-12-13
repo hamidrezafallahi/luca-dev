@@ -10,6 +10,7 @@ namespace WebApi.Controllers
 {
     [ApiController]
     [Route("api/admin")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class AdminPaymentsController : BaseController
     {
         private readonly IMediator _mediator;
@@ -26,6 +27,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }

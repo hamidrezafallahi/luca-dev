@@ -1,4 +1,5 @@
 ﻿using Application.Dtos;
+using Application.Common;
 using Application.Queries;
 using Common;
 using MediatR;
@@ -7,13 +8,15 @@ using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
-    public class PaymentMethodQueryHandler(IPaymentMethodRepository _repo,IEntityConfigRepository _configRepo) : 
+    public class PaymentMethodQueryHandler(IPaymentMethodRepository _repo,IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor, IUserRepository _users) : 
         IRequestHandler<GetAllPaymentMethodsQuery, ServiceResult<ListDto<PaymentMethodDto>>>,
         IRequestHandler<GetPaymentMethods4selectOptionQuery, ServiceResult<ListDto<SelectOptionDto>>>,
         IRequestHandler<GetPaymentMethodByIdQuery, ServiceResult<PaymentMethodDto>>
     {
     public async Task<ServiceResult<ListDto<PaymentMethodDto>>> Handle(GetAllPaymentMethodsQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        var admin = actor != null && CustomerAccess.IsAccountAdmin(actor);
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
  
@@ -41,6 +44,7 @@ using OnlineShop.Domain.Interfaces;
                 query = _repo.Query(b => b.IsActive);
             }
         }
+        if (!admin) query = query.Where(x => x.IsActive);
         int totalCount = await query.CountAsync(cancellationToken);
         var pagedEntity = await query
             .Skip((pageNumber - 1) * pageSize)
@@ -55,11 +59,11 @@ using OnlineShop.Domain.Interfaces;
                 IsOnline = x.IsOnline,
                 IsActive = x.IsActive,
                 DisplayOrder = x.DisplayOrder,
-                ConfigJson = x.ConfigJson
+                ConfigJson = admin ? x.ConfigJson : null
             }).ToList();
         dynamic? config = null;
 
-        if (request.ByConfig == true)
+        if (request.ByConfig == true && admin)
         {
             config = await _configRepo.GetByEntityNameAsync("paymentMethods");
         }
@@ -106,8 +110,10 @@ using OnlineShop.Domain.Interfaces;
     }
     public async Task<ServiceResult<PaymentMethodDto>> Handle(GetPaymentMethodByIdQuery request, CancellationToken cancellationToken)
         {
-            var entity = await _repo.GetByIdAsync(request.Id);
-            if (entity == null)
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        var admin = actor != null && CustomerAccess.IsAccountAdmin(actor);
+        var entity = await _repo.GetByIdAsync(request.Id);
+            if (entity == null || (!admin && !entity.IsActive))
                 return ServiceResult<PaymentMethodDto>.Failed("روش پرداخت موردنظر پیدا نشد.");
 
             var dto = new PaymentMethodDto
@@ -118,7 +124,7 @@ using OnlineShop.Domain.Interfaces;
                 IsOnline = entity.IsOnline,
                 IsActive = entity.IsActive,
                 DisplayOrder = entity.DisplayOrder,
-                ConfigJson = entity.ConfigJson
+                ConfigJson = admin ? entity.ConfigJson : null
             };
 
             return ServiceResult<PaymentMethodDto>.Ok(dto);

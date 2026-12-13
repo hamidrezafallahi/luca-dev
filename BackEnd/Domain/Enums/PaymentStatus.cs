@@ -9,7 +9,8 @@
             Pending = 1,   // در انتظار پرداخت
             Success = 2,   // پرداخت موفق
             Failed = 3,    // پرداخت ناموفق
-            Cancelled = 4  // پرداخت لغو شده
+            Cancelled = 4, // پرداخت لغو شده
+            Unknown = 5    // outcome not established; requires reconciliation
         }
     }
 

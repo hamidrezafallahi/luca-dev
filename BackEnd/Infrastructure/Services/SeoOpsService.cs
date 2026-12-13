@@ -211,10 +211,12 @@ public class SeoOpsService(
     public async Task<SeoInternalLinkSuggestionDto?> SuggestInternalLinksAsync(
         int blogId,
         int take = 8,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool publicOnly = false)
     {
         take = Math.Clamp(take, 1, 20);
-        var blog = await blogRepository.Query(b => b.Id == blogId && !b.IsDeleted)
+        var blog = await blogRepository.Query(b => b.Id == blogId && !b.IsDeleted &&
+                (!publicOnly || (b.IsActive && b.ContentFa.Length <= 60000)))
             .Select(b => new
             {
                 b.Id,

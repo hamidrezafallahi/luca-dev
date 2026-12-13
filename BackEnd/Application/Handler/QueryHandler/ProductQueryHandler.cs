@@ -508,17 +508,17 @@ public class ProductQueryHandler(IProductRepository _repo,
     }
     public async Task<ServiceResult<IEnumerable<UserDto>>> Handle(GetProductsSuppliersByBrandIdQuery request, CancellationToken cancellationToken)
     {
-        var suppliers = await _repo.Query(p => p.BrandId == request.BrandId)
-        .Include(p => p.ProductOffers).ThenInclude(po => po.Supplier)
-         .GroupBy(p => p.ProductOffers.First().Supplier.Id)
+        var suppliers = await CustomerAccess.PublicSupplierOffers(_repo.Query(p => p.BrandId == request.BrandId).SelectMany(p => p.ProductOffers))
+         .GroupBy(o => o.SupplierId)
              .Select(g => new UserDto
              {
                  Id = g.Key,
-                 UserImage = g.First().ProductOffers.First().Supplier.Image.TrimStart('/'),
-                 FullName = g.First().ProductOffers.First().Supplier.FullName,
-                 PhoneNumber = g.First().ProductOffers.First().Supplier.PhoneNumber,
-                 Email = g.First().ProductOffers.First().Supplier.Email,
-                 UserDescription = g.First().ProductOffers.First().Supplier.UserDescription,
+                 UserImage = (g.First().Supplier.Image ?? "").TrimStart('/'),
+                 FullName = g.First().Supplier.FullName,
+                 Slug = g.First().Supplier.Slug,
+                 PhoneNumber = "",
+                 Email = "",
+                 UserDescription = g.First().Supplier.UserDescription,
 
              })
             .ToListAsync(cancellationToken);

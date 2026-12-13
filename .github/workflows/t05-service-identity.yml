@@ -5,15 +5,21 @@ on:
     branches: [master]
     paths:
       - 'BackEnd/Api/Security/Service*.cs'
+      - 'BackEnd/Api/Security/CustomerOAuth.cs'
+      - 'BackEnd/Application.Tests/CustomerOAuthTests.cs'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Integrations/**'
+      - 'BackEnd/Api/AgentInterface/**'
       - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Api/Api.csproj'
       - 'BackEnd/Application/Application.csproj'
       - 'BackEnd/Infrastructure/Infrastructure.csproj'
       - 'BackEnd/Infrastructure/Persistence/ServiceIdentityDbContext.cs'
       - 'BackEnd/Infrastructure/Migrations/ServiceIdentity/**'
       - 'BackEnd/Application.Tests/ServiceIdentity*Tests.cs'
+      - 'BackEnd/Application.Tests/AgentInterfaceTests.cs'
+      - 'BackEnd/Application.Tests/ArticleIntegrationTests.cs'
       - '.github/workflows/t05-service-identity.yml'
 permissions:
   contents: read
@@ -61,4 +67,4 @@ jobs:
           path: |
             BackEnd/Infrastructure/Migrations/ServiceIdentity/
             service-identity.sql
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~CatalogApiKeyTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ServiceIdentityTests|FullyQualifiedName~ServiceIdentityPostgresTests|FullyQualifiedName~ServiceIdentityMcpTests|FullyQualifiedName~CatalogApiKeyTests|FullyQualifiedName~CustomerOAuthTests"

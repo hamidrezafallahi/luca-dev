@@ -887,6 +887,14 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime?>("ApprovalExpiresAt")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("ApprovalKeyId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ApprovalSignatureHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime?>("ApprovedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -895,6 +903,14 @@ namespace Infrastructure.Migrations
 
                     b.Property<int?>("ApprovedBy")
                         .HasColumnType("integer");
+
+                    b.Property<string>("AssetMediaHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AssetTagHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<int>("BlogId")
                         .HasColumnType("integer");
@@ -917,15 +933,41 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ExternalApprovalId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ExternalApproverId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<int?>("ExternalPolicyRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("ImportedBlogVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("IntentId")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("LifecycleExpectedSlug")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("LifecycleImportedSlug")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("LifecycleRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<string>("PublishKey")
                         .HasMaxLength(128)
@@ -933,6 +975,9 @@ namespace Infrastructure.Migrations
 
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("ReplacedArticleId")
+                        .HasColumnType("integer");
 
                     b.Property<string>("RequestHash")
                         .IsRequired()
@@ -947,12 +992,18 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int?>("SupersededByArticleId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BlogId")
                         .IsUnique();
 
                     b.HasIndex("ClientId", "DraftKey")
+                        .IsUnique();
+
+                    b.HasIndex("ClientId", "ExternalApprovalId")
                         .IsUnique();
 
                     b.HasIndex("ClientId", "PublishKey")
@@ -962,6 +1013,31 @@ namespace Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("ArticleIntegrationLinks", (string)null);
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.Property<int>("BlogId")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BlogId");
+
+                    b.ToTable("ArticleIntegrationMedia", (string)null);
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.Blog", b =>
@@ -3245,6 +3321,9 @@ namespace Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool?>("CouponReservationHeld")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -3343,6 +3422,14 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("DeletedBy")
                         .HasColumnType("integer");
 
+                    b.Property<string>("GatewayAuthority")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("GatewayReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -3372,6 +3459,12 @@ namespace Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("GatewayAuthority")
+                        .IsUnique();
+
+                    b.HasIndex("GatewayReference")
+                        .IsUnique();
 
                     b.HasIndex("OrderId");
 
@@ -4750,6 +4843,17 @@ namespace Infrastructure.Migrations
                     b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
                         .WithOne()
                         .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationLink", "BlogId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Blog");
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
+                        .WithOne()
+                        .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationMedia", "BlogId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

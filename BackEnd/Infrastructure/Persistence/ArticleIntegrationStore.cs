@@ -12,9 +12,15 @@ public sealed class ArticleIntegrationStore(AppDbContext db) : IArticleIntegrati
     public IQueryable<Blog> Blogs => db.Blogs;
     public IQueryable<User> Users => db.Users;
     public IQueryable<BlogTag> BlogTags => db.BlogTags;
+    public IQueryable<Tag> Tags => db.Tags;
+    public IQueryable<ArticleIntegrationMedia> Media => db.Set<ArticleIntegrationMedia>();
+    public Task<bool> IsAssetManagedAsync(int blogId, CancellationToken ct) =>
+        db.ArticleIntegrationLinks.AnyAsync(x => x.BlogId == blogId && x.AssetTagHash != null, ct);
     public IQueryable<ArticleIntegrationLink> Links => db.ArticleIntegrationLinks;
     public void Add(Blog blog) => db.Blogs.Add(blog);
     public void Add(ArticleIntegrationLink link) => db.ArticleIntegrationLinks.Add(link);
+    public void Add(BlogTag tag) => db.BlogTags.Add(tag);
+    public void Add(ArticleIntegrationMedia media) => db.Set<ArticleIntegrationMedia>().Add(media);
     public async Task SaveAsync(CancellationToken ct) => await db.SaveChangesAsync(ct);
 
     public async Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct)

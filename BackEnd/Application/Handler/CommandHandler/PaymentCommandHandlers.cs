@@ -16,7 +16,7 @@ using OnlineShop.Domain.Interfaces;
 namespace Application.Handler.CommandHandler
 {
     // ========================= Payment Command Handlers =========================
-    public class PaymentCommandHandlers(IPaymentRepository _repo, IHttpContextAccessor _accessor) :
+    public class PaymentCommandHandlers(IHttpContextAccessor _accessor, IUserRepository _users) :
         IRequestHandler<CreatePaymentCommand, ServiceResult<IdDto>>,
         IRequestHandler<MarkPaymentAsPaidCommand, ServiceResult<IdDto>>,
         IRequestHandler<MarkPaymentAsFailedCommand, ServiceResult<IdDto>>,
@@ -26,154 +26,122 @@ namespace Application.Handler.CommandHandler
     {
         
 
-        // ================= Create Payment =================
-        public async Task<ServiceResult<IdDto>> Handle(CreatePaymentCommand request, CancellationToken cancellationToken)
+        // No caller (including an administrator) may manufacture or erase gateway evidence.
+        // Keep legacy routes compatible but fail closed until an independently authorized
+        // offline payment/reconciliation workflow is implemented.
+        private async Task<ServiceResult<IdDto>> DenyManualMutation()
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = Payment.Create(request.OrderId, request.Amount, request.PaymentMethodId, userId.Value);
-            await _repo.AddAsync(payment);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            return actor == null ? ServiceResult<IdDto>.Unauthorized() : CustomerAccess.CommerceDenied<IdDto>();
         }
-
-        // ================= Mark Payment As Paid =================
-        public async Task<ServiceResult<IdDto>> Handle(MarkPaymentAsPaidCommand request, CancellationToken cancellationToken)
-        {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = await _repo.GetByIdAsync(request.PaymentId);
-            if (payment == null) return ServiceResult<IdDto>.Failed("پرداخت موردنظر پیدا نشد.");
-
-            payment.MarkAsPaid(request.TransactionId, userId.Value);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
-        }
-
-        // ================= Mark Payment As Failed =================
-        public async Task<ServiceResult<IdDto>> Handle(MarkPaymentAsFailedCommand request, CancellationToken cancellationToken)
-        {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = await _repo.GetByIdAsync(request.PaymentId);
-            if (payment == null) return ServiceResult<IdDto>.Failed("پرداخت موردنظر پیدا نشد.");
-
-            payment.MarkAsFailed(request.TransactionId, userId.Value);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
-        }
-
-        // ================= Cancel Payment =================
-        public async Task<ServiceResult<IdDto>> Handle(CancelPaymentCommand request, CancellationToken cancellationToken)
-        {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = await _repo.GetByIdAsync(request.PaymentId);
-            if (payment == null) return ServiceResult<IdDto>.Failed("پرداخت موردنظر پیدا نشد.");
-
-            payment.Cancel(userId.Value);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
-        }
-        // ================= Active Payment =================
-        public async Task<ServiceResult<IdDto>> Handle(ActivePaymentCommand request, CancellationToken cancellationToken)
-        {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = await _repo.GetByIdAsync(request.Id);
-            if (payment == null) return ServiceResult<IdDto>.Failed("پرداخت موردنظر پیدا نشد.");
-
-            payment.SetActive(request.IsActive, userId.Value);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
-        }
-
-        // ================= Delete Payment =================
-        public async Task<ServiceResult<IdDto>> Handle(DeletePaymentCommand request, CancellationToken cancellationToken)
-        {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null) return ServiceResult<IdDto>.Unauthorized();
-
-            var payment = await _repo.GetByIdAsync(request.PaymentId);
-            if (payment == null) return ServiceResult<IdDto>.Failed("پرداخت موردنظر پیدا نشد.");
-
-            payment.Delete(userId.Value);
-            await _repo.SaveChangesAsync(cancellationToken);
-
-            return ServiceResult<IdDto>.Ok(new IdDto { Id = payment.Id });
-        }
+        public Task<ServiceResult<IdDto>> Handle(CreatePaymentCommand request, CancellationToken ct) => DenyManualMutation();
+        public Task<ServiceResult<IdDto>> Handle(MarkPaymentAsPaidCommand request, CancellationToken ct) => DenyManualMutation();
+        public Task<ServiceResult<IdDto>> Handle(MarkPaymentAsFailedCommand request, CancellationToken ct) => DenyManualMutation();
+        public Task<ServiceResult<IdDto>> Handle(CancelPaymentCommand request, CancellationToken ct) => DenyManualMutation();
+        public Task<ServiceResult<IdDto>> Handle(ActivePaymentCommand request, CancellationToken ct) => DenyManualMutation();
+        public Task<ServiceResult<IdDto>> Handle(DeletePaymentCommand request, CancellationToken ct) => DenyManualMutation();
     }
 
-    // ================= Start Payment Handler =================
+    // The order row is the serialization boundary shared with cancellation/expiry.
     public class RequestPaymentCommandHandler(
             IOrderRepository _orderRepo,
             IPaymentRepository _paymentRepo,
             IHttpContextAccessor _accessor,
             IPaymentGateway _gateway,
             IConfiguration _configuration,
-            IAnalyticsConversions _analytics) :
+            IAnalyticsConversions _analytics,
+            IUserRepository _users,
+            IUnitOfWork _unitOfWork,
+            IPaymentMethodRepository _methods) :
         IRequestHandler<RequestPaymentCommand, ServiceResult<PaymentStartDto>>
     {
-        public async Task<ServiceResult<PaymentStartDto>> Handle(RequestPaymentCommand request, CancellationToken cancellationToken)
+        public async Task<ServiceResult<PaymentStartDto>> Handle(RequestPaymentCommand request, CancellationToken ct)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<PaymentStartDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<PaymentStartDto>.Unauthorized();
+            var callbackBase = _configuration["Zarinpal:CallbackUrl"];
+            if (!Uri.TryCreate(callbackBase, UriKind.Absolute, out var callback) ||
+                (callback.Scheme != Uri.UriSchemeHttps && !(callback.IsLoopback && callback.Scheme == Uri.UriSchemeHttp)) ||
+                !string.IsNullOrEmpty(callback.UserInfo) || !string.IsNullOrEmpty(callback.Fragment))
+                return ServiceResult<PaymentStartDto>.Failed("آدرس بازگشت درگاه معتبر نیست.");
 
-            var order = await _orderRepo.GetByIdAsync(request.OrderId);
-            if (order == null || order.UserId != userId)
-                return ServiceResult<PaymentStartDto>.Failed("سفارش موردنظر پیدا نشد.");
-
-            if (order.Status != OrderStatus.Pending)
-                return ServiceResult<PaymentStartDto>.Failed("این سفارش در وضعیت قابل پرداخت نیست.");
-
-            var payment = Payment.Create(order.Id, order.FinalPrice, order.PaymentMethodId, userId.Value);
-            await _paymentRepo.AddAsync(payment);
-            await _paymentRepo.SaveChangesAsync(cancellationToken);
-
-            var callbackBase = _configuration["Zarinpal:CallbackUrl"]
-                ?? "http://localhost:3000/fa/payment";
-            var separator = callbackBase.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-            var callbackUrl = $"{callbackBase}{separator}orderId={order.Id}";
-
-            var gatewayResult = await _gateway.RequestPaymentAsync(
-                payment.Amount,
-                callbackUrl: callbackUrl,
-                description: $"Order #{payment.OrderId}"
-            );
-
-            if (!gatewayResult.IsSuccess || string.IsNullOrWhiteSpace(gatewayResult.Authority))
+            Payment payment;
+            await using (var transaction = await _unitOfWork.BeginTransactionAsync(ct))
             {
-                payment.MarkAsFailed(gatewayResult.Authority ?? string.Empty, userId.Value);
-                await _paymentRepo.SaveChangesAsync(cancellationToken);
-                return ServiceResult<PaymentStartDto>.Failed(
-                    gatewayResult.ErrorMessage ?? "درخواست پرداخت به درگاه انجام نشد.");
+                await _orderRepo.LockForUpdateAsync(request.OrderId, ct);
+                var order = await _orderRepo.GetByIdAsync(request.OrderId);
+                if (order == null || order.UserId != actor.Id)
+                    return CustomerAccess.CommerceDenied<PaymentStartDto>();
+                if (!order.IsActive || order.Status != OrderStatus.Pending ||
+                    !CheckoutPricing.IsGatewayAmountValid(order.FinalPrice))
+                    return ServiceResult<PaymentStartDto>.Failed("این سفارش در وضعیت قابل پرداخت نیست.");
+                var method = await _methods.GetByIdAsync(order.PaymentMethodId);
+                if (method == null || method.IsDeleted || !method.IsActive || !((BaseEntity)method).IsActive || !method.IsOnline)
+                    return ServiceResult<PaymentStartDto>.Failed("روش پرداخت معتبر نیست.");
+
+                var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
+                if (attempts.Count > 0)
+                {
+                    var existing = attempts.Count == 1 ? attempts[0] : null;
+                    if (existing != null && !existing.IsDeleted && existing.Status == PaymentStatus.Pending &&
+                        existing.Amount == order.FinalPrice && existing.PaymentMethodId == order.PaymentMethodId &&
+                        PaymentGatewayIdentity.IsAuthority(existing.GatewayAuthority))
+                        return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
+                        {
+                            PaymentUrl = PaymentGatewayIdentity.StartUrl(existing.GatewayAuthority!)
+                        });
+                    return PendingReview();
+                }
+
+                payment = Payment.Create(order.Id, order.FinalPrice, order.PaymentMethodId, actor.Id);
+                payment.MarkDispatchUnknown(actor.Id);
+                await _paymentRepo.AddAsync(payment);
+                await _paymentRepo.SaveChangesAsync(ct);
+                // No network call before the durable reservation commits.
+                await transaction.CommitAsync(ct);
             }
 
-            payment.SetTransactionId(gatewayResult.Authority, userId.Value);
-            await _paymentRepo.SaveChangesAsync(cancellationToken);
-            await _analytics.CapturePaymentAsync(payment.Id,
-                _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), cancellationToken);
+            var separator = callbackBase!.Contains('?') ? "&" : "?";
+            var callbackUrl = $"{callbackBase}{separator}orderId={payment.OrderId}";
+            PaymentRequestResult result;
+            try
+            {
+                result = await _gateway.RequestPaymentAsync(payment.Amount, callbackUrl, $"Order #{payment.OrderId}");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            {
+                return PendingReview();
+            }
+            if (!result.IsSuccess || !PaymentGatewayIdentity.IsAuthority(result.Authority))
+                return PendingReview();
 
+            await using (var transaction = await _unitOfWork.BeginTransactionAsync(CancellationToken.None))
+            {
+                await _orderRepo.LockForUpdateAsync(payment.OrderId, CancellationToken.None);
+                var order = await _orderRepo.GetByIdAsync(payment.OrderId);
+                if (order == null || order.Status != OrderStatus.Pending || order.UserId != actor.Id)
+                    return PendingReview();
+                var attempts = await _paymentRepo.GetPaymentAttemptsAsync(payment.OrderId);
+                if (attempts.Count != 1 || attempts[0].Id != payment.Id || attempts[0].IsDeleted ||
+                    attempts[0].Status != PaymentStatus.Unknown)
+                    return PendingReview();
+                payment = attempts[0];
+                payment.BindGatewayAuthority(result.Authority, actor.Id);
+                await _paymentRepo.SaveChangesAsync(CancellationToken.None);
+                await transaction.CommitAsync(CancellationToken.None);
+            }
+            await _analytics.CapturePaymentAsync(payment.Id,
+                _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), CancellationToken.None);
             return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
             {
-                PaymentUrl = gatewayResult.PaymentUrl
+                PaymentUrl = PaymentGatewayIdentity.StartUrl(result.Authority)
             });
         }
+
+        private static ServiceResult<PaymentStartDto> PendingReview() =>
+            ServiceResult<PaymentStartDto>.Failed("وضعیت پرداخت نیازمند بررسی است. پرداخت جدید انجام ندهید؛ با پشتیبانی تماس بگیرید.");
     }
 
-    // ================= Verify Payment Handler =================
     public class VerifyPaymentCommandHandler(
             IOrderRepository _orderRepo,
             IPaymentRepository _paymentRepo,
@@ -181,115 +149,88 @@ namespace Application.Handler.CommandHandler
             IHttpContextAccessor _accessor,
             IPaymentGateway _gateway,
             IUnitOfWork _unitOfWork,
-            IAnalyticsConversions _analytics) :
+            IAnalyticsConversions _analytics,
+            IUserRepository _users) :
         IRequestHandler<VerifyPaymentCommand, ServiceResult<PaymentVerifyResponseDto>>
     {
-        public async Task<ServiceResult<PaymentVerifyResponseDto>> Handle(
-            VerifyPaymentCommand request,
-            CancellationToken cancellationToken)
+        public async Task<ServiceResult<PaymentVerifyResponseDto>> Handle(VerifyPaymentCommand request, CancellationToken ct)
         {
-            var userId = _accessor.HttpContext.GetUserId();
-            if (userId == null)
-                return ServiceResult<PaymentVerifyResponseDto>.Unauthorized();
+            var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+            if (actor == null) return ServiceResult<PaymentVerifyResponseDto>.Unauthorized();
+            if (!PaymentGatewayIdentity.IsAuthority(request.Authority))
+                return ServiceResult<PaymentVerifyResponseDto>.Failed("شناسه پرداخت معتبر نیست.");
+            var candidate = await _paymentRepo.FindGatewayAttemptAsync(request.Authority);
+            if (candidate == null || (request.OrderId.HasValue && request.OrderId.Value != candidate.OrderId))
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
 
-            if (string.IsNullOrWhiteSpace(request.Authority))
-                return ServiceResult<PaymentVerifyResponseDto>.Failed("شناسهٔ پرداخت از درگاه دریافت نشد.");
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(ct);
+            await _orderRepo.LockForUpdateAsync(candidate.OrderId, ct);
+            var order = await _orderRepo.GetOrderWithItemsAsync(candidate.OrderId);
+            if (order == null || order.UserId != actor.Id)
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
+            var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
+            // Historical multiple attempts or deleted evidence require operator review.
+            var payment = attempts.Count == 1 ? attempts[0] : null;
+            if (payment == null || payment.Id != candidate.Id || payment.IsDeleted ||
+                payment.Amount != order.FinalPrice || !CheckoutPricing.IsGatewayAmountValid(payment.Amount) ||
+                payment.PaymentMethodId != order.PaymentMethodId)
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
 
-            var payment = await _paymentRepo.GetByTransactionIdAsync(request.Authority);
-
-            // After a successful verify, TransactionId becomes gateway RefId.
-            // Callback refresh still sends Authority — fall back via orderId.
-            if (payment == null && request.OrderId.HasValue)
+            if (payment.GatewayAuthority == null && payment.Status == PaymentStatus.Pending &&
+                payment.TransactionId == request.Authority)
+                payment.BindGatewayAuthority(request.Authority, actor.Id);
+            if (payment.GatewayAuthority != request.Authority)
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
+            if (order.Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)
             {
-                var orderPayments = await _paymentRepo.GetByOrderIdAsync(request.OrderId.Value);
-                payment = orderPayments
-                    .OrderByDescending(p => p.PaymentDate)
-                    .FirstOrDefault(p =>
-                        p.Status == PaymentStatus.Success ||
-                        p.TransactionId == request.Authority);
+                if (payment.Status == PaymentStatus.Success && !string.IsNullOrWhiteSpace(payment.GatewayReference))
+                    return Receipt(order, payment);
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
             }
+            if (order.Status != OrderStatus.Pending || payment.Status is not (PaymentStatus.Pending or PaymentStatus.Unknown))
+                return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
 
-            if (payment == null)
-                return ServiceResult<PaymentVerifyResponseDto>.Failed("پرداخت موردنظر پیدا نشد.");
+            // Browser Status is not provider proof, even when it says NOK.
+            // Do not invoke verification on NOK; retain reservation for an exact retry/reconciliation.
+            if (!string.Equals(request.Status, "OK", StringComparison.OrdinalIgnoreCase))
+                return await UnknownAsync(order, payment, actor.Id, transaction);
 
-            // Keep expiry from deleting the order while the gateway verifies this payment.
-            await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
-            await _orderRepo.LockForUpdateAsync(payment.OrderId, cancellationToken);
-            var order = await _orderRepo.GetOrderWithItemsAsync(payment.OrderId);
-            if (order == null || order.UserId != userId)
-                return ServiceResult<PaymentVerifyResponseDto>.Failed("سفارش موردنظر پیدا نشد.");
-
-            if (order.Status == OrderStatus.Paid)
+            PaymentVerifyResult result;
+            try { result = await _gateway.VerifyPaymentAsync(request.Authority, payment.Amount); }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
-                // A concurrent callback may have settled this payment while we waited for the lock.
-                var settledPayment = await _paymentRepo.Query(p => p.Id == payment.Id && p.Status == PaymentStatus.Success)
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(cancellationToken);
-                if (settledPayment != null)
-                {
-                    return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
-                    {
-                        IsSuccess = true,
-                        OrderId = order.Id,
-                        TransactionId = settledPayment.TransactionId ?? request.Authority,
-                        Amount = settledPayment.Amount
-                    });
-                }
+                return await UnknownAsync(order, payment, actor.Id, transaction);
             }
+            if (!result.IsSuccess || !PaymentGatewayIdentity.IsReference(result.RefId) ||
+                await _paymentRepo.IsGatewayReferenceUsedAsync(result.RefId, payment.Id))
+                return await UnknownAsync(order, payment, actor.Id, transaction);
 
-            if (order.Status != OrderStatus.Pending)
-                return ServiceResult<PaymentVerifyResponseDto>.Failed("این سفارش در وضعیت قابل پرداخت نیست.");
-
-            var isOkStatus = string.Equals(request.Status, "OK", StringComparison.OrdinalIgnoreCase);
-            if (!isOkStatus)
-            {
-                payment.MarkAsFailed(request.Authority, userId.Value);
-                await _paymentRepo.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-
-                return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
-                {
-                    IsSuccess = false,
-                    OrderId = order.Id,
-                    TransactionId = request.Authority,
-                    Amount = payment.Amount,
-                    ErrorMessage = "پرداخت لغو شد یا در درگاه ناموفق بود."
-                });
-            }
-
-            var verifyResult = await _gateway.VerifyPaymentAsync(request.Authority, payment.Amount);
-            if (!verifyResult.IsSuccess)
-            {
-                payment.MarkAsFailed(request.Authority, userId.Value);
-                await _paymentRepo.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-
-                return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
-                {
-                    IsSuccess = false,
-                    OrderId = order.Id,
-                    TransactionId = request.Authority,
-                    Amount = payment.Amount,
-                    ErrorMessage = verifyResult.ErrorMessage ?? "تأیید پرداخت از درگاه انجام نشد."
-                });
-            }
-
-            payment.MarkAsPaid(verifyResult.RefId, userId.Value);
-            order.Confirm(userId.Value);
-            order.Pay(userId.Value);
-            await _cartRepo.ClearCartAsync(userId.Value);
-
+            payment.SettleGatewayPayment(request.Authority, result.RefId, actor.Id);
+            order.Confirm(actor.Id);
+            order.Pay(actor.Id);
+            // Checkout already removed the purchased items. Never clear a newer cart here.
             await _paymentRepo.SaveChangesAsync(CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
             await _analytics.ConfirmPaymentAsync(payment.Id, CancellationToken.None);
+            return Receipt(order, payment);
+        }
 
+        private async Task<ServiceResult<PaymentVerifyResponseDto>> UnknownAsync(Order order, Payment payment, int actorId, IAppTransaction transaction)
+        {
+            payment.MarkDispatchUnknown(actorId);
+            await _paymentRepo.SaveChangesAsync(CancellationToken.None);
+            await transaction.CommitAsync(CancellationToken.None);
             return ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
             {
-                IsSuccess = true,
-                OrderId = order.Id,
-                TransactionId = verifyResult.RefId,
-                Amount = payment.Amount
+                IsSuccess = false, OrderId = order.Id, Amount = payment.Amount, RequiresReconciliation = true,
+                ErrorMessage = "وضعیت پرداخت قطعی نیست. پرداخت جدید انجام ندهید؛ وضعیت همین تراکنش را بررسی کنید."
             });
         }
+
+        private static ServiceResult<PaymentVerifyResponseDto> Receipt(Order order, Payment payment) =>
+            ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
+            {
+                IsSuccess = true, OrderId = order.Id, TransactionId = payment.GatewayReference!, Amount = payment.Amount
+            });
     }
 }
