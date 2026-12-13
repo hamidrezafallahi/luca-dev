@@ -70,6 +70,38 @@ public sealed class KartikPaymentGatewayTests
         script.Complete();
     }
 
+    [Theory]
+    [InlineData("ApiKey", "")]
+    [InlineData("ApiKey", "kartik_test_fixture")]
+    [InlineData("WebhookSecret", "")]
+    [InlineData("WebhookSecret", "invalid")]
+    [InlineData("StoreId", "00000000-0000-0000-0000-000000000000")]
+    [InlineData("StoreId", "0192F39F-1A2B-7C3D-8E4F-5A6B7C8D9E0F")]
+    [InlineData("OrderNamespace", "")]
+    [InlineData("OrderNamespace", "invalid/namespace")]
+    [InlineData("CallbackUrl", "http://shop.example.test/payment")]
+    [InlineData("CallbackUrl", "https://shop.example.test/payment?paymentId=forged")]
+    [InlineData("FeePayer", "invalid")]
+    [InlineData("Environment", "staging")]
+    public void Approved_release_still_requires_complete_valid_configuration(string field, string value)
+    {
+        using var script = new Script();
+        using var http = new HttpClient(script);
+        var values = new Dictionary<string, string?>
+        {
+            ["Kartik:ApiKey"] = "kartik_live_fixture", ["Kartik:Environment"] = "live",
+            ["Kartik:StoreId"] = Store, ["Kartik:OrderNamespace"] = "fixture",
+            ["Kartik:CallbackUrl"] = "https://shop.example.test/fa/payment",
+            ["Kartik:WebhookSecret"] = Secret, ["Kartik:FeePayer"] = "merchant",
+            ["Kartik:ReleaseApproved"] = "true"
+        };
+        values["Kartik:" + field] = value;
+        var gateway = new KartikPaymentGateway(http, new ConfigurationBuilder().AddInMemoryCollection(values).Build());
+        Assert.False(gateway.CanStart);
+        Assert.Null(new PaymentProviderResolver([gateway]).ResolveForNewPayment("Kartik"));
+        script.Complete();
+    }
+
     private sealed class Script(params Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>[] steps)
         : HttpMessageHandler
     {

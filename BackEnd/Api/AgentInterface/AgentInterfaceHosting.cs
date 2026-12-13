@@ -31,7 +31,20 @@ public static class AgentInterfaceHosting
             !config.GetValue<bool>("ContentIntegration:Enabled") || ArticleApprovalAuthority.McpResource(config) is null))
             throw new InvalidOperationException("Workload MCP requires service identity, content integration and HTTPS issuer.");
         services.AddHttpContextAccessor();
-        if (customerEnabled) services.AddDataProtection();
+        if (customerEnabled)
+        {
+            var protection = services.AddDataProtection();
+            var directory = config["CustomerOAuth:DataProtectionKeyDirectory"];
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                if (!Path.IsPathFullyQualified(directory))
+                    throw new InvalidOperationException("Checkout key directory must be an absolute path.");
+                // Operator-owned persistent, access-restricted encrypted storage.
+                // All replicas of this deployment must use the same key ring.
+                protection.PersistKeysToFileSystem(new DirectoryInfo(directory))
+                    .SetApplicationName("Luca.CustomerCheckout");
+            }
+        }
         services.AddMcpServer()
             .WithHttpTransport(o =>
             {
