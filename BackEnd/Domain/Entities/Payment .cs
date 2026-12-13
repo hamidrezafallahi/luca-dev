@@ -21,6 +21,113 @@ namespace OnlineShop.Domain.Entities
         public string? GatewayAuthority { get; private set; }
         public string? GatewayReference { get; private set; }
 
+        // Null binding denotes an untouched historical/legacy attempt. Amount remains the
+        // authoritative original order price; never replace it with a provider's payable amount.
+        public string? ProviderCode { get; private set; }
+        public string? MerchantIdentity { get; private set; }
+        public string? ProviderEnvironment { get; private set; }
+        public string? ExternalOrderId { get; private set; }
+        public string? ProviderPaymentId { get; private set; }
+        public string? ProviderPaymentUrl { get; private set; }
+        public string? RequestedFeePayer { get; private set; }
+        public decimal? ActualPayableAmount { get; private set; }
+        public decimal? ProviderFee { get; private set; }
+        public decimal? UniqueAmountAdjustment { get; private set; }
+        public DateTimeOffset? ProviderCreatedAt { get; private set; }
+        public DateTimeOffset? ProviderExpiresAt { get; private set; }
+        public DateTimeOffset? ProviderPaidAt { get; private set; }
+        public DateTimeOffset? ProviderVerifiedAt { get; private set; }
+        public string? ConfirmationSource { get; private set; }
+        public int? ReconciliationState { get; private set; }
+
+        public const int AwaitingDispatch = 1;
+        public const int AwaitingVerification = 2;
+        public const int NeedsReview = 3;
+
+        public static Payment CreateBound(int orderId, decimal originalAmount, int paymentMethodId,
+            int actorId, string provider, string merchant, string environment, string externalOrderId, string feePayer)
+        {
+            if (orderId <= 0 || paymentMethodId <= 0 || originalAmount <= 0 ||
+                originalAmount > 9999999999999999.99m || decimal.Round(originalAmount, 2) != originalAmount ||
+                !Identifier(provider, 50) || !Identifier(merchant, 200) || !Identifier(externalOrderId, 100) ||
+                environment is not ("test" or "live") || feePayer is not ("merchant" or "customer"))
+                throw new DomainException("Invalid payment provider binding.");
+            var p = Create(orderId, originalAmount, paymentMethodId, actorId);
+            p.ProviderCode = provider;
+            p.MerchantIdentity = merchant;
+            p.ProviderEnvironment = environment;
+            p.ExternalOrderId = externalOrderId;
+            p.RequestedFeePayer = feePayer;
+            p.Status = PaymentStatus.Unknown;
+            p.ReconciliationState = AwaitingDispatch;
+            return p;
+        }
+
+        private static bool Identifier(string? value, int max) =>
+            !string.IsNullOrWhiteSpace(value) && value.Length <= max &&
+            value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_');
+
+        // Only a trusted application handler may call this with an adapter-validated observation.
+        // This records immutable initial evidence, not a financial success or stock release.
+        public void RecordBoundEvidence(string provider, string merchant, string environment, string externalOrderId,
+            string providerPaymentId, decimal originalAmount, decimal payableAmount, decimal fee,
+            string feePayer, decimal adjustment, string paymentUrl, DateTimeOffset createdAt,
+            DateTimeOffset expiresAt, int actorId)
+        {
+            if (ProviderCode == null || ProviderCode != provider || MerchantIdentity != merchant ||
+                ProviderEnvironment != environment || ExternalOrderId != externalOrderId ||
+                RequestedFeePayer != feePayer || originalAmount != Amount ||
+                !Identifier(providerPaymentId, 200) || fee < 0 || adjustment < 0 || payableAmount <= 0 ||
+                fee > 9999999999999999.99m || adjustment > 9999999999999999.99m ||
+                payableAmount > 9999999999999999.99m ||
+                decimal.Round(fee, 2) != fee || decimal.Round(adjustment, 2) != adjustment ||
+                decimal.Round(payableAmount, 2) != payableAmount ||
+                payableAmount != Amount + adjustment + (feePayer == "customer" ? fee : 0m) ||
+                (environment == "test" && fee != 0) ||
+                string.IsNullOrWhiteSpace(paymentUrl) || paymentUrl.Length > 500 ||
+                !Uri.TryCreate(paymentUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+                uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+                expiresAt <= createdAt || createdAt.Offset != TimeSpan.Zero || expiresAt.Offset != TimeSpan.Zero)
+                throw new DomainException("Invalid bound payment evidence.");
+
+            if (ProviderPaymentId != null)
+            {
+                if (ProviderPaymentId != providerPaymentId || ActualPayableAmount != payableAmount ||
+                    ProviderFee != fee || UniqueAmountAdjustment != adjustment || ProviderPaymentUrl != paymentUrl ||
+                    ProviderCreatedAt != createdAt || ProviderExpiresAt != expiresAt)
+                    throw new DomainException("Bound payment evidence cannot change.");
+                return; // identical replay, no mutation
+            }
+
+            if (Status != PaymentStatus.Unknown || ReconciliationState is not (AwaitingDispatch or NeedsReview))
+                throw new DomainException("Invalid payment evidence state.");
+
+            ProviderPaymentId = providerPaymentId;
+            ActualPayableAmount = payableAmount;
+            ProviderFee = fee;
+            UniqueAmountAdjustment = adjustment;
+            ProviderPaymentUrl = paymentUrl;
+            ProviderCreatedAt = createdAt;
+            ProviderExpiresAt = expiresAt;
+            ReconciliationState = AwaitingVerification;
+            MarkUpdated(actorId);
+        }
+
+        public void RequireBoundReview(int actorId)
+        {
+            if (ProviderCode == null || Status != PaymentStatus.Unknown)
+                throw new DomainException("Invalid payment review state.");
+            if (ReconciliationState == NeedsReview) return;
+            ReconciliationState = NeedsReview;
+            MarkUpdated(actorId);
+        }
+
+        private void RequireLegacy()
+        {
+            if (ProviderCode != null)
+                throw new DomainException("Bound payments require provider-aware settlement.");
+        }
+
         // ================= Factory =================
         public static Payment Create(int orderId, decimal amount, int paymentMethodId, int currentUserId)
         {
@@ -44,6 +151,7 @@ namespace OnlineShop.Domain.Entities
         // stops at any point, absence of an authority is NOT proof of failure.
         public void MarkDispatchUnknown(int actorId)
         {
+            RequireLegacy();
             if (Status == PaymentStatus.Success || Status == PaymentStatus.Cancelled)
                 throw new DomainException("وضعیت پرداخت قابل تغییر نیست.");
             Status = PaymentStatus.Unknown;
@@ -52,6 +160,7 @@ namespace OnlineShop.Domain.Entities
 
         public void BindGatewayAuthority(string authority, int actorId)
         {
+            RequireLegacy();
             if (Status == PaymentStatus.Success || Status == PaymentStatus.Cancelled ||
                 string.IsNullOrWhiteSpace(authority) || authority.Length > 200 ||
                 (GatewayAuthority != null && GatewayAuthority != authority))
@@ -64,6 +173,7 @@ namespace OnlineShop.Domain.Entities
 
         public void SettleGatewayPayment(string authority, string reference, int actorId)
         {
+            RequireLegacy();
             if (GatewayAuthority != authority ||
                 Status is not (PaymentStatus.Pending or PaymentStatus.Unknown) ||
                 string.IsNullOrWhiteSpace(reference) || reference.Length > 200)
@@ -75,6 +185,7 @@ namespace OnlineShop.Domain.Entities
         // ================= Behaviors =================
         public void MarkAsPaid(string transactionId, int currentUserId)
         {
+            RequireLegacy();
             Status = PaymentStatus.Success;
             TransactionId = transactionId;
             PaymentDate = DateTime.UtcNow;
@@ -83,6 +194,7 @@ namespace OnlineShop.Domain.Entities
 
         public void MarkAsFailed(string transactionId, int currentUserId)
         {
+            RequireLegacy();
             Status = PaymentStatus.Failed;
             TransactionId = transactionId;
             PaymentDate = DateTime.UtcNow;
@@ -91,6 +203,7 @@ namespace OnlineShop.Domain.Entities
 
         public void Cancel(int currentUserId)
         {
+            RequireLegacy();
             Status = PaymentStatus.Cancelled;
             MarkUpdated(currentUserId);
         }
@@ -98,6 +211,7 @@ namespace OnlineShop.Domain.Entities
       
         public void SetTransactionId(string transactionId, int userId)
         {
+            RequireLegacy();
             TransactionId = transactionId;
             MarkUpdated(userId);
         }

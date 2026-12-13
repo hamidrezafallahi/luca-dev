@@ -56,6 +56,9 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
     public Task<PaymentVerifyResult> VerifyPaymentAsync(string authority, decimal amount) =>
         Task.FromResult(new PaymentVerifyResult { IsSuccess = false, ErrorMessage = "Provider binding required." });
 
+    public string ConfiguredFeePayer => _feePayer;
+    public PaymentProviderBinding PrepareBinding(int orderId) => new(_store, _mode, ExternalOrderId(orderId));
+
     public string ExternalOrderId(int orderId)
     {
         if (!CredentialsValid || orderId <= 0) throw Error("INVALID_ORDER_ID");

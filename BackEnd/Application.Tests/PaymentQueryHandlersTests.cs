@@ -101,6 +101,25 @@ public class PaymentQueryHandlersTests
 
         public Task<Payment?> FindGatewayAttemptAsync(string authority) => Task.FromResult(Items.SingleOrDefault(p => p.GatewayAuthority == authority));
         public Task<List<Payment>> GetPaymentAttemptsAsync(int orderId) => GetByOrderIdAsync(orderId);
+
+        public Task<Payment?> FindBoundByExternalOrderAsync(string provider, string merchant, string environment,
+            string externalOrderId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(Items.SingleOrDefault(p => p.ProviderCode == provider &&
+                p.MerchantIdentity == merchant && p.ProviderEnvironment == environment &&
+                p.ExternalOrderId == externalOrderId));
+        }
+
+        public Task<Payment?> FindBoundByProviderIdAsync(string provider, string merchant, string environment,
+            string providerPaymentId, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(Items.SingleOrDefault(p => p.ProviderCode == provider &&
+                p.MerchantIdentity == merchant && p.ProviderEnvironment == environment &&
+                p.ProviderPaymentId == providerPaymentId));
+        }
+
         public Task<bool> IsGatewayReferenceUsedAsync(string reference, int exceptPaymentId) => Task.FromResult(Items.Any(p => p.Id != exceptPaymentId && p.GatewayReference == reference));
 
         public Task<Payment?> GetByTransactionIdAsync(string transactionId) =>
