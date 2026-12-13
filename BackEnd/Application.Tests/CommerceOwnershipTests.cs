@@ -739,6 +739,8 @@ public sealed class CommerceOwnershipTests
         await expiryDb.SaveChangesAsync(ct);
         var stockBefore = expiryOffer.Inventory;
         var usesBefore = expiryCoupon.UsedCount;
+        var originalCouponUses = await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == coupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct);
         var expiryOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, kartikMethod.Id,
             250000m, 0m, expiryCoupon.Id);
         expiryOrder.AddItem(expiryOffer, 1, owner.Id);
@@ -747,6 +749,8 @@ public sealed class CommerceOwnershipTests
         expiryOrder.RecordCouponReservation(owner.Id);
         expiryDb.Orders.Add(expiryOrder);
         await expiryDb.SaveChangesAsync(ct);
+        Assert.Equal(usesBefore + 1, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == expiryCoupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct));
         var expiredGateway = new BoundGatewayFixture("store-" + suffix, expiryOrder.Id, expiryOrder.FinalPrice, true);
         var expiryBinding = expiredGateway.PrepareBinding(expiryOrder.Id);
         var expiryPayment = Payment.CreateBound(expiryOrder.Id, expiryOrder.FinalPrice, kartikMethod.Id, owner.Id,
@@ -773,7 +777,9 @@ public sealed class CommerceOwnershipTests
             Release(releaseDb2).ReconcileTrustedAsync(expiryPayment, expiredGateway, expiredGateway.Id, ct)),
             result => Assert.True(result));
         Assert.Equal(stockBefore, await expiryDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
-        Assert.Equal(usesBefore, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == coupon.Id).Select(d => d.UsedCount).SingleAsync(ct));
+        Assert.Equal(usesBefore, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == expiryCoupon.Id).Select(d => d.UsedCount).SingleAsync(ct));
+        Assert.Equal(originalCouponUses, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == coupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct));
         var released = await expiryDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.Id == expiryPayment.Id, ct);
         Assert.Equal(Payment.ReservationReleased, released.ReconciliationState);
         var cancelled = await expiryDb.Orders.AsNoTracking().SingleAsync(o => o.Id == expiryOrder.Id, ct);
