@@ -200,7 +200,7 @@ export default function PaymentSuccess({ searchParams }: IPaymentSuccessProps) {
                     <Download config={{className:"ml-2 w-4 h-4"}} />
                     {t('downloadInvoice')}
                   </Button>
-                  <Link href={`/${locale}/orders`}>
+                  <Link href={`/${locale}/order`}>
                     <Button className="w-full">
                       <Package config={{className:"ml-2 w-4 h-4"}} />
                       {t('viewOrders')}

@@ -6,6 +6,7 @@ on:
     paths:
       - 'BackEnd/Api/Security/Service*.cs'
       - 'BackEnd/Api/Security/CustomerOAuth.cs'
+      - 'BackEnd/Api/Security/CustomerCheckoutHandoff.cs'
       - 'BackEnd/Application.Tests/CustomerOAuthTests.cs'
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Integrations/**'

@@ -8,6 +8,9 @@ using System.Text.Json.Serialization;
 // ساخت سفارش
 public class CheckoutCartCommand : IRequest<ServiceResult<OrderIdDto>>
 {
+    // Only the human approval bridge may set these; ordinary JSON cannot bind them.
+    [JsonIgnore] public int? ApprovedCustomerId { get; set; }
+    [JsonIgnore] public string? ApprovedFingerprint { get; set; }
     public int ShippingAddressId { get; set; }
     public int ShippingMethodId { get; set; }
     public int PaymentMethodId { get; set; }

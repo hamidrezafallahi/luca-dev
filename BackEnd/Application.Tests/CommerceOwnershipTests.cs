@@ -446,7 +446,37 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(16, await db.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
         Assert.Equal(0, await db.DiscountCode.AsNoTracking().Where(c => c.Id == coupon.Id).Select(c => c.UsedCount).SingleAsync(ct));
         db.ChangeTracker.Clear();
-        var result = await orderCommands.Handle(Checkout(coupon.Code.ToLowerInvariant()), ct);
+        // PAY-05: proposal is observational; locked checkout enforces the same evidence.
+        CustomerPaymentHandler CustomerPayments(AppDbContext context, PaymentProviderResolver resolver) => new(
+            new UserRepository(context), new OrderRepository(context), new PaymentRepository(context),
+            new PaymentMethodRepository(context), resolver, new CartRepository(context), new UserAddressRepository(context),
+            new Infrastructure.Repository.ShippingMethodRepository(context), new DiscountCodeRepository(context));
+        var checkoutProviders = new PaymentProviderResolver([new PaymentGatewayFixture("checkout-unused", "checkout-unused")]);
+        await using var proposalDb = NewContext();
+        var proposalHandler = CustomerPayments(proposalDb, checkoutProviders);
+        var proposalCart = (await Shopping(proposalDb).Handle(new GetMyCart(owner.Id), ct)).Data!;
+        var selection = new CheckoutSelection(proposalCart.Revision, ownAddress.Id, shipping.Id, payment.Id, coupon.Code.ToLowerInvariant());
+        Assert.Equal("not_found", (await proposalHandler.Handle(new ReviewMyCheckout(owner.Id, selection with { AddressId = otherAddress.Id }), ct)).Error);
+        Assert.Equal("cart_conflict", (await proposalHandler.Handle(new ReviewMyCheckout(owner.Id, selection with { Revision = new string('a', 64) }), ct)).Error);
+        Assert.Equal("denied", (await proposalHandler.Handle(new ReviewMyCheckout(staff.Id, selection), ct)).Error);
+        var proposal = await proposalHandler.Handle(new ReviewMyCheckout(owner.Id, selection), ct);
+        Assert.True(proposal.Ok, proposal.Error);
+        Assert.Equal(154m, proposal.Data!.Quote.Final);
+        Assert.Equal(2, Assert.Single(proposal.Data.Items).Quantity);
+        Assert.Equal(0, await proposalDb.DiscountCode.AsNoTracking().Where(c => c.Id == coupon.Id).Select(c => c.UsedCount).SingleAsync(ct));
+        Assert.Equal(16, await proposalDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        Assert.Equal(orderCountBeforeUnsupported, await proposalDb.Orders.AsNoTracking().CountAsync(o => o.UserId == owner.Id, ct));
+        Assert.Contains((await proposalHandler.Handle(new ListMyPaymentMethods(owner.Id), ct)).Data!.Methods, m => m.Id == payment.Id);
+        Assert.DoesNotContain((await proposalHandler.Handle(new ListMyPaymentMethods(owner.Id), ct)).Data!.Methods, m => m.Id == unsupportedMethod.Id);
+        var staleApproval = Checkout(coupon.Code);
+        staleApproval.ApprovedCustomerId = owner.Id;
+        staleApproval.ApprovedFingerprint = new string('b', 64);
+        Assert.False((await orderCommands.Handle(staleApproval, ct)).IsSuccess);
+        db.ChangeTracker.Clear();
+        var approvedCheckout = Checkout(coupon.Code.ToLowerInvariant());
+        approvedCheckout.ApprovedCustomerId = owner.Id;
+        approvedCheckout.ApprovedFingerprint = proposal.Data.Fingerprint;
+        var result = await orderCommands.Handle(approvedCheckout, ct);
         Assert.True(result.IsSuccess);
         Assert.Equal(200m, result.Data.ItemsTotal);
         Assert.Equal(10m, result.Data.ShippingCost);
@@ -459,7 +489,7 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(1, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == coupon.Id, ct)).UsedCount);
         Assert.Equal(0, (await db.DiscountCode.AsNoTracking().SingleAsync(c => c.Id == foreignCoupon.Id, ct)).UsedCount);
         Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
-        Assert.False((await orderCommands.Handle(Checkout(coupon.Code), ct)).IsSuccess);
+        Assert.False((await orderCommands.Handle(approvedCheckout, ct)).IsSuccess);
         Assert.Equal(14, (await db.ProductOffers.AsNoTracking().SingleAsync(o => o.Id == offer.Id, ct)).Inventory);
 
         // A never-dispatched order can expire, restoring its stock and exactly
@@ -735,6 +765,15 @@ public sealed class CommerceOwnershipTests
         var pendingBound = await BoundVerify(recoverDb, owner.Id).Handle(BoundCallback(synthetic.Id, "paid"), ct);
         Assert.False(pendingBound.Data.IsSuccess); // forged browser status is not evidence
         Assert.Equal(0, synthetic.Verifications);
+        await using var statusDb = NewContext();
+        var paymentReads = CustomerPayments(statusDb, boundProviders);
+        var observedPending = await paymentReads.Handle(new ReadMyPaymentState(owner.Id, recoveryOrder.Id), ct);
+        Assert.True(observedPending.Ok, observedPending.Error);
+        Assert.Equal("pending", observedPending.Data!.State);
+        Assert.False(observedPending.Data.Verified);
+        Assert.Equal("not_found", (await paymentReads.Handle(new ReadMyPaymentState(other.Id, recoveryOrder.Id), ct)).Error);
+        Assert.Equal("not_verified", (await paymentReads.Handle(new ReadMyPaymentReceipt(owner.Id, recoveryOrder.Id), ct)).Error);
+        Assert.Equal(0, synthetic.Verifications);
 
         synthetic.Paid = true;
         await using var settleDb = NewContext();
@@ -847,6 +886,20 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(OrderStatus.Cancelled, (await lateDb.Orders.AsNoTracking().SingleAsync(o => o.Id == expiryOrder.Id, ct)).Status);
         Assert.Equal(stockBefore, await lateDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
         Assert.Equal(1, conversion.Confirmed.Count);
+
+        // PAY-05: verified receipts survive provider disablement; late transfers do not.
+        await using var receiptDb = NewContext();
+        var receiptReads = CustomerPayments(receiptDb, new PaymentProviderResolver([]));
+        var verifiedReceipt = await receiptReads.Handle(new ReadMyPaymentReceipt(owner.Id, recoveryOrder.Id), ct);
+        Assert.True(verifiedReceipt.Ok, verifiedReceipt.Error);
+        Assert.Equal(synthetic.Id, verifiedReceipt.Data!.Reference);
+        Assert.Equal(recoveryOrder.FinalPrice + 437m, verifiedReceipt.Data.PaidAmount);
+        Assert.Equal("not_found", (await receiptReads.Handle(new ReadMyPaymentReceipt(other.Id, recoveryOrder.Id), ct)).Error);
+        Assert.Equal("not_verified", (await receiptReads.Handle(new ReadMyPaymentReceipt(owner.Id, expiryOrder.Id), ct)).Error);
+        var lateState = await receiptReads.Handle(new ReadMyPaymentState(owner.Id, expiryOrder.Id), ct);
+        Assert.Equal("late_review", lateState.Data!.State);
+        Assert.False(lateState.Data.CanResume);
+        Assert.Equal(1, synthetic.Verifications);
 
         // PAY-04: inspect and disable the same method used by the payment lifecycle.
         // Customer callback fixtures must not replace the admin's request identity.

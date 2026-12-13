@@ -28,7 +28,7 @@ public static class CustomerOAuth
     public const string SubjectPrefix = "customer:";
     public const string ClientPrefix = "customer-client-";
     public const string ClientClaim = "luca_customer_client";
-    public static readonly string[] Scopes = ["customer.profile.read", "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write"];
+    public static readonly string[] Scopes = ["customer.profile.read", "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write", "customer.payments.read", "customer.checkout.prepare"];
     public static bool ReservedClientId(string? id) => id?.StartsWith(ClientPrefix, StringComparison.Ordinal) == true;
     public static bool IsKnownScope(string scope) => Scopes.Contains(scope, StringComparer.Ordinal);
     public static bool Enabled(IConfiguration config) => config.GetValue<bool>("AgentInterface:CustomerEnabled") && config.GetValue<bool>("ServiceIdentity:Enabled");
@@ -133,6 +133,8 @@ public static class CustomerOAuth
         app.MapPost("/api/customer-oauth/grants/revoke-all", RevokeAll).RequireAuthorization(HumanPolicy);
         app.MapGet("/api/customer-oauth/cart/clear-preview", CartClearPreview).RequireAuthorization(HumanPolicy);
         app.MapPost("/api/customer-oauth/cart/clear", ConfirmCartClear).RequireAuthorization(HumanPolicy);
+        app.MapGet("/api/customer-oauth/checkout/preview", CustomerCheckoutHandoff.Preview).RequireAuthorization(HumanPolicy);
+        app.MapPost("/api/customer-oauth/checkout/confirm", CustomerCheckoutHandoff.Confirm).RequireAuthorization(HumanPolicy);
     }
 
     private static IResult Error(string error) => Results.Forbid(new AuthenticationProperties(new Dictionary<string, string?>
@@ -140,7 +142,7 @@ public static class CustomerOAuth
         [OpenIddictServerAspNetCoreConstants.Properties.Error] = error
     }), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
 
-    private static bool CorrectOrigin(HttpContext ctx, IConfiguration config)
+    internal static bool CorrectOrigin(HttpContext ctx, IConfiguration config)
     {
         var resource = new Uri(Resource(config));
         return ctx.Request.IsHttps && string.Equals(ctx.Request.Host.Host, resource.Host, StringComparison.OrdinalIgnoreCase) &&

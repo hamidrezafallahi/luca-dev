@@ -13,6 +13,8 @@ const scopeLabels: Record<string, string> = {
   'customer.orders.read': 'مشاهده سفارش‌ها / Read orders',
   'customer.cart.read': 'مشاهده سبد خرید / Read cart',
   'customer.cart.write': 'افزودن، تغییر تعداد و حذف اقلام سبد خرید / Edit cart items',
+  'customer.payments.read': 'مشاهده وضعیت و رسید پرداخت‌های خود / Read own payments and receipts',
+  'customer.checkout.prepare': 'آماده‌سازی پیشنهاد خرید و لینک تأیید انسانی / Prepare human checkout and payment handoff',
 };
 const headers = {
   'Cache-Control': 'private, no-store',
@@ -94,6 +96,29 @@ export async function GET(req: Request) {
     if (!session.ok) return html('<p>نشست معتبر مشتری لازم است. در تب جداگانه دوباره وارد حساب شوید و صفحه را بارگذاری کنید.</p><a href="/fa/register" target="_blank" rel="noopener noreferrer">Sign in</a>', 401);
     const account = await session.json() as { displayName: string };
     const label = `<p>حساب فعلی / Current account: <strong>${escape(account.displayName)}</strong></p>`;
+    if (params.has('checkout')) {
+      const proposal = params.get('checkout') ?? '';
+      if (params.getAll('checkout').length !== 1 || params.has('cart_clear') || params.has('client_id') ||
+          !/^[A-Za-z0-9_-]{1,4096}$/.test(proposal)) return html('Invalid checkout proposal.', 400);
+      const result = await upstream(cfg, access, '/api/customer-oauth/checkout/preview?ticket=' + encodeURIComponent(proposal));
+      if (!result.ok) return html('پیشنهاد خرید منقضی شده، تغییر کرده یا متعلق به این حساب نیست. / Checkout proposal expired, changed or belongs to another account.', 409);
+      const review = await result.json() as { addressName: string; address: string; shippingMethod: string;
+        paymentMethod: string; providerCode: string; quote: { items: number; shipping: number; discount: number; final: number };
+        items: { name: string; variantName: string | null; variantValue: string | null; quantity: number; unitPrice: number; netAmount: number }[] };
+      if (!review.items?.length || review.items.length > 100 || !Number.isFinite(review.quote?.final) || review.quote.final <= 0)
+        return html('Invalid checkout proposal.', 409);
+      const amount = (value: number) => escape(new Intl.NumberFormat('fa-IR').format(value)) + ' تومان';
+      return html(label + '<h2>تأیید سفارش / Confirm order</h2><p>ثبت سفارش، رزرو کالا و مصرف تخفیف پس از تأیید شما انجام می‌شود. هیچ وجهی اکنون منتقل نمی‌شود.</p><ul>' +
+        review.items.map(item => '<li>' + escape(item.name) + ' ' + escape(item.variantName) + ' ' + escape(item.variantValue) +
+          ' × ' + escape(item.quantity) + ' — ' + amount(item.netAmount) + '</li>').join('') +
+        '</ul><p>گیرنده: ' + escape(review.addressName) + '<br>آدرس: ' + escape(review.address) + '<br>ارسال: ' + escape(review.shippingMethod) +
+        '<br>پرداخت: ' + escape(review.paymentMethod) + '</p><p>کالا: ' + amount(review.quote.items) +
+        '<br>ارسال: ' + amount(review.quote.shipping) + '<br>تخفیف: ' + amount(review.quote.discount) +
+        '<br><strong>مبلغ سفارش: ' + amount(review.quote.final) + '</strong></p>' +
+        (review.providerCode === 'Kartik' ? '<p>مبلغ دقیق کارت‌به‌کارت و کارمزد احتمالی قبل از انتقال در مرحله پرداخت نشان داده می‌شود.</p>' : '') +
+        '<form method="post" action="/auth/agent-consent">' + signed(cfg, access, 'checkout', [proposal]) +
+        hidden('proposal', proposal) + '<button type="submit" name="decision" value="approve">تأیید و ثبت سفارش / Confirm order</button></form><p><a href="/fa/shoppingCart">انصراف / Cancel</a></p>');
+    }
     if (params.has('cart_clear')) {
       const revision = params.get('cart_clear') ?? '';
       if (params.getAll('cart_clear').length !== 1 || params.has('client_id') || !/^[a-f0-9]{64}$/.test(revision))
@@ -117,7 +142,7 @@ export async function GET(req: Request) {
     }
     const values = requestFields(params, cfg);
     if (!values) return html('درخواست نامعتبر است. / Invalid request.', 400);
-    return html(label + `<p>کلاینت <code>${escape(values[0])}</code> درخواست دسترسی زیر را دارد:</p><ul>${values[3].split(' ').map(s => '<li>' + escape(scopeLabels[s]) + '</li>').join('')}</ul><p>مقصد بازگشت: <code>${escape(values[1])}</code></p><p>این مجوز شامل پرداخت یا ثبت سفارش نیست. اگر مجوز تغییر سبد انتخاب شده باشد، ایجنت می‌تواند اقلام سبد را تغییر دهد. دسترسی را می‌توانید لغو کنید.</p><form method="post" action="/auth/agent-consent">${signed(cfg, access, 'consent', values)}${fields.map((k, i) => hidden(k, values[i])).join('')}<button type="submit" name="decision" value="approve">تأیید / Allow</button><button type="submit" name="decision" value="deny">رد / Deny</button></form><p><a href="/auth/agent-consent">مدیریت مجوزهای قبلی</a></p>`);
+    return html(label + `<p>کلاینت <code>${escape(values[0])}</code> درخواست دسترسی زیر را دارد:</p><ul>${values[3].split(' ').map(s => '<li>' + escape(scopeLabels[s]) + '</li>').join('')}</ul><p>مقصد بازگشت: <code>${escape(values[1])}</code></p><p>این مجوز شامل انتقال وجه یا ثبت خودکار سفارش نیست. ایجنت فقط می‌تواند پیشنهاد خرید آماده کند؛ تأیید سفارش و پرداخت توسط خود شما انجام می‌شود. اگر مجوز تغییر سبد انتخاب شده باشد، ایجنت می‌تواند اقلام سبد را تغییر دهد. دسترسی را می‌توانید لغو کنید.</p><form method="post" action="/auth/agent-consent">${signed(cfg, access, 'consent', values)}${fields.map((k, i) => hidden(k, values[i])).join('')}<button type="submit" name="decision" value="approve">تأیید / Allow</button><button type="submit" name="decision" value="deny">رد / Deny</button></form><p><a href="/auth/agent-consent">مدیریت مجوزهای قبلی</a></p>`);
   } catch { return html('سرویس مجوز در دسترس نیست. / Service unavailable.', 503); }
 }
 export async function POST(req: Request) {
@@ -136,6 +161,17 @@ export async function POST(req: Request) {
   const params = new URLSearchParams(raw);
   if ([...params.keys()].some(k => params.getAll(k).length !== 1)) return html('Invalid request.', 400);
   try {
+    if (params.get('operation') === 'checkout') {
+      const proposal = params.get('proposal') ?? '';
+      if (!/^[A-Za-z0-9_-]{1,4096}$/.test(proposal) || params.get('decision') !== 'approve' ||
+          !validTicket(cfg, access, 'checkout', [proposal], params)) return html('Invalid checkout confirmation.', 403);
+      const result = await upstream(cfg, access, '/api/customer-oauth/checkout/confirm', new URLSearchParams({ ticket: proposal }));
+      if (!result.ok) return html('سفارش تأیید نشد. وضعیت سفارش‌ها را بررسی کنید و در صورت تغییر سبد یا قیمت، پیشنهاد جدید بگیرید. / Order not confirmed; check your orders before retrying.', result.status);
+      const receipt = await result.json() as { orderId: number };
+      if (!Number.isSafeInteger(receipt.orderId) || receipt.orderId <= 0 || receipt.orderId > 2147483647)
+        return html('نتیجه ثبت سفارش نامشخص است. سفارش‌های خود را بررسی کنید. / Outcome unknown; check orders.', 502);
+      return new Response(null, { status: 303, headers: { ...headers, Location: '/fa/order?orderId=' + receipt.orderId } });
+    }
     if (params.get('operation') === 'clear-cart') {
       const revision = params.get('revision') ?? '';
       if (!/^[a-f0-9]{64}$/.test(revision) || params.get('decision') !== 'approve' ||

@@ -92,7 +92,7 @@ export default function PaymentCheck() {
           {fa ? 'بررسی مجدد همین تراکنش' : 'Recheck this transaction'}
         </button>}
         <div className="flex justify-center gap-4">
-          <Link className="store-btn" href={`/${locale}/orders`}>{fa ? 'سفارش‌های من' : 'My orders'}</Link>
+          <Link className="store-btn" href={`/${locale}/order`}>{fa ? 'سفارش‌های من' : 'My orders'}</Link>
           <Link className="store-btn" href={`/${locale}/contact`}>{fa ? 'پشتیبانی' : 'Support'}</Link>
         </div>
       </div>

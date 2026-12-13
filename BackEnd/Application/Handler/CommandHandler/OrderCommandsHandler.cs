@@ -1,4 +1,5 @@
 ﻿using Application.Commands;
+using Application.Capabilities.Customer;
 using Application.Common;
 using Application.Common.Interfaces;
 using Application.Dtos;
@@ -49,6 +50,8 @@ using OnlineShop.Domain.Enums;
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
         if (actor == null) return ServiceResult<OrderIdDto>.Unauthorized();
         var userId = actor.Id;
+        if (request.ApprovedFingerprint != null && (request.ApprovedCustomerId != userId || actor.RoleId != 6))
+            return CustomerAccess.CommerceDenied<OrderIdDto>();
         if (request.DiscountCode?.Length > 50)
             return ServiceResult<OrderIdDto>.Failed("کد تخفیف نامعتبر است.");
         var code = string.IsNullOrWhiteSpace(request.DiscountCode) ? null : request.DiscountCode.Trim().ToUpperInvariant();
@@ -87,9 +90,13 @@ using OnlineShop.Domain.Enums;
             if (discount.UserId.HasValue && discount.UserId != userId)
                 return CustomerAccess.CommerceDenied<OrderIdDto>();
         }
-        var quote = CheckoutPricing.Calculate(cart.Items, shipping.Price, discount, userId, DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        var quote = CheckoutPricing.Calculate(cart.Items, shipping.Price, discount, userId, now);
         if (quote == null || !gateway.SupportsAmount(quote.Final))
             return ServiceResult<OrderIdDto>.Failed("موجودی، قیمت یا تخفیف سبد خرید معتبر نیست؛ لطفاً سبد را بررسی کنید.");
+        if (request.ApprovedFingerprint != null && (cart.Items.Count > 100 ||
+            CheckoutReviewEvidence.Fingerprint(userId, cart, address, shipping, payment, code, quote, now) != request.ApprovedFingerprint))
+            return ServiceResult<OrderIdDto>.Failed("سبد یا مبلغ سفارش تغییر کرده است؛ تأیید مجدد لازم است.");
         // ShippingCost and DiscountAmount remain accepted for REST compatibility only.
         // Never use them for a monetary write.
         discount?.Use(userId);

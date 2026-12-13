@@ -4,6 +4,7 @@ using Application.Capabilities.Customer;
 using MediatR;
 using Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -49,6 +50,25 @@ public sealed class CustomerOAuthTests
         Assert.Throws<InvalidOperationException>(() => CustomerOAuth.CreateDescriptor("customer-client-fixture", Redirect, ["articles.publish"], Resource));
         Assert.Throws<InvalidOperationException>(() => CustomerOAuth.CreateDescriptor("customer-client-fixture", "http://example.test/callback", [Scope], Resource));
         Assert.Throws<InvalidOperationException>(() => ServiceClientProvisioning.CreateDescriptor("customer-client-fixture", new string('a', 43), [ServiceIdentityPolicies.ReadScope]));
+        var payments = CustomerOAuth.CreateDescriptor("customer-client-fixture", Redirect,
+            ["customer.payments.read", "customer.checkout.prepare"], Resource);
+        Assert.Contains(Permissions.Prefixes.Scope + "customer.payments.read", payments.Permissions);
+        Assert.Contains(Permissions.Prefixes.Scope + "customer.checkout.prepare", payments.Permissions);
+    }
+
+    [Fact]
+    public void Checkout_ticket_is_protected_expiring_and_owner_bound()
+    {
+        var protector = new EphemeralDataProtectionProvider();
+        var ticket = new CheckoutTicket(42, new CheckoutSelection(new string('a', 64), 1, 2, 3, "private-coupon"),
+            new string('b', 64), DateTimeOffset.UtcNow.AddMinutes(4));
+        var token = CustomerCheckoutHandoff.Protect(protector, ticket);
+        Assert.DoesNotContain("private-coupon", token);
+        Assert.Equal(ticket, CustomerCheckoutHandoff.Read(protector, token, 42));
+        Assert.Null(CustomerCheckoutHandoff.Read(protector, token, 43));
+        Assert.Null(CustomerCheckoutHandoff.Read(protector, token + "a", 42));
+        Assert.Null(CustomerCheckoutHandoff.Read(protector,
+            CustomerCheckoutHandoff.Protect(protector, ticket with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) }), 42));
     }
 
     [ServiceIdentityPostgresFact]
@@ -131,7 +151,7 @@ public sealed class CustomerOAuthTests
         {
             var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             await applications.CreateAsync(CustomerOAuth.CreateDescriptor(clientId, Redirect, [Scope], Resource));
-            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope, "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write"], Resource));
+            await applications.CreateAsync(CustomerOAuth.CreateDescriptor(otherClient, Redirect, [Scope, "customer.addresses.read", "customer.orders.read", "customer.cart.read", "customer.cart.write", "customer.payments.read", "customer.checkout.prepare"], Resource));
             await applications.CreateAsync(ServiceClientProvisioning.CreateDescriptor(machine, machineSecret, [ServiceIdentityPolicies.ReadScope], WorkloadResource));
         }
         using var http = app.GetTestClient();
@@ -414,6 +434,48 @@ public sealed class CustomerOAuthTests
         Assert.Equal(CartChange.Clear, probe.LastChange);
         Assert.Equal(otherId, probe.LastCustomerId);
         Assert.Equal(beforeDenied + 4, probe.Changes);
+        // Payment scopes are separate; an older cart or order grant does not acquire them.
+        var paymentOnlyToken = await Token(await Code(otherClient, "customer.payments.read customer.checkout.prepare", otherHuman), otherClient);
+        using var paymentOnlyHttp = app.GetTestClient();
+        paymentOnlyHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", paymentOnlyToken);
+        await using var paymentOnlyMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "payment-only" }, paymentOnlyHttp));
+        Assert.Equal("customer_health", Assert.Single(await paymentOnlyMcp.ListToolsAsync()).Name);
+        var paymentScopes = "customer.orders.read customer.addresses.read customer.cart.read customer.payments.read customer.checkout.prepare";
+        var paymentToken = await Token(await Code(otherClient, paymentScopes, otherHuman), otherClient);
+        using var paymentHttp = app.GetTestClient();
+        paymentHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", paymentToken);
+        await using var paymentMcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(Resource), Name = "payment-handoff" }, paymentHttp));
+        var paymentTools = await paymentMcp.ListToolsAsync();
+        foreach (var name in new[] { "list_payment_methods", "get_my_payment_status", "get_my_payment_receipt", "prepare_checkout", "prepare_payment" })
+            Assert.True(paymentTools.Single(t => t.Name == name).ProtocolTool.Annotations?.ReadOnlyHint == true);
+        Assert.DoesNotContain(paymentTools, t => t.Name is "create_order" or "pay_order" or "verify_payment");
+        var methodsResult = await paymentMcp.CallToolAsync("list_payment_methods", new Dictionary<string, object?>());
+        Assert.NotEqual(true, methodsResult.IsError);
+        var argsForOrder = new Dictionary<string, object?> { ["request"] = new { order_id = 1 } };
+        Assert.NotEqual(true, (await paymentMcp.CallToolAsync("get_my_payment_status", argsForOrder)).IsError);
+        var handoff = await paymentMcp.CallToolAsync("prepare_payment", argsForOrder);
+        Assert.Equal("https://store.example.test/fa/order?orderId=1",
+            handoff.StructuredContent!.Value.GetProperty("data").GetProperty("confirmationUrl").GetString());
+        var proposalLink = await paymentMcp.CallToolAsync("prepare_checkout", new Dictionary<string, object?> {
+            ["request"] = new { expected_revision = revision, address_id = 1, shipping_method_id = 2, payment_method_id = 3, discount_code = "PRIVATE" }
+        });
+        Assert.NotEqual(true, proposalLink.IsError);
+        var proposalUrl = proposalLink.StructuredContent!.Value.GetProperty("data").GetProperty("confirmationUrl").GetString()!;
+        Assert.DoesNotContain("PRIVATE", proposalUrl);
+        var ticket = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(proposalUrl).Query)["checkout"].ToString();
+        var previewPath = "/api/customer-oauth/checkout/preview?ticket=" + Uri.EscapeDataString(ticket);
+        using var delegatedCheckout = await HumanRequest(HttpMethod.Get, previewPath, paymentToken);
+        Assert.False(delegatedCheckout.IsSuccessStatusCode);
+        using var foreignCheckout = await HumanRequest(HttpMethod.Get, previewPath, human);
+        Assert.Equal(HttpStatusCode.Conflict, foreignCheckout.StatusCode);
+        using var ownCheckout = await HumanRequest(HttpMethod.Get, previewPath, otherHuman);
+        Assert.Equal(HttpStatusCode.OK, ownCheckout.StatusCode);
+        Assert.Equal(beforeDenied + 4, probe.Changes);
+        using var forbiddenConfirm = new HttpRequestMessage(HttpMethod.Post, "/api/customer-oauth/checkout/confirm");
+        forbiddenConfirm.Headers.Authorization = new AuthenticationHeaderValue("Bearer", paymentToken);
+        forbiddenConfirm.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["ticket"] = ticket });
+        using var noDirectCheckout = await http.SendAsync(forbiddenConfirm);
+        Assert.False(noDirectCheckout.IsSuccessStatusCode);
         // Owner revocation below must leave the other customer's independent grant valid.
 
 
@@ -506,7 +568,11 @@ public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
     IRequestHandler<ValidateMyCart, CustomerReadResult<CartValidation>>,
     IRequestHandler<PreviewMyCart, CustomerReadResult<CartQuotePreview>>,
     IRequestHandler<ValidateMyCoupon, CustomerReadResult<CouponValidation>>,
-    IRequestHandler<ChangeMyCart, CustomerReadResult<CartMutationReceipt>>
+    IRequestHandler<ChangeMyCart, CustomerReadResult<CartMutationReceipt>>,
+    IRequestHandler<ListMyPaymentMethods, CustomerReadResult<PaymentMethodsView>>,
+    IRequestHandler<ReadMyPaymentState, CustomerReadResult<CustomerPaymentState>>,
+    IRequestHandler<ReadMyPaymentReceipt, CustomerReadResult<CustomerPaymentReceipt>>,
+    IRequestHandler<ReviewMyCheckout, CustomerReadResult<CheckoutReview>>
 {
     private Task<CustomerReadResult<T>> Return<T>(int actor, T value) where T : class
     {
@@ -536,6 +602,17 @@ public sealed class CustomerWireHandlers(CustomerWireProbe probe) :
         Return(q.CustomerId, new CartQuotePreview(CartRevision(q.CustomerId), 200m, 0m, 0m, 0m, false, 200m, DateTime.UnixEpoch));
     public Task<CustomerReadResult<CouponValidation>> Handle(ValidateMyCoupon q, CancellationToken ct) =>
         Return(q.CustomerId, new CouponValidation(CartRevision(q.CustomerId), false, 0));
+    public Task<CustomerReadResult<PaymentMethodsView>> Handle(ListMyPaymentMethods q, CancellationToken ct) =>
+        Return(q.CustomerId, new PaymentMethodsView([new(3, "wire-payment", "Kartik", true)]));
+    public Task<CustomerReadResult<CustomerPaymentState>> Handle(ReadMyPaymentState q, CancellationToken ct) =>
+        Return(q.CustomerId, new CustomerPaymentState(q.OrderId, "Pending", "not_started", "Kartik",
+            200m, null, null, null, null, null, true, false));
+    public Task<CustomerReadResult<CustomerPaymentReceipt>> Handle(ReadMyPaymentReceipt q, CancellationToken ct) =>
+        Task.FromResult(CustomerReadResult<CustomerPaymentReceipt>.Fail("not_verified"));
+    public Task<CustomerReadResult<CheckoutReview>> Handle(ReviewMyCheckout q, CancellationToken ct) =>
+        Return(q.CustomerId, new CheckoutReview(new string('b', 64), q.Selection.Revision, "wire-address", "fixture-address",
+            "wire-shipping", "wire-payment", "Kartik", new Application.Common.CheckoutQuote(200m, 10m, 0m, 210m),
+            [new CheckoutReviewLine("wire-cart", null, null, 2, 100m, 200m)]));
     public Task<CustomerReadResult<CartMutationReceipt>> Handle(ChangeMyCart q, CancellationToken ct)
     {
         if (q.Revision != CartRevision(q.CustomerId))
