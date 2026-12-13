@@ -128,7 +128,7 @@ public sealed class AnalyticsPaymentTests
             };
             var observer = new ConversionObserver(Operations, ConvertedPayments);
             _handler = new VerifyPaymentCommandHandler(orders, payments, carts, accessor,
-                new Gateway(Operations, gatewaySuccess), new UnitOfWork(Operations, commitFails), observer, PaymentTestActor.Repository(UserId, 6));
+                new PaymentProviderResolver([new Gateway(Operations, gatewaySuccess)]), new UnitOfWork(Operations, commitFails), observer, PaymentTestActor.Repository(UserId, 6));
         }
 
         public Task<global::Common.ServiceResult<PaymentVerifyResponseDto>> VerifyAsync(string status = "OK", string authority = Authority, int orderId = OrderId) =>
@@ -144,6 +144,12 @@ public sealed class AnalyticsPaymentTests
 
     private sealed class Gateway(List<string> operations, bool success) : IPaymentGateway
     {
+        public string Code => PaymentProviderResolver.LegacyProviderCode;
+        public bool CanStart => true;
+        public bool SupportsAmount(decimal amount) => Application.Common.CheckoutPricing.IsGatewayAmountValid(amount);
+        public string? CreateCallbackUrl(int orderId) => "https://example.test/fa/payment?orderId=" + orderId;
+        public string? GetPaymentUrl(string providerPaymentId) => "https://www.zarinpal.com/pg/StartPay/" + providerPaymentId;
+        public bool ShouldVerifyCallback(string status) => string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
         public Task<PaymentRequestResult> RequestPaymentAsync(decimal amount, string callbackUrl, string description) =>
             throw new NotSupportedException();
 
