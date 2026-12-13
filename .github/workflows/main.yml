@@ -20,7 +20,7 @@ on:
 
 jobs:
   detect-changes:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, central-ci]
     outputs:
       frontend: ${{ steps.result.outputs.frontend }}
       backend: ${{ steps.result.outputs.backend }}
@@ -58,14 +58,24 @@ jobs:
   build-frontend:
     needs: detect-changes
     if: needs.detect-changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, central-ci]
     steps:
       - uses: actions/checkout@v4
+      - name: Isolate CI Docker credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          config_dir="$(mktemp -d "$RUNNER_TEMP/luca-docker-config.XXXXXX")"
+          echo "DOCKER_CONFIG=$config_dir" >> "$GITHUB_ENV"
       - uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
       - uses: docker/build-push-action@v5
         with:
           context: ./FrontEnd
@@ -84,16 +94,27 @@ jobs:
           sbom: false
 
   build-backend:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
+    # Serialize heavy builds; preserve backend-only builds and independent build results.
+    needs: [detect-changes, build-frontend]
+    if: always() && !cancelled() && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.backend == 'true'
+    runs-on: [self-hosted, linux, x64, central-ci]
     steps:
       - uses: actions/checkout@v4
+      - name: Isolate CI Docker credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          config_dir="$(mktemp -d "$RUNNER_TEMP/luca-docker-config.XXXXXX")"
+          echo "DOCKER_CONFIG=$config_dir" >> "$GITHUB_ENV"
       - uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
       - uses: docker/build-push-action@v5
         with:
           context: ./BackEnd
@@ -108,7 +129,7 @@ jobs:
 
   deploy:
     name: Deploy to VPS
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, central-ci]
     needs:
       - detect-changes
       - build-frontend
