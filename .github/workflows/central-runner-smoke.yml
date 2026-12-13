@@ -1,0 +1,45 @@
+name: Central runner smoke test
+
+on:
+  push:
+    branches: [ci/central-runner-migration]
+    paths:
+      - '.github/workflows/central-runner-smoke.yml'
+
+permissions: {}
+
+jobs:
+  runner-smoke:
+    runs-on: [self-hosted, linux, x64, central-ci]
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner and baseline tools (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = central-luca-dev
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          uname -m
+          cat /etc/os-release
+          nproc
+          free -h
+          df -h "$RUNNER_TEMP"
+          git --version
+          curl --version
+          python3 --version
+          tar --version
+          docker version
+          docker compose version
+          docker buildx version
+          echo "CENTRAL_RUNNER_SMOKE_OK"
+      - name: Report optional preinstalled SDKs
+        shell: bash
+        run: |
+          for tool in node npm yarn dotnet; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              "$tool" --version
+            else
+              echo "$tool: not preinstalled (requires setup action)"
+            fi
+          done
