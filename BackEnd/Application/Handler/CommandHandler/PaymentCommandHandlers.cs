@@ -84,7 +84,7 @@ namespace Application.Handler.CommandHandler
                 if (attempts.Count > 0)
                 {
                     var existing = attempts.Count == 1 ? attempts[0] : null;
-                    if (existing != null && !existing.IsDeleted && existing.Status == PaymentStatus.Pending &&
+                    if (existing != null && existing.ProviderCode == null && !existing.IsDeleted && existing.Status == PaymentStatus.Pending &&
                         existing.Amount == order.FinalPrice && existing.PaymentMethodId == order.PaymentMethodId &&
                         existing.GatewayAuthority is { } authority && gateway.GetPaymentUrl(authority) is { } existingUrl)
                         return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
@@ -171,7 +171,7 @@ namespace Application.Handler.CommandHandler
             var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
             // Historical multiple attempts or deleted evidence require operator review.
             var payment = attempts.Count == 1 ? attempts[0] : null;
-            if (payment == null || payment.Id != candidate.Id || payment.IsDeleted ||
+            if (payment == null || payment.ProviderCode != null || payment.Id != candidate.Id || payment.IsDeleted ||
                 payment.Amount != order.FinalPrice || !CheckoutPricing.IsGatewayAmountValid(payment.Amount) ||
                 payment.PaymentMethodId != order.PaymentMethodId)
                 return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();

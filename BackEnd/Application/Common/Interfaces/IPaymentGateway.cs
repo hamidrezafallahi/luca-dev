@@ -55,6 +55,8 @@ public sealed record PaymentProviderHealth(string StoreId, string Environment, b
 
 public interface IBoundPaymentGateway
 {
+    PaymentProviderBinding PrepareBinding(int orderId);
+    string ConfiguredFeePayer { get; }
     Task<BoundPaymentObservation> CreatePaymentAsync(BoundPaymentRequest request, CancellationToken ct);
     Task<BoundPaymentVerification> VerifyBoundPaymentAsync(BoundPaymentEvidence expected, CancellationToken ct);
 }

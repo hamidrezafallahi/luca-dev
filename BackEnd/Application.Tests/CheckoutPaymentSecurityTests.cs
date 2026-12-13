@@ -1,4 +1,7 @@
 using Application.Commands;
+using OnlineShop.Domain.Entities;
+using OnlineShop.Domain.Common;
+using Domain.Enums.Domain.Enums;
 using Application.Common;
 using Application.Common.Interfaces;
 using Application.Dtos;
@@ -141,6 +144,103 @@ public sealed class CheckoutPaymentSecurityTests
         Assert.False(bank.ShouldVerifyCallback("NOK"));
         Assert.True(bank.ShouldVerifyCallback("ok"));
         Assert.False(bank.SupportsAmount(12.5m));
+    }
+
+
+    private static readonly DateTimeOffset BoundCreated = new(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+
+    private static Payment Bound(string environment = "live", string feePayer = "customer") =>
+        Payment.CreateBound(12, 250000m, 4, 42, "Kartik", "store-1", environment, "luca-store-" + environment + "-12", feePayer);
+
+    private static void RecordEvidence(Payment payment, string providerId = "provider-1", decimal payable = 252937m,
+        decimal fee = 2500m, decimal adjustment = 437m, string merchant = "store-1", string environment = "live",
+        string? externalOrder = null, decimal original = 250000m, string payer = "customer") =>
+        payment.RecordBoundEvidence("Kartik", merchant, environment, externalOrder ?? "luca-store-" + environment + "-12",
+            providerId, original, payable, fee, payer, adjustment, "https://panel.kartik.club/p/fixture",
+            BoundCreated, BoundCreated.AddHours(48), 42);
+
+    [Fact]
+    public void Bound_attempt_has_immutable_identity_and_original_price_before_dispatch()
+    {
+        var payment = Bound();
+        Assert.Equal(PaymentStatus.Unknown, payment.Status);
+        Assert.Equal(Payment.AwaitingDispatch, payment.ReconciliationState);
+        Assert.Equal("Kartik", payment.ProviderCode);
+        Assert.Equal("store-1", payment.MerchantIdentity);
+        Assert.Equal("live", payment.ProviderEnvironment);
+        Assert.Equal("luca-store-live-12", payment.ExternalOrderId);
+        Assert.Equal(250000m, payment.Amount);
+        Assert.Null(payment.ProviderPaymentId);
+        Assert.Null(payment.ActualPayableAmount);
+        Assert.Throws<DomainException>(() => payment.BindGatewayAuthority("legacy", 42));
+        Assert.Throws<DomainException>(() => payment.MarkAsPaid("fake", 42));
+        Assert.Throws<DomainException>(() => payment.MarkAsFailed("fake", 42));
+        Assert.Throws<DomainException>(() => payment.Cancel(42));
+        Assert.Throws<DomainException>(() => payment.SetTransactionId("fake", 42));
+        Assert.Throws<DomainException>(() => payment.SettleGatewayPayment("fake", "fake", 42));
+    }
+
+    [Fact]
+    public void Provider_evidence_is_separate_from_settlement_and_identical_replay_is_safe()
+    {
+        var payment = Bound();
+        RecordEvidence(payment);
+        Assert.Equal(250000m, payment.Amount);
+        Assert.Equal(252937m, payment.ActualPayableAmount);
+        Assert.Equal(2500m, payment.ProviderFee);
+        Assert.Equal(437m, payment.UniqueAmountAdjustment);
+        Assert.Equal(BoundCreated.AddHours(48), payment.ProviderExpiresAt);
+        Assert.Equal(PaymentStatus.Unknown, payment.Status);
+        Assert.Equal(Payment.AwaitingVerification, payment.ReconciliationState);
+        Assert.Null(payment.GatewayAuthority);
+        Assert.Null(payment.ProviderVerifiedAt);
+        var updated = payment.UpdatedAt;
+        RecordEvidence(payment);
+        Assert.Equal(updated, payment.UpdatedAt);
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, providerId: "provider-2"));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, payable: 252938m, adjustment: 438m));
+        payment.RequireBoundReview(42);
+        RecordEvidence(payment);
+        Assert.Equal(Payment.NeedsReview, payment.ReconciliationState);
+        Assert.Equal(PaymentStatus.Unknown, payment.Status);
+    }
+
+    [Fact]
+    public void Binding_and_amount_mismatches_never_record_evidence()
+    {
+        var payment = Bound();
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, merchant: "other-store"));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, environment: "test"));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, externalOrder: "other-order"));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, original: 250001m));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, payable: 252938m));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, fee: -1m));
+        Assert.Throws<DomainException>(() => RecordEvidence(payment, payer: "merchant"));
+        Assert.Null(payment.ProviderPaymentId);
+        Assert.Equal(Payment.AwaitingDispatch, payment.ReconciliationState);
+
+        var sandbox = Bound("test");
+        Assert.Throws<DomainException>(() => RecordEvidence(sandbox, environment: "test"));
+        RecordEvidence(sandbox, payable: 250437m, fee: 0m, environment: "test");
+        Assert.Equal(0m, sandbox.ProviderFee);
+        var merchant = Bound(feePayer: "merchant");
+        RecordEvidence(merchant, payable: 250437m, payer: "merchant");
+        Assert.Equal(250437m, merchant.ActualPayableAmount);
+    }
+
+    [Fact]
+    public void Historical_payment_remains_unbound_and_legacy_behavior_is_preserved()
+    {
+        var payment = Payment.Create(12, 250000m, 4, 42);
+        Assert.Null(payment.ProviderCode);
+        Assert.Null(payment.ReconciliationState);
+        payment.MarkDispatchUnknown(42);
+        payment.BindGatewayAuthority("old-authority", 42);
+        payment.SettleGatewayPayment("old-authority", "old-reference", 42);
+        Assert.Equal(PaymentStatus.Success, payment.Status);
+        Assert.Equal("old-reference", payment.GatewayReference);
+        Assert.Null(payment.ProviderPaymentId);
+        Assert.Null(payment.ActualPayableAmount);
     }
 
     private sealed class NoNetworkHandler : HttpMessageHandler

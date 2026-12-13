@@ -565,6 +565,63 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(OrderStatus.Paid, (await secondDb.Orders.AsNoTracking().SingleAsync(o => o.Id == payableId, ct)).Status);
         Assert.Equal(1, await secondDb.CartItems.CountAsync(i => i.Cart.UserId == owner.Id && !i.IsDeleted, ct));
         Assert.False(await new OrderRepository(secondDb).DeleteOrderByUserIdAsJobAsync(payableId, owner.Id));
+
+        // PAY-03A: round-trip bound evidence without enabling actual payment dispatch.
+        Assert.Null(evidence.ProviderCode);
+        Assert.Null(evidence.ActualPayableAmount);
+        var boundOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, payment.Id, 250000m, 0m, null);
+        secondDb.Orders.Add(boundOrder);
+        await secondDb.SaveChangesAsync(ct);
+        var merchantId = "merchant-" + suffix;
+        var externalOrder = "luca-" + suffix + "-" + boundOrder.Id;
+        var providerId = "provider-" + suffix;
+        var bound = Payment.CreateBound(boundOrder.Id, boundOrder.FinalPrice, payment.Id, owner.Id,
+            "Kartik", merchantId, "test", externalOrder, "merchant");
+        secondDb.Set<Payment>().Add(bound);
+        await secondDb.SaveChangesAsync(ct);
+        secondDb.ChangeTracker.Clear();
+        var paymentRepo = new PaymentRepository(secondDb);
+        var reserved = await paymentRepo.FindBoundByExternalOrderAsync("Kartik", merchantId, "test", externalOrder, ct);
+        Assert.NotNull(reserved);
+        Assert.Null(reserved.ProviderPaymentId);
+        Assert.Equal(PaymentStatus.Unknown, reserved.Status);
+        Assert.Null(await paymentRepo.FindBoundByExternalOrderAsync("Kartik", merchantId, "live", externalOrder, ct));
+        Assert.False(await new OrderRepository(secondDb).DeleteOrderByUserIdAsJobAsync(boundOrder.Id, owner.Id));
+
+        var boundRow = await secondDb.Set<Payment>().SingleAsync(p => p.Id == bound.Id, ct);
+        var created = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+        boundRow.RecordBoundEvidence("Kartik", merchantId, "test", externalOrder, providerId,
+            250000m, 250437m, 0m, "merchant", 437m, "https://panel.kartik.club/p/fixture",
+            created, created.AddHours(48), owner.Id);
+        await secondDb.SaveChangesAsync(ct);
+        secondDb.ChangeTracker.Clear();
+        var observed = await paymentRepo.FindBoundByProviderIdAsync("Kartik", merchantId, "test", providerId, ct);
+        Assert.NotNull(observed);
+        Assert.Equal(bound.Id, observed.Id);
+        Assert.Equal(250000m, observed.Amount);
+        Assert.Equal(250437m, observed.ActualPayableAmount);
+        Assert.Equal(created.AddHours(48), observed.ProviderExpiresAt);
+        Assert.Equal(PaymentStatus.Unknown, observed.Status);
+        Assert.Null(await paymentRepo.FindBoundByProviderIdAsync("Kartik", "other-store", "test", providerId, ct));
+        Assert.Null(await paymentRepo.FindGatewayAttemptAsync(providerId));
+
+        // PostgreSQL enforces provider/account/environment scoped uniqueness even across orders.
+        await using var duplicateDb = NewContext();
+        duplicateDb.Set<Payment>().Add(Payment.CreateBound(boundOrder.Id, 250000m, payment.Id, owner.Id,
+            "Kartik", merchantId, "test", externalOrder, "merchant"));
+        var duplicate = await Assert.ThrowsAnyAsync<OnlineShop.Domain.Common.DomainException>(
+            () => duplicateDb.SaveChangesAsync(ct));
+        Assert.Contains("IX_Payment_ProviderExternalOrder", duplicate.TechnicalDetail ?? "");
+        duplicateDb.ChangeTracker.Clear();
+        var duplicateProvider = Payment.CreateBound(boundOrder.Id, 250000m, payment.Id, owner.Id,
+            "Kartik", merchantId, "test", externalOrder + "-other", "merchant");
+        duplicateProvider.RecordBoundEvidence("Kartik", merchantId, "test", externalOrder + "-other", providerId,
+            250000m, 250437m, 0m, "merchant", 437m, "https://panel.kartik.club/p/fixture",
+            created, created.AddHours(48), owner.Id);
+        duplicateDb.Set<Payment>().Add(duplicateProvider);
+        var duplicateId = await Assert.ThrowsAnyAsync<OnlineShop.Domain.Common.DomainException>(
+            () => duplicateDb.SaveChangesAsync(ct));
+        Assert.Contains("IX_Payment_ProviderPaymentId", duplicateId.TechnicalDetail ?? "");
     }
 
     private sealed class PaymentGatewayFixture(string authority, string reference) : IPaymentGateway
