@@ -632,13 +632,16 @@ public sealed class CommerceOwnershipTests
         await settingsDb.SaveChangesAsync(ct);
         var settingsRepo = new PaymentMethodRepository(settingsDb);
         var settingsUsers = new UserRepository(settingsDb);
-        var settingsAccessor = PaymentTestActor.Context(owner.Id, "Admin"); // stale role claim
+        // HttpContextAccessor uses a static AsyncLocal. Keep this simulated admin
+        // request isolated from the later customer payment handlers in this test.
+        var settingsAccessor = new IsolatedPaymentSettingsContext();
+        settingsAccessor.SignIn(owner.Id, "Admin"); // stale role claim
         var methodCommands = new PaymentMethodCommandHandler(settingsRepo, settingsAccessor, settingsUsers);
         Assert.True((await methodCommands.Handle(new CreatePaymentMethodCommand
         {
             Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
         }, ct)).IsForbidden);
-        settingsAccessor.HttpContext!.User = PaymentTestActor.Context(settingsAdmin.Id, "Admin").HttpContext!.User;
+        settingsAccessor.SignIn(settingsAdmin.Id, "Admin");
         Assert.False((await methodCommands.Handle(new CreatePaymentMethodCommand
         {
             Code = "Kartik", Title = "Kartik", IsOnline = true, ConfigJson = "{\"apiKey\":\"fixture-only\"}"
@@ -846,12 +849,16 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(1, conversion.Confirmed.Count);
 
         // PAY-04: inspect and disable the same method used by the payment lifecycle.
+        // Customer callback fixtures must not replace the admin's request identity.
+        Assert.Equal(settingsAdmin.Id.ToString(),
+            settingsAccessor.HttpContext!.User.FindFirst(ClaimTypes.NameIdentifier)?.Value);
         var methodQueries = new global::PaymentMethodQueryHandler(settingsRepo, null!, settingsAccessor, settingsUsers, boundProviders);
         var inventory = await methodQueries.Handle(new GetPaymentMethodByIdQuery { Id = methodId }, ct);
         Assert.True(inventory.IsSuccess);
         Assert.Equal("Smart card transfer", inventory.Data.Title);
         Assert.Null(inventory.Data.ConfigJson);
         var storefront = await methodQueries.Handle(new GetAllPaymentMethodsQuery { Storefront = true, pageSize = 100 }, ct);
+        Assert.True(storefront.IsSuccess);
         Assert.DoesNotContain(storefront.Data.Records, row => row.Id == methodId);
         Assert.False((await methodCommands.Handle(new DeletePaymentMethodCommand { Id = methodId }, ct)).IsSuccess);
         Assert.True((await methodCommands.Handle(new ActivePaymentMethodCommand { Id = methodId, IsActive = false }, ct)).IsSuccess);
@@ -860,6 +867,17 @@ public sealed class CommerceOwnershipTests
             OrderId = recoveryOrder.Id, Authority = synthetic.Id, ProviderCode = "Kartik",
             ExternalOrderId = "luca-other-live-" + recoveryOrder.Id, Status = "paid"
         }, ct)).IsForbidden);
+    }
+
+    private sealed class IsolatedPaymentSettingsContext : IHttpContextAccessor
+    {
+        public HttpContext? HttpContext { get; set; }
+
+        public void SignIn(int id, string role) => HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, id.ToString()), new Claim(ClaimTypes.Role, role)], "test"))
+        };
     }
 
     private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount, bool oldPayment = false) : IPaymentGateway, IBoundPaymentGateway
