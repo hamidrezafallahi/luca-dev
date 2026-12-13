@@ -44,7 +44,7 @@ public sealed class ShoppingCartHandler(IUserRepository users, ICartRepository c
     private static CustomerReadResult<T> Ok<T>(T data) where T : class => CustomerReadResult<T>.Success(data);
 
     public static bool ValidRevision(string? revision) => revision is { Length: 64 } && Regex.IsMatch(revision, "^[a-f0-9]{64}$", RegexOptions.CultureInvariant);
-    private static string Revision(int actorId, Cart? cart)
+    internal static string Revision(int actorId, Cart? cart)
     {
         // Hash current persisted aggregate and item audit stamps. Not a credential
         // or a durable idempotency ledger. The owner is part of the revision.

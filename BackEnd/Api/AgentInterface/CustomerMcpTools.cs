@@ -6,6 +6,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OpenIddict.Validation.AspNetCore;
 using System.ComponentModel;
+using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -43,6 +44,17 @@ public sealed record CartRemoveInput([property: JsonPropertyName("expected_revis
 public sealed record CartClearInput([property: JsonPropertyName("expected_revision")] string? Revision);
 public sealed record CartClearConfirmation(string Revision, string ConfirmationUrl, int ItemCount, bool RequiresHumanConfirmation);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PrepareCheckoutInput(
+    [property: JsonPropertyName("expected_revision")] string Revision,
+    [property: JsonPropertyName("address_id")] int AddressId,
+    [property: JsonPropertyName("shipping_method_id")] int ShippingMethodId,
+    [property: JsonPropertyName("payment_method_id")] int PaymentMethodId,
+    [property: JsonPropertyName("discount_code")] string? DiscountCode = null);
+public sealed record CheckoutHandoff(string ConfirmationUrl, string Revision, decimal OriginalAmount, string PaymentMethod,
+    DateTimeOffset ExpiresAt, bool RequiresHumanConfirmation);
+public sealed record PaymentHandoff(int OrderId, string ConfirmationUrl, decimal OriginalAmount, decimal? PayableAmount, bool RequiresHumanConfirmation);
+
 [McpServerToolType]
 public sealed class CustomerMcpTools
 {
@@ -51,6 +63,8 @@ public sealed class CustomerMcpTools
     private const string OrdersScope = "customer.orders.read";
     private const string CartReadScope = "customer.cart.read";
     private const string CartWriteScope = "customer.cart.write";
+    private const string PaymentReadScope = "customer.payments.read";
+    private const string CheckoutScope = "customer.checkout.prepare";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false,
@@ -74,7 +88,12 @@ public sealed class CustomerMcpTools
         (nameof(AddCartItem), CartWriteScope),
         (nameof(UpdateCartItem), CartWriteScope),
         (nameof(RemoveCartItem), CartWriteScope),
-        (nameof(PrepareClearCart), CartWriteScope)
+        (nameof(PrepareClearCart), CartWriteScope),
+        (nameof(ListPaymentMethods), PaymentReadScope),
+        (nameof(GetPaymentStatus), PaymentReadScope),
+        (nameof(GetPaymentReceipt), PaymentReadScope),
+        (nameof(PrepareCheckout), CheckoutScope),
+        (nameof(PreparePayment), CheckoutScope)
     ];
 
     public static async Task AddAuthorizedTools(HttpContext http, McpServerPrimitiveCollection<McpServerTool> tools)
@@ -91,7 +110,10 @@ public sealed class CustomerMcpTools
 
     private static bool Allows(CustomerOAuth.Delegation grant, string? scope) =>
         scope == null || (grant.Scopes.Contains(scope, StringComparer.Ordinal) &&
-            (scope != CartWriteScope || grant.Scopes.Contains(CartReadScope, StringComparer.Ordinal)));
+            (scope != CartWriteScope || grant.Scopes.Contains(CartReadScope, StringComparer.Ordinal)) &&
+            (scope != PaymentReadScope || grant.Scopes.Contains(OrdersScope, StringComparer.Ordinal)) &&
+            (scope != CheckoutScope || new[] { CartReadScope, AddressesScope, OrdersScope, PaymentReadScope }
+                .All(s => grant.Scopes.Contains(s, StringComparer.Ordinal))));
 
     private static async Task<CustomerOAuth.Delegation?> Authorized(HttpContext? http, string? scope)
     {
@@ -128,7 +150,7 @@ public sealed class CustomerMcpTools
 
     public sealed record CustomerHealth(bool Ok, string Profile, string[] Scopes, string? Error);
     [McpServerTool(Name = "customer_health", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerHealth))]
-    [Description("Check the current delegated customer grant. No personal data, commerce writes or payment capabilities.")]
+    [Description("Check the current delegated customer grant. No personal data or commerce writes.")]
     public static async Task<CustomerHealth> Health(IHttpContextAccessor accessor, CancellationToken cancellationToken = default)
     {
         var grant = await Authorized(accessor.HttpContext, null);
@@ -225,4 +247,61 @@ public sealed class CustomerMcpTools
         return Result(CustomerReadResult<CartClearConfirmation>.Success(new(result.Data.Revision, url, result.Data.Items.Count, true)));
     }
 
+
+    [McpServerTool(Name = "list_payment_methods", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerReadResult<PaymentMethodsView>))]
+    [Description("List only eligible active storefront payment methods, ordered by priority. Requires customer.payments.read and customer.orders.read. No credentials or payment action.")]
+    public static Task<CallToolResult> ListPaymentMethods(IServiceProvider services, CancellationToken cancellationToken = default)
+        => Read<PaymentMethodsView>(services, PaymentReadScope, id => new ListMyPaymentMethods(id), cancellationToken);
+
+    [McpServerTool(Name = "get_my_payment_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerReadResult<CustomerPaymentState>))]
+    [Description("Read stored evidence for an owned order only. No provider inquiry or payment action. Unknown and late transfers require review; browser status is not proof.")]
+    public static Task<CallToolResult> GetPaymentStatus(IServiceProvider services, CustomerOrderInput? request, CancellationToken cancellationToken = default)
+        => Read<CustomerPaymentState>(services, PaymentReadScope, id => request == null ? null : new ReadMyPaymentState(id, request.OrderId), cancellationToken);
+
+    [McpServerTool(Name = "get_my_payment_receipt", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerReadResult<CustomerPaymentReceipt>))]
+    [Description("Read a verified settled receipt for an owned order. Test, uncertain or manually confirmed bound payments never yield a successful receipt.")]
+    public static Task<CallToolResult> GetPaymentReceipt(IServiceProvider services, CustomerOrderInput? request, CancellationToken cancellationToken = default)
+        => Read<CustomerPaymentReceipt>(services, PaymentReadScope, id => request == null ? null : new ReadMyPaymentReceipt(id, request.OrderId), cancellationToken);
+
+    [McpServerTool(Name = "prepare_checkout", ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerReadResult<CheckoutHandoff>))]
+    [Description("Prepare a short-lived human checkout confirmation for the exact current cart revision, owned address and selected available shipping/payment methods. Optional coupon. No order, reservation, payment or provider dispatch occurs here. The customer must open the trusted Luca link, review and explicitly confirm; never open/submit on their behalf.")]
+    public static async Task<CallToolResult> PrepareCheckout(IServiceProvider services, PrepareCheckoutInput? request, CancellationToken cancellationToken = default)
+    {
+        var http = services.GetRequiredService<IHttpContextAccessor>().HttpContext;
+        var grant = await Authorized(http, CheckoutScope);
+        if (grant == null) return Result(CustomerReadResult<CheckoutHandoff>.Fail("denied"));
+        if (request == null) return Result(CustomerReadResult<CheckoutHandoff>.Fail("invalid_arguments"));
+        var selection = new CheckoutSelection(request.Revision, request.AddressId, request.ShippingMethodId, request.PaymentMethodId, request.DiscountCode);
+        var review = await services.GetRequiredService<ISender>().Send(new ReviewMyCheckout(grant.CustomerId, selection), cancellationToken);
+        if (!review.Ok || review.Data == null) return Result(CustomerReadResult<CheckoutHandoff>.Fail(review.Error ?? "checkout_invalid"));
+        var current = await Authorized(http, CheckoutScope);
+        if (current == null || current.GrantId != grant.GrantId || current.ClientId != grant.ClientId || current.CustomerId != grant.CustomerId)
+            return Result(CustomerReadResult<CheckoutHandoff>.Fail("denied"));
+        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        var ticket = CustomerCheckoutHandoff.Protect(services.GetRequiredService<IDataProtectionProvider>(),
+            new(grant.CustomerId, selection, review.Data.Fingerprint, expires));
+        var origin = CustomerOAuth.ConsentOrigin(services.GetRequiredService<IConfiguration>());
+        var url = new Uri(origin, "/auth/agent-consent?checkout=" + Uri.EscapeDataString(ticket)).AbsoluteUri;
+        return Result(CustomerReadResult<CheckoutHandoff>.Success(new(url, review.Data.Revision, review.Data.Quote.Final,
+            review.Data.PaymentMethod, expires, true)));
+    }
+
+    [McpServerTool(Name = "prepare_payment", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(CustomerReadResult<PaymentHandoff>))]
+    [Description("Prepare a Luca order-detail link for a payable owned pending order. Only the human can start or resume payment there, review exact payable amount and continue to the provider. No gateway URL, credentials, direct transfer or settlement.")]
+    public static async Task<CallToolResult> PreparePayment(IServiceProvider services, CustomerOrderInput? request, CancellationToken cancellationToken = default)
+    {
+        var http = services.GetRequiredService<IHttpContextAccessor>().HttpContext;
+        var grant = await Authorized(http, CheckoutScope);
+        if (grant == null) return Result(CustomerReadResult<PaymentHandoff>.Fail("denied"));
+        if (request == null) return Result(CustomerReadResult<PaymentHandoff>.Fail("invalid_arguments"));
+        var state = await services.GetRequiredService<ISender>().Send(new ReadMyPaymentState(grant.CustomerId, request.OrderId), cancellationToken);
+        if (!state.Ok || state.Data == null || !state.Data.CanResume)
+            return Result(CustomerReadResult<PaymentHandoff>.Fail(state.Error ?? "payment_not_payable"));
+        var current = await Authorized(http, CheckoutScope);
+        if (current == null || current.GrantId != grant.GrantId || current.ClientId != grant.ClientId || current.CustomerId != grant.CustomerId)
+            return Result(CustomerReadResult<PaymentHandoff>.Fail("denied"));
+        var origin = CustomerOAuth.ConsentOrigin(services.GetRequiredService<IConfiguration>());
+        var url = new Uri(origin, "/fa/order?orderId=" + state.Data.OrderId.ToString(System.Globalization.CultureInfo.InvariantCulture)).AbsoluteUri;
+        return Result(CustomerReadResult<PaymentHandoff>.Success(new(state.Data.OrderId, url, state.Data.OriginalAmount, state.Data.PayableAmount, true)));
+    }
 }

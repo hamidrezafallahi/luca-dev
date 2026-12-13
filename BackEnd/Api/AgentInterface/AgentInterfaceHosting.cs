@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace Api.AgentInterface;
 
@@ -30,6 +31,7 @@ public static class AgentInterfaceHosting
             !config.GetValue<bool>("ContentIntegration:Enabled") || ArticleApprovalAuthority.McpResource(config) is null))
             throw new InvalidOperationException("Workload MCP requires service identity, content integration and HTTPS issuer.");
         services.AddHttpContextAccessor();
+        if (customerEnabled) services.AddDataProtection();
         services.AddMcpServer()
             .WithHttpTransport(o =>
             {
