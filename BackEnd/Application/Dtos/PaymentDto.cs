@@ -12,11 +12,32 @@ namespace Application.Dtos
         public string? TransactionId { get; set; }
         public PaymentStatus Status { get; set; }
         public DateTime PaymentDate { get; set; }
+        public string? ProviderCode { get; set; }
+        public string? ProviderEnvironment { get; set; }
+        public string? ProviderPaymentId { get; set; }
+        public string? ExternalOrderId { get; set; }
+        public decimal? ActualPayableAmount { get; set; }
+        public decimal? ProviderFee { get; set; }
+        public string? FeePayer { get; set; }
+        public decimal? UniqueAmountAdjustment { get; set; }
+        public int? ReconciliationState { get; set; }
+        public string? ConfirmationSource { get; set; }
+        public DateTimeOffset? ProviderExpiresAt { get; set; }
+        public DateTimeOffset? ProviderPaidAt { get; set; }
+        public DateTimeOffset? ProviderVerifiedAt { get; set; }
+        public DateTimeOffset? LastReconciledAt { get; set; }
 
     }
     public class PaymentStartDto
     {
         public string PaymentUrl { get; set; } = string.Empty;
+        public string? ProviderCode { get; set; }
+        public decimal? OriginalAmount { get; set; }
+        public decimal? ActualPayableAmount { get; set; }
+        public decimal? ProviderFee { get; set; }
+        public string? FeePayer { get; set; }
+        public decimal? UniqueAmountAdjustment { get; set; }
+        public DateTimeOffset? ExpiresAt { get; set; }
     }
 
     public class PaymentVerifyResponseDto
@@ -27,6 +48,8 @@ namespace Application.Dtos
         public decimal Amount { get; set; }
         public string? ErrorMessage { get; set; }
         public bool RequiresReconciliation { get; set; }
+        public string? Outcome { get; set; }
+        public decimal? ActualPayableAmount { get; set; }
     }
 
     public class PaymentRequestResult

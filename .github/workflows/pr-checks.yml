@@ -24,3 +24,4 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: npx --no-install next typegen
       - run: npx --no-install tsc --noEmit -p tsconfig.json
+      - run: node --experimental-strip-types --test lib/paymentRouting.test.mjs

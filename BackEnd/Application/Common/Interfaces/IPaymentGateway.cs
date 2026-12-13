@@ -63,6 +63,13 @@ public interface IBoundPaymentGateway
     Task<BoundPaymentVerification> VerifyBoundPaymentAsync(BoundPaymentEvidence expected, CancellationToken ct);
 }
 
+// Separate deployment acceptance from the mutable payment-method row.
+public interface IPaymentStorefrontRelease
+{
+    bool ReleaseApproved { get; }
+    string Environment { get; }
+}
+
 public interface IPaymentProviderHealthGateway
 {
     Task<PaymentProviderHealth> CheckConnectionAsync(CancellationToken ct);

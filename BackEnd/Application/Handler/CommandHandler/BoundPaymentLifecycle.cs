@@ -59,14 +59,23 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
     private static ServiceResult<PaymentVerifyResponseDto> Review(Order order, Payment p) =>
         ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
         {
-            IsSuccess = false, OrderId = order.Id, Amount = p.Amount, RequiresReconciliation = true,
+            IsSuccess = false, OrderId = order.Id, Amount = p.Amount, ActualPayableAmount = p.ActualPayableAmount,
+            Outcome = p.ReconciliationState switch
+            {
+                Payment.ReservationReleased => "cancelled",
+                Payment.LatePaymentReview => "late_review",
+                Payment.AwaitingVerification => "pending",
+                _ => "review"
+            },
+            RequiresReconciliation = p.ReconciliationState != Payment.ReservationReleased,
             ErrorMessage = "وضعیت پرداخت قطعی نیست. پرداخت جدید انجام ندهید."
         });
 
     private static ServiceResult<PaymentVerifyResponseDto> Receipt(Order order, Payment p) =>
         ServiceResult<PaymentVerifyResponseDto>.Ok(new PaymentVerifyResponseDto
         {
-            IsSuccess = true, OrderId = order.Id, Amount = p.Amount, TransactionId = p.ProviderPaymentId!
+            IsSuccess = true, OrderId = order.Id, Amount = p.Amount, TransactionId = p.ProviderPaymentId!,
+            ActualPayableAmount = p.ActualPayableAmount, Outcome = "success"
         });
 
     private async Task CommitAsync(IAppTransaction transaction)
@@ -165,11 +174,17 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
         await CommitAsync(tx);
         if (!redirect) return StartReview();
         await analytics.CapturePaymentAsync(payment.Id, visitToken, CancellationToken.None);
-        return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto { PaymentUrl = payment.ProviderPaymentUrl! });
+        return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
+        {
+            PaymentUrl = payment.ProviderPaymentUrl!, ProviderCode = payment.ProviderCode,
+            OriginalAmount = payment.Amount, ActualPayableAmount = payment.ActualPayableAmount,
+            ProviderFee = payment.ProviderFee, FeePayer = payment.RequestedFeePayer,
+            UniqueAmountAdjustment = payment.UniqueAmountAdjustment, ExpiresAt = payment.ProviderExpiresAt
+        });
     }
 
     public async Task<ServiceResult<PaymentVerifyResponseDto>> VerifyOwnedAsync(int orderId, string providerCode,
-        string authority, IBoundPaymentGateway gateway, int actor, CancellationToken ct)
+        string authority, IBoundPaymentGateway gateway, int actor, CancellationToken ct, string? externalOrderId = null)
     {
         await using var tx = await unitOfWork.BeginTransactionAsync(ct);
         await orders.LockForUpdateAsync(orderId, ct);
@@ -179,9 +194,13 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
         var attempts = await payments.GetPaymentAttemptsAsync(orderId);
         var p = attempts.Count == 1 ? attempts[0] : null;
         if (p == null || !Matches(p, order, actor) || p.ProviderCode != providerCode ||
+            (externalOrderId != null && externalOrderId != p.ExternalOrderId) ||
             (p.ProviderPaymentId != null && p.ProviderPaymentId != authority))
             return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
 
+        if (p.ProviderPaymentId == authority && order.Status == OrderStatus.Cancelled &&
+            p.Status == PaymentStatus.Cancelled && p.ReconciliationState is (Payment.ReservationReleased or Payment.LatePaymentReview))
+            return Review(order, p);
         return await VerifyLockedAsync(order, p, authority, gateway, actor, tx, ct);
     }
 

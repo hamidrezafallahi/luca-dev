@@ -13,7 +13,7 @@ namespace Infrastructure.Services.payment;
 
 public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway,
     IPaymentStatusGateway, IPaymentCancellationGateway, IPaymentWebhookGateway,
-    IPaymentProviderHealthGateway, IPaymentSandboxGateway
+    IPaymentProviderHealthGateway, IPaymentSandboxGateway, IPaymentStorefrontRelease
 {
     public const string ProviderCode = "Kartik";
     private const string ApiRoot = "https://panel.kartik.club/api/web/v1/";
@@ -30,9 +30,12 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
         _namespace = config["Kartik:OrderNamespace"] ?? "";
         _callback = config["Kartik:CallbackUrl"] ?? "";
         _feePayer = config["Kartik:FeePayer"] ?? "merchant";
+        ReleaseApproved = string.Equals(config["Kartik:ReleaseApproved"], "true", StringComparison.OrdinalIgnoreCase);
     }
 
     public string Code => ProviderCode;
+    public bool ReleaseApproved { get; }
+    public string Environment => _mode is "live" or "test" ? _mode : "unconfigured";
     private bool IsTest => _mode == "test";
     private bool CredentialsValid => (_mode is "test" or "live") &&
         _key.StartsWith("kartik_" + _mode + "_", StringComparison.Ordinal) &&

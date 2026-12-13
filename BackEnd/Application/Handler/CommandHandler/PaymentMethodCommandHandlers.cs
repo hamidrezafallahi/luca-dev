@@ -1,5 +1,7 @@
 ﻿using Application.Commands;
 using Application.Common;
+using Application.Common.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Common;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -20,6 +22,14 @@ using OnlineShop.Domain.Interfaces;
             if (!CustomerAccess.IsAccountAdmin(actor)) return CustomerAccess.CommerceDenied<IdDto>();
             var userId = actor.Id;
 
+            if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 100 ||
+                string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 50 || request.DisplayOrder < 0)
+                return ServiceResult<IdDto>.Failed("عنوان، کد یا ترتیب نمایش روش پرداخت معتبر نیست.");
+            if (request.Code == "Kartik" && (!request.IsOnline ||
+                !string.IsNullOrWhiteSpace(request.ConfigJson)))
+                return ServiceResult<IdDto>.Failed("تنظیمات محرمانه کارتیک فقط روی سرور قابل تنظیم است.");
+            if (await _repo.Query(x => x.Code == request.Code).AnyAsync(cancellationToken))
+                return ServiceResult<IdDto>.Failed("این روش پرداخت قبلاً ثبت شده است.");
             var entity = PaymentMethod.Create(
                 request.Title,
                 request.Code,
@@ -29,6 +39,12 @@ using OnlineShop.Domain.Interfaces;
                 userId
             );
 
+            // New Kartik rows are deliberately disabled. Existing legacy creation stays compatible.
+            if (entity.Code == "Kartik")
+            {
+                entity.Deactivate(userId);
+                entity.SetActive(false, userId);
+            }
             await _repo.AddAsync(entity);
             await _repo.SaveChangesAsync(cancellationToken);
 
@@ -44,10 +60,19 @@ using OnlineShop.Domain.Interfaces;
             var entity = await _repo.GetByIdAsync(request.Id);
             if (entity == null) return ServiceResult<IdDto>.Failed("روش پرداخت موردنظر پیدا نشد.");
 
+            if (request.Title != null && (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 100) ||
+                request.DisplayOrder < 0)
+                return ServiceResult<IdDto>.Failed("عنوان یا ترتیب نمایش روش پرداخت معتبر نیست.");
+            if (request.Code != null && request.Code != entity.Code)
+                return ServiceResult<IdDto>.Failed("کد ارائه‌دهنده قابل تغییر نیست.");
+            if (entity.Code == "Kartik" && (request.IsOnline == false ||
+                !string.IsNullOrWhiteSpace(request.ConfigJson)))
+                return ServiceResult<IdDto>.Failed("تنظیمات محرمانه کارتیک فقط روی سرور قابل تنظیم است.");
+
             entity.Update(
                 request.Title ?? entity.Title,
                 request.IsOnline ?? entity.IsOnline,
-                request.ConfigJson ?? entity.ConfigJson,
+                entity.Code == "Kartik" ? null : request.ConfigJson ?? entity.ConfigJson,
                 request.DisplayOrder ?? entity.DisplayOrder,
                 userId
             );
@@ -56,6 +81,7 @@ using OnlineShop.Domain.Interfaces;
             {
                 if (request.IsActive.Value) entity.Activate(userId);
                 else entity.Deactivate(userId);
+                entity.SetActive(request.IsActive.Value, userId);
             }
 
             await _repo.SaveChangesAsync(cancellationToken);
@@ -86,6 +112,9 @@ using OnlineShop.Domain.Interfaces;
         var entity = await _repo.GetByIdAsync(request.Id);
         if (entity == null) return ServiceResult<IdDto>.Failed("روش پرداخت موردنظر پیدا نشد.");
 
+        // A disabled provider remains available for historical reconciliation.
+        if (entity.Code == "Kartik" || entity.Code == PaymentProviderResolver.LegacyProviderCode)
+            return ServiceResult<IdDto>.Failed("روش پرداخت ثبت‌شده را غیرفعال کنید؛ حذف مجاز نیست.");
         entity.Delete(userId);
         await _repo.SaveChangesAsync(cancellationToken);
 

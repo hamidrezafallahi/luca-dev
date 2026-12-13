@@ -28,6 +28,7 @@ interface IPaymentSuccessProps {
     orderId?: string;
     transactionId?: string;
     amount?: string;
+    currency?: 'toman';
   };
 }
 
@@ -38,7 +39,10 @@ export default function PaymentSuccess({ searchParams }: IPaymentSuccessProps) {
   const orderId = searchParams.orderId || 'N/A';
   const transactionId = searchParams.transactionId || 'N/A';
  
-      const amount =  new Intl.NumberFormat("fa-IR", {
+      const amount = searchParams.currency === 'toman'
+        ? new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US').format(Number(searchParams.amount) || 0) +
+            (locale === 'fa' ? ' تومان' : ' toman')
+        : new Intl.NumberFormat("fa-IR", {
   style: "currency",
   currency: "IRR",
   maximumFractionDigits: 0,

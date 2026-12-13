@@ -1,7 +1,7 @@
 namespace Application.Common.Interfaces;
 
-// Bound dispatch is implemented in PAY-03B but deliberately stays gated until
-// webhook, reservation lifecycle, admin configuration and release acceptance are complete.
+// A registered adapter does not imply enablement. Bound dispatch requires an
+// explicit deployment release gate, live configuration and an active method row.
 public sealed class PaymentProviderResolver
 {
     public const string LegacyProviderCode = "Zarinpal";
@@ -16,7 +16,11 @@ public sealed class PaymentProviderResolver
         code != null && _providers.TryGetValue(code, out var provider) ? provider : null;
 
     public IPaymentGateway? ResolveForNewPayment(string? code) =>
-        code == LegacyProviderCode && FindRegistered(code) is { CanStart: true } provider ? provider : null;
+        FindRegistered(code) is { CanStart: true } provider &&
+        (code == LegacyProviderCode || provider is IBoundPaymentGateway &&
+            provider is IPaymentStorefrontRelease { ReleaseApproved: true, Environment: "live" }) ? provider : null;
+
+    public IPaymentGateway[] RegisteredProviders() => _providers.Values.OrderBy(p => p.Code).ToArray();
 
     // Historical records have no provider identity; the old implementation only dispatched
     // through this adapter. Never fall back to the currently selected/default method.
