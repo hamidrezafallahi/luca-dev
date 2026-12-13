@@ -8,7 +8,6 @@ using Domain.Enums.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Enums;
 using OnlineShop.Domain.Interfaces;
@@ -47,8 +46,7 @@ namespace Application.Handler.CommandHandler
             IOrderRepository _orderRepo,
             IPaymentRepository _paymentRepo,
             IHttpContextAccessor _accessor,
-            IPaymentGateway _gateway,
-            IConfiguration _configuration,
+            PaymentProviderResolver _providers,
             IAnalyticsConversions _analytics,
             IUserRepository _users,
             IUnitOfWork _unitOfWork,
@@ -59,12 +57,8 @@ namespace Application.Handler.CommandHandler
         {
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
             if (actor == null) return ServiceResult<PaymentStartDto>.Unauthorized();
-            var callbackBase = _configuration["Zarinpal:CallbackUrl"];
-            if (!Uri.TryCreate(callbackBase, UriKind.Absolute, out var callback) ||
-                (callback.Scheme != Uri.UriSchemeHttps && !(callback.IsLoopback && callback.Scheme == Uri.UriSchemeHttp)) ||
-                !string.IsNullOrEmpty(callback.UserInfo) || !string.IsNullOrEmpty(callback.Fragment))
-                return ServiceResult<PaymentStartDto>.Failed("آدرس بازگشت درگاه معتبر نیست.");
-
+            IPaymentGateway gateway;
+            string callbackUrl;
             Payment payment;
             await using (var transaction = await _unitOfWork.BeginTransactionAsync(ct))
             {
@@ -79,16 +73,23 @@ namespace Application.Handler.CommandHandler
                 if (method == null || method.IsDeleted || !method.IsActive || !((BaseEntity)method).IsActive || !method.IsOnline)
                     return ServiceResult<PaymentStartDto>.Failed("روش پرداخت معتبر نیست.");
 
+                var selectedGateway = _providers.ResolveForNewPayment(method.Code);
+                if (selectedGateway == null || !selectedGateway.SupportsAmount(order.FinalPrice) ||
+                    selectedGateway.CreateCallbackUrl(order.Id) is not { } validCallback)
+                    return ServiceResult<PaymentStartDto>.Failed("ارائه‌دهنده پرداخت در دسترس نیست.");
+                gateway = selectedGateway;
+                callbackUrl = validCallback;
+
                 var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
                 if (attempts.Count > 0)
                 {
                     var existing = attempts.Count == 1 ? attempts[0] : null;
                     if (existing != null && !existing.IsDeleted && existing.Status == PaymentStatus.Pending &&
                         existing.Amount == order.FinalPrice && existing.PaymentMethodId == order.PaymentMethodId &&
-                        PaymentGatewayIdentity.IsAuthority(existing.GatewayAuthority))
+                        existing.GatewayAuthority is { } authority && gateway.GetPaymentUrl(authority) is { } existingUrl)
                         return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
                         {
-                            PaymentUrl = PaymentGatewayIdentity.StartUrl(existing.GatewayAuthority!)
+                            PaymentUrl = existingUrl
                         });
                     return PendingReview();
                 }
@@ -101,18 +102,17 @@ namespace Application.Handler.CommandHandler
                 await transaction.CommitAsync(ct);
             }
 
-            var separator = callbackBase!.Contains('?') ? "&" : "?";
-            var callbackUrl = $"{callbackBase}{separator}orderId={payment.OrderId}";
             PaymentRequestResult result;
             try
             {
-                result = await _gateway.RequestPaymentAsync(payment.Amount, callbackUrl, $"Order #{payment.OrderId}");
+                result = await gateway.RequestPaymentAsync(payment.Amount, callbackUrl, $"Order #{payment.OrderId}");
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
                 return PendingReview();
             }
-            if (!result.IsSuccess || !PaymentGatewayIdentity.IsAuthority(result.Authority))
+            if (!result.IsSuccess || !PaymentGatewayIdentity.IsAuthority(result.Authority) ||
+                gateway.GetPaymentUrl(result.Authority) is not { } paymentUrl)
                 return PendingReview();
 
             await using (var transaction = await _unitOfWork.BeginTransactionAsync(CancellationToken.None))
@@ -134,7 +134,7 @@ namespace Application.Handler.CommandHandler
                 _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), CancellationToken.None);
             return ServiceResult<PaymentStartDto>.Ok(new PaymentStartDto
             {
-                PaymentUrl = PaymentGatewayIdentity.StartUrl(result.Authority)
+                PaymentUrl = paymentUrl
             });
         }
 
@@ -147,7 +147,7 @@ namespace Application.Handler.CommandHandler
             IPaymentRepository _paymentRepo,
             ICartRepository _cartRepo,
             IHttpContextAccessor _accessor,
-            IPaymentGateway _gateway,
+            PaymentProviderResolver _providers,
             IUnitOfWork _unitOfWork,
             IAnalyticsConversions _analytics,
             IUserRepository _users) :
@@ -192,11 +192,12 @@ namespace Application.Handler.CommandHandler
 
             // Browser Status is not provider proof, even when it says NOK.
             // Do not invoke verification on NOK; retain reservation for an exact retry/reconciliation.
-            if (!string.Equals(request.Status, "OK", StringComparison.OrdinalIgnoreCase))
+            var gateway = _providers.ResolveLegacy();
+            if (gateway == null || !gateway.ShouldVerifyCallback(request.Status) || !gateway.SupportsAmount(payment.Amount))
                 return await UnknownAsync(order, payment, actor.Id, transaction);
 
             PaymentVerifyResult result;
-            try { result = await _gateway.VerifyPaymentAsync(request.Authority, payment.Amount); }
+            try { result = await gateway.VerifyPaymentAsync(request.Authority, payment.Amount); }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
                 return await UnknownAsync(order, payment, actor.Id, transaction);

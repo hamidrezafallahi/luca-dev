@@ -74,7 +74,7 @@ public sealed class CommerceOwnershipTests
         var ownAddress = UserAddress.Create(owner.Id, "Owner", "09000000008", "City", "State", "1234567890", "Owner address", owner.Id);
         var otherAddress = UserAddress.Create(other.Id, "Other", "09000000008", "City", "State", "1234567890", "Other private address", other.Id);
         var shipping = ShippingMethod.Create("shipping-" + suffix, "", 1, 10m, false, staff.Id);
-        var payment = PaymentMethod.Create("payment-" + suffix, "fixture-" + suffix, true, null, 0, staff.Id);
+        var payment = PaymentMethod.Create("payment-" + suffix, PaymentProviderResolver.LegacyProviderCode, true, null, 0, staff.Id);
         db.ProductOffers.Add(offer);
         db.Addresses.AddRange(ownAddress, otherAddress);
         db.ShippingMethods.Add(shipping);
@@ -117,7 +117,7 @@ public sealed class CommerceOwnershipTests
         var cartCommands = new CartCommandHandler(carts, items, offers, accessor, users, new EfUnitOfWork(db));
         var orderQueries = new OrderQueryHandler(orders, orderItems, null!, accessor, users);
         var orderItemQueries = new OrderItemsQueryHandler(orderItems, null!, accessor, users, orders);
-        var orderCommands = new OrderCommandHandler(orders, orderItems, new CheckoutJobFixture(), accessor, new DiscountCodeRepository(db), carts, new EfUnitOfWork(db), users, new Infrastructure.Repository.ShippingMethodRepository(db), new PaymentMethodRepository(db));
+        var orderCommands = new OrderCommandHandler(orders, orderItems, new CheckoutJobFixture(), accessor, new DiscountCodeRepository(db), carts, new EfUnitOfWork(db), users, new Infrastructure.Repository.ShippingMethodRepository(db), new PaymentMethodRepository(db), new PaymentProviderResolver([new PaymentGatewayFixture("checkout-unused", "checkout-unused")]));
 
         // LUC-MCP-08: real PostgreSQL projections under two persisted identities.
         var secondAddress = UserAddress.Create(owner.Id, "Second", "09000000008", "City", "State", "1234567890", "Second address", owner.Id);
@@ -435,6 +435,16 @@ public sealed class CommerceOwnershipTests
         Assert.True((await orderCommands.Handle(Checkout(foreignCoupon.Code), ct)).IsForbidden);
         Assert.False((await orderCommands.Handle(Checkout(null, int.MaxValue), ct)).IsSuccess);
         Assert.False((await orderCommands.Handle(Checkout(null, methodId: int.MaxValue), ct)).IsSuccess);
+        // An active, online row is not a registered provider. Reject before reserving inventory/coupon.
+        var unsupportedMethod = PaymentMethod.Create("unsupported-" + suffix, "unsupported-" + suffix,
+            true, null, 0, staff.Id);
+        db.PaymentMethod.Add(unsupportedMethod);
+        await db.SaveChangesAsync(ct);
+        var orderCountBeforeUnsupported = await db.Orders.CountAsync(o => o.UserId == owner.Id, ct);
+        Assert.False((await orderCommands.Handle(Checkout(coupon.Code, methodId: unsupportedMethod.Id), ct)).IsSuccess);
+        Assert.Equal(orderCountBeforeUnsupported, await db.Orders.CountAsync(o => o.UserId == owner.Id, ct));
+        Assert.Equal(16, await db.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        Assert.Equal(0, await db.DiscountCode.AsNoTracking().Where(c => c.Id == coupon.Id).Select(c => c.UsedCount).SingleAsync(ct));
         db.ChangeTracker.Clear();
         var result = await orderCommands.Handle(Checkout(coupon.Code.ToLowerInvariant()), ct);
         Assert.True(result.IsSuccess);
@@ -473,19 +483,16 @@ public sealed class CommerceOwnershipTests
         var payableId = payable.Data.OrderId;
         var gateway = new PaymentGatewayFixture("authority-" + suffix, "ref-" + suffix);
         var analytics = new PaymentObserver();
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Zarinpal:CallbackUrl"] = "https://example.test/fa/payment"
-        }).Build();
+        var providers = new PaymentProviderResolver([gateway]);
 
         AppDbContext NewContext() => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
         RequestPaymentCommandHandler Start(AppDbContext context) => new(
             new OrderRepository(context), new PaymentRepository(context),
-            PaymentTestActor.Context(owner.Id, "Customer"), gateway, config, analytics, new UserRepository(context),
+            PaymentTestActor.Context(owner.Id, "Customer"), providers, analytics, new UserRepository(context),
             new EfUnitOfWork(context), new PaymentMethodRepository(context));
         VerifyPaymentCommandHandler Verify(AppDbContext context, int actorId) => new(
             new OrderRepository(context), new PaymentRepository(context), new CartRepository(context),
-            PaymentTestActor.Context(actorId, "Customer"), gateway, new EfUnitOfWork(context), analytics, new UserRepository(context));
+            PaymentTestActor.Context(actorId, "Customer"), providers, new EfUnitOfWork(context), analytics, new UserRepository(context));
 
         // First request reaches the fake provider only after the Unknown row commits.
         // Another independent context sees that row and refuses a second dispatch.
@@ -562,6 +569,12 @@ public sealed class CommerceOwnershipTests
 
     private sealed class PaymentGatewayFixture(string authority, string reference) : IPaymentGateway
     {
+        public string Code => PaymentProviderResolver.LegacyProviderCode;
+        public bool CanStart => true;
+        public bool SupportsAmount(decimal amount) => Application.Common.CheckoutPricing.IsGatewayAmountValid(amount);
+        public string? CreateCallbackUrl(int orderId) => "https://example.test/fa/payment?orderId=" + orderId;
+        public string? GetPaymentUrl(string providerPaymentId) => "https://www.zarinpal.com/pg/StartPay/" + providerPaymentId;
+        public bool ShouldVerifyCallback(string status) => string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
         public string Authority { get; } = authority;
         public string Reference { get; } = reference;
         public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

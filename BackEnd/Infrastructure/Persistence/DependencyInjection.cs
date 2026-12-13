@@ -92,7 +92,9 @@ namespace OnlineShop.Infrastructure
             services.AddSingleton<IBackupService, PostgresBackupService>();
             services.AddHostedService<AutoBackupHostedService>();
             services.AddScoped<ISampleSeedService, SampleSeedService>();
-            services.AddHttpClient<IPaymentGateway, ZarinpalPaymentGateway>();
+            services.AddHttpClient<ZarinpalPaymentGateway>();
+            services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<ZarinpalPaymentGateway>());
+            services.AddScoped<PaymentProviderResolver>();
             services.AddScoped<IProductSpecificationRepository, ProductSpecificationRepository>();
             services.AddScoped<IBlogTagRepository, BlogTagRepository>();
             services.AddScoped<IUserTagRepository, UserTagRepository>();

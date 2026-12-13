@@ -24,7 +24,8 @@ using OnlineShop.Domain.Enums;
             IUnitOfWork _unitOfWork,
             IUserRepository _users,
             IShippingMethodRepository _shipping,
-            IPaymentMethodRepository _paymentMethods) :
+            IPaymentMethodRepository _paymentMethods,
+            PaymentProviderResolver _paymentProviders) :
         IRequestHandler<CheckoutCartCommand, ServiceResult<OrderIdDto>>,
         IRequestHandler<DeleteOrderCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteOrderItemCommand, ServiceResult<IdDto>>,
@@ -69,6 +70,9 @@ using OnlineShop.Domain.Enums;
         if (shipping == null || !shipping.IsActive || shipping.IsDeleted ||
             payment == null || !payment.IsActive || !((BaseEntity)payment).IsActive || payment.IsDeleted || !payment.IsOnline)
             return ServiceResult<OrderIdDto>.Failed("روش ارسال یا پرداخت آنلاین معتبر نیست.");
+        var gateway = _paymentProviders.ResolveForNewPayment(payment.Code);
+        if (gateway == null)
+            return ServiceResult<OrderIdDto>.Failed("ارائه‌دهنده پرداخت در دسترس نیست.");
         var cart = await _cartRepo.GetUserCartAsync(userId);
         if (cart == null || !cart.IsActive || cart.Status != CartStatus.Active)
             return ServiceResult<OrderIdDto>.Failed("سبد خرید فعالی پیدا نشد.");
@@ -84,7 +88,7 @@ using OnlineShop.Domain.Enums;
                 return CustomerAccess.CommerceDenied<OrderIdDto>();
         }
         var quote = CheckoutPricing.Calculate(cart.Items, shipping.Price, discount, userId, DateTime.UtcNow);
-        if (quote == null)
+        if (quote == null || !gateway.SupportsAmount(quote.Final))
             return ServiceResult<OrderIdDto>.Failed("موجودی، قیمت یا تخفیف سبد خرید معتبر نیست؛ لطفاً سبد را بررسی کنید.");
         // ShippingCost and DiscountAmount remain accepted for REST compatibility only.
         // Never use them for a monetary write.
