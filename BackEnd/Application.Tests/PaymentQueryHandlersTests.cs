@@ -76,6 +76,26 @@ public class PaymentQueryHandlersTests
         Assert.Equal("TRX-102", result.Data.TransactionId);
     }
 
+    [Fact]
+    public async Task Admin_review_filter_returns_bound_evidence_without_payment_url()
+    {
+        var bound = Payment.CreateBound(12, 250000m, 1, 1, "Kartik", "store-1", "live", "luca-store-live-12", "merchant");
+        var created = DateTimeOffset.Parse("2026-10-24T08:15:30.120Z");
+        bound.RecordBoundEvidence("Kartik", "store-1", "live", "luca-store-live-12", "provider-1",
+            250000m, 250437m, 2500m, "merchant", 437m, "https://panel.kartik.club/p/fixture",
+            created, created.AddHours(48), 1);
+        bound.RequireBoundReview(1);
+        var repo = new FakePaymentRepository([bound, PaymentFactory.Create(2, 350000m, 1, 1)]);
+        var handler = new PaymentQueryHandlers(repo, new FakeEntityConfigRepository(), PaymentTestActor.Context(1), PaymentTestActor.Repository(1, 2));
+        var result = await handler.Handle(new GetAllPaymentsQuery { ReviewOnly = true, ProviderCode = "Kartik", OrderId = 12 }, CancellationToken.None);
+        Assert.True(result.IsSuccess);
+        var record = Assert.Single(result.Data.Records);
+        Assert.Equal(12, record.OrderId);
+        Assert.Equal("provider-1", record.ProviderPaymentId);
+        Assert.Equal(250437m, record.ActualPayableAmount);
+        Assert.Equal(Payment.NeedsReview, record.ReconciliationState);
+    }
+
     private static class PaymentFactory
     {
         public static Payment Create(int id, decimal amount, int orderId, int userId)
@@ -158,7 +178,7 @@ public class PaymentQueryHandlersTests
         public Task<List<int>> GetAllIds() => Task.FromResult(new List<int>());
     }
 
-    private sealed class AsyncEnumerableQuery<T> : IQueryable<T>, IAsyncEnumerable<T>, IAsyncQueryProvider
+    private sealed class AsyncEnumerableQuery<T> : IOrderedQueryable<T>, IAsyncEnumerable<T>, IAsyncQueryProvider
     {
         private readonly IQueryable<T> _source;
 

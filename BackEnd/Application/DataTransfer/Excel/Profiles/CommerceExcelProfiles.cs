@@ -265,7 +265,6 @@ namespace Application.DataTransfer.Excel.Profiles
                 .Text("Code", "کد", required: true)
                 .Boolean("IsOnline", "آنلاین")
                 .Integer("DisplayOrder", "ترتیب نمایش")
-                .Text("ConfigJson", "تنظیمات (JSON)", width: 40)
                 .Boolean("IsActive", "فعال")
                 .Build();
         }
@@ -287,7 +286,6 @@ namespace Application.DataTransfer.Excel.Profiles
                     ["Code"] = m.Code,
                     ["IsOnline"] = m.IsOnline,
                     ["DisplayOrder"] = m.DisplayOrder,
-                    ["ConfigJson"] = m.ConfigJson,
                     ["IsActive"] = m.IsActive,
                 })).ToList(),
             };
@@ -305,7 +303,6 @@ namespace Application.DataTransfer.Excel.Profiles
                         Code = row.RequireString("Code"),
                         IsOnline = row.GetBool("IsOnline") ?? false,
                         DisplayOrder = row.GetInt("DisplayOrder") ?? 0,
-                        ConfigJson = row.GetString("ConfigJson"),
                     }, ct);
                     await SetActiveAsync<ActivePaymentMethodCommand>(row, id, ct);
                     return id;
@@ -317,7 +314,6 @@ namespace Application.DataTransfer.Excel.Profiles
                     Code = row.GetString("Code"),
                     IsOnline = row.GetBool("IsOnline"),
                     DisplayOrder = row.GetInt("DisplayOrder"),
-                    ConfigJson = row.GetString("ConfigJson"),
                     IsActive = row.GetBool("IsActive"),
                 }, ct)));
         }

@@ -17,9 +17,9 @@ using OnlineShop.Domain.Interfaces;
     public async Task<ServiceResult<ListDto<PaymentMethodDto>>> Handle(GetAllPaymentMethodsQuery request, CancellationToken cancellationToken)
         {
         var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
-        var admin = actor != null && CustomerAccess.IsAccountAdmin(actor);
-        int pageNumber = request.page ?? 1;
-        int pageSize = request.pageSize ?? 10;
+        var admin = !request.Storefront && actor != null && CustomerAccess.IsAccountAdmin(actor);
+        int pageNumber = Math.Clamp(request.page ?? 1, 1, 1000000);
+        int pageSize = Math.Clamp(request.pageSize ?? 10, 1, 100);
  
         IQueryable<PaymentMethod> query;
         if (request.Q is not null && request.Q.Length > 0)
@@ -65,7 +65,7 @@ using OnlineShop.Domain.Interfaces;
                 IsOnline = x.IsOnline,
                 IsActive = x.IsActive,
                 DisplayOrder = x.DisplayOrder,
-                ConfigJson = admin ? x.ConfigJson : null
+                ConfigJson = null
             }).ToList();
         dynamic? config = null;
 
@@ -138,7 +138,7 @@ using OnlineShop.Domain.Interfaces;
                 IsOnline = entity.IsOnline,
                 IsActive = entity.IsActive,
                 DisplayOrder = entity.DisplayOrder,
-                ConfigJson = admin ? entity.ConfigJson : null
+                ConfigJson = null
             };
 
             return ServiceResult<PaymentMethodDto>.Ok(dto);

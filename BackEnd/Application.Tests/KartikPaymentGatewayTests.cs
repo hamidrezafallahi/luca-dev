@@ -45,14 +45,30 @@ public sealed class KartikPaymentGatewayTests
         Json(new { store = new { id = store }, key = new { mode = test ? "test" : "live" }, canCreatePayments = ready });
 
     private static KartikPaymentGateway Gateway(HttpClient http, bool test = true, string? key = null,
-        string payer = "merchant") =>
+        string payer = "merchant", bool releaseApproved = false) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Kartik:ApiKey"] = key ?? (test ? "kartik_test_fixture" : "kartik_live_fixture"),
             ["Kartik:Environment"] = test ? "test" : "live", ["Kartik:StoreId"] = Store,
             ["Kartik:OrderNamespace"] = "fixture", ["Kartik:CallbackUrl"] = "https://shop.example.test/payment",
-            ["Kartik:WebhookSecret"] = Secret, ["Kartik:FeePayer"] = payer
+            ["Kartik:WebhookSecret"] = Secret, ["Kartik:FeePayer"] = payer,
+            ["Kartik:ReleaseApproved"] = releaseApproved ? "true" : "false"
         }).Build());
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    public void Storefront_release_requires_live_mode_and_explicit_deployment_approval(bool test, bool approved, bool available)
+    {
+        using var script = new Script();
+        using var http = new HttpClient(script);
+        var gateway = Gateway(http, test, releaseApproved: approved);
+        var resolver = new PaymentProviderResolver([gateway]);
+        Assert.Equal(available, resolver.ResolveForNewPayment("Kartik") != null);
+        Assert.Same(gateway, resolver.FindRegistered("Kartik"));
+        script.Complete();
+    }
 
     private sealed class Script(params Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>[] steps)
         : HttpMessageHandler

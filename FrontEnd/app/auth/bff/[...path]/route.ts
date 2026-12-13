@@ -156,7 +156,7 @@ function toClientResponse(upstream: Response, path: string) {
     responseHeaders.set('content-type', upstreamType);
   }
   copyDownloadHeaders(upstream, responseHeaders);
-  if (path.toLowerCase().startsWith('analytics/')) {
+  if (/^(analytics\/|payments(?:\/|$)|paymentmethods(?:\/|$)|admin\/payment)/i.test(path)) {
     responseHeaders.set('cache-control', 'private, no-store');
   }
 

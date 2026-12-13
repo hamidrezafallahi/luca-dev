@@ -177,7 +177,7 @@ export const ShoppingCartReducer = createSlice({
     setShippingMethod: (state, action: PayloadAction<IShippingMethod>) => {
       state.shippingMethod = action.payload;
     },
-    setPaymentMethod: (state, action: PayloadAction<IPaymentMethod>) => {
+    setPaymentMethod: (state, action: PayloadAction<IPaymentMethod | undefined>) => {
       state.paymentMethod = action.payload;
     },
     clearShoppingCart: (state) => {

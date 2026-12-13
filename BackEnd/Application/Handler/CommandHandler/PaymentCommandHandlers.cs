@@ -199,7 +199,7 @@ namespace Application.Handler.CommandHandler
                     _providers.FindRegistered(request.ProviderCode) is not IBoundPaymentGateway bound)
                     return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
                 return await new BoundPaymentLifecycle(_orderRepo, _paymentRepo, _unitOfWork, _analytics)
-                    .VerifyOwnedAsync(request.OrderId.Value, request.ProviderCode, request.Authority, bound, actor.Id, ct);
+                    .VerifyOwnedAsync(request.OrderId.Value, request.ProviderCode, request.Authority, bound, actor.Id, ct, request.ExternalOrderId);
             }
             var candidate = await _paymentRepo.FindGatewayAttemptAsync(request.Authority);
             if (candidate == null || (request.OrderId.HasValue && request.OrderId.Value != candidate.OrderId))

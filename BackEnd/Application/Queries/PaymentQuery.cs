@@ -9,6 +9,10 @@ namespace Application.Queries
         public bool? ByConfig { get; set; } = false;
         public string? Q { get; set; }
         public bool? OnlyActives { get; set; } = true;
+        public int? OrderId { get; set; }
+        public string? ProviderCode { get; set; }
+        public int? Status { get; set; }
+        public bool ReviewOnly { get; set; }
     }
    
     public class GetPaymentByIdQuery : IRequest<ServiceResult<PaymentDto?>>
