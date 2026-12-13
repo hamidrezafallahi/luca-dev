@@ -25,3 +25,28 @@ jobs:
       - run: npx --no-install next typegen
       - run: npx --no-install tsc --noEmit -p tsconfig.json
       - run: node --experimental-strip-types --test lib/paymentRouting.test.mjs
+
+  payment-compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate optional backend-only payment configuration (no containers or secrets)
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.dev.yml config --quiet
+          cp .env.payments.example .env.payments
+          printf '\nKartik__ApiKey=kartik_test_ci_fixture\n' >> .env.payments
+          docker compose -f docker-compose.dev.yml config --format json > /tmp/luca-compose-check.json
+          python3 - <<'PY'
+          import json
+          with open('/tmp/luca-compose-check.json') as f:
+              services = json.load(f)['services']
+          backend = services['backend']
+          assert backend['environment']['Kartik__ApiKey'] == 'kartik_test_ci_fixture'
+          assert str(backend['environment']['Kartik__ReleaseApproved']).lower() == 'false'
+          assert backend['environment']['CustomerOAuth__DataProtectionKeyDirectory'] == '/run/luca-checkout-keys'
+          assert any(v.get('target') == '/run/luca-checkout-keys' for v in backend['volumes'])
+          for name, service in services.items():
+              if name != 'backend':
+                  assert not any(key.startswith('Kartik__') for key in service.get('environment', {})), name
+          PY

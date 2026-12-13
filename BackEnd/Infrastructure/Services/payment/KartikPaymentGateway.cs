@@ -41,7 +41,8 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
         _key.StartsWith("kartik_" + _mode + "_", StringComparison.Ordinal) &&
         _key.Length > ("kartik_" + _mode + "_").Length && _key.Length <= 512 &&
         _key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
-        Guid.TryParseExact(_store, "D", out _) &&
+        Guid.TryParseExact(_store, "D", out var storeId) && storeId != Guid.Empty &&
+        _store == storeId.ToString("D") &&
         _namespace.Length is >= 1 and <= 48 &&
         _namespace.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 

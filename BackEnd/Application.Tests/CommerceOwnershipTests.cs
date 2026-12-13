@@ -920,6 +920,81 @@ public sealed class CommerceOwnershipTests
             OrderId = recoveryOrder.Id, Authority = synthetic.Id, ProviderCode = "Kartik",
             ExternalOrderId = "luca-other-live-" + recoveryOrder.Id, Status = "paid"
         }, ct)).IsForbidden);
+
+        // PAY-06: exercise the previously gated public checkout -> request ->
+        // verification path with a fully isolated customer and synthetic provider.
+        // No real provider credentials, HTTP or money are involved.
+        await using var releaseShop = NewContext();
+        var releaseRole = await releaseShop.Roles.SingleAsync(r => r.Id == customer.Id, ct);
+        var releaseCustomer = Make("release-customer", releaseRole);
+        var releaseProduct = Product.Create("release-" + suffix, "", category.Id, brand.Id, 0, "release-" + suffix);
+        releaseShop.Users.Add(releaseCustomer);
+        releaseShop.Products.Add(releaseProduct);
+        await releaseShop.SaveChangesAsync(ct);
+        var releaseAddress = UserAddress.Create(releaseCustomer.Id, "Release", "09000000008", "City", "State", "1234567890", "Fixture address", releaseCustomer.Id);
+        var releaseOffer = ProductOffers.Create(releaseProduct.Id, staff.Id, 250000m, 5, staff.Id);
+        releaseShop.Addresses.Add(releaseAddress);
+        releaseShop.ProductOffers.Add(releaseOffer);
+        await releaseShop.SaveChangesAsync(ct);
+        var releaseCart = Cart.Create(releaseCustomer.Id, [], releaseCustomer.Id);
+        releaseCart.AddItem(releaseProduct.Id, releaseOffer.Id, 1, releaseOffer.BasePrice, releaseCustomer.Id);
+        releaseShop.Carts.Add(releaseCart);
+        await releaseShop.SaveChangesAsync(ct);
+
+        var releaseGateway = new BoundGatewayFixture("release-" + suffix, 0, 250000m + shipping.Price)
+        { ReleaseApproved = true, CreateSucceeds = true };
+        var releaseProviders = new PaymentProviderResolver([releaseGateway]);
+        var releaseActor = new IsolatedPaymentSettingsContext();
+        releaseActor.SignIn(releaseCustomer.Id, "Customer");
+        var checkout = new OrderCommandHandler(new OrderRepository(releaseShop), new OrderItemRepository(releaseShop),
+            new CheckoutJobFixture(), releaseActor, new DiscountCodeRepository(releaseShop), new CartRepository(releaseShop),
+            new EfUnitOfWork(releaseShop), new UserRepository(releaseShop),
+            new Infrastructure.Repository.ShippingMethodRepository(releaseShop), new PaymentMethodRepository(releaseShop), releaseProviders);
+        var checkoutRequest = new CheckoutCartCommand { ShippingAddressId = releaseAddress.Id,
+            ShippingMethodId = shipping.Id, PaymentMethodId = methodId };
+        releaseShop.ChangeTracker.Clear();
+        Assert.False((await checkout.Handle(checkoutRequest, ct)).IsSuccess); // method disabled
+        Assert.True((await methodCommands.Handle(new ActivePaymentMethodCommand { Id = methodId, IsActive = true }, ct)).IsSuccess);
+        releaseShop.ChangeTracker.Clear();
+        releaseGateway.ReleaseApproved = false;
+        Assert.False((await checkout.Handle(checkoutRequest, ct)).IsSuccess); // release gate closed
+        releaseShop.ChangeTracker.Clear();
+        releaseGateway.ReleaseApproved = true;
+        var readyCheckout = await checkout.Handle(checkoutRequest, ct);
+        Assert.True(readyCheckout.IsSuccess);
+        var readyOrderId = Assert.IsType<int>(readyCheckout.Data.OrderId);
+        releaseGateway.ExpectedOrderId = readyOrderId;
+        Assert.Equal(250000m + shipping.Price, readyCheckout.Data.FinalAmount);
+        var releaseAnalytics = new BoundPaymentObserver();
+        RequestPaymentCommandHandler StartReady(AppDbContext context) => new(new OrderRepository(context),
+            new PaymentRepository(context), releaseActor, releaseProviders, releaseAnalytics, new UserRepository(context),
+            new EfUnitOfWork(context), new PaymentMethodRepository(context));
+        await using var startShop = NewContext();
+        var releaseStarted = await StartReady(startShop).Handle(new RequestPaymentCommand { OrderId = readyOrderId }, ct);
+        Assert.True(releaseStarted.IsSuccess);
+        Assert.Equal("Kartik", releaseStarted.Data.ProviderCode);
+        Assert.Equal(250000m + shipping.Price + 437m, releaseStarted.Data.ActualPayableAmount);
+        Assert.Equal(1, releaseGateway.Creates);
+        releaseGateway.ReleaseApproved = false;
+        Assert.True((await methodCommands.Handle(new ActivePaymentMethodCommand { Id = methodId, IsActive = false }, ct)).IsSuccess);
+        await using var resumeShop = NewContext();
+        Assert.True((await StartReady(resumeShop).Handle(new RequestPaymentCommand { OrderId = readyOrderId }, ct)).IsSuccess);
+        Assert.Equal(1, releaseGateway.Creates);
+        releaseGateway.Paid = true;
+        await using var verifyShop = NewContext();
+        var verified = await new VerifyPaymentCommandHandler(new OrderRepository(verifyShop), new PaymentRepository(verifyShop),
+            new CartRepository(verifyShop), releaseActor, releaseProviders, new EfUnitOfWork(verifyShop), releaseAnalytics,
+            new UserRepository(verifyShop)).Handle(new VerifyPaymentCommand { OrderId = readyOrderId,
+            ProviderCode = "Kartik", Authority = releaseGateway.Id, ExternalOrderId = releaseGateway.PrepareBinding(readyOrderId).ExternalOrderId,
+            Status = "paid" }, ct);
+        Assert.True(verified.Data.IsSuccess);
+        Assert.Equal(1, releaseGateway.Verifications);
+        Assert.Single(releaseAnalytics.Confirmed);
+        await using var finalShop = NewContext();
+        Assert.Single(await finalShop.Set<Payment>().AsNoTracking().Where(p => p.OrderId == readyOrderId).ToListAsync(ct));
+        Assert.Equal(OrderStatus.Paid, (await finalShop.Orders.AsNoTracking().SingleAsync(o => o.Id == readyOrderId, ct)).Status);
+        Assert.Equal(4, await finalShop.ProductOffers.AsNoTracking().Where(o => o.Id == releaseOffer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        Assert.True((await CustomerPayments(finalShop, releaseProviders).Handle(new ReadMyPaymentReceipt(releaseCustomer.Id, readyOrderId), ct)).Ok);
     }
 
     private sealed class IsolatedPaymentSettingsContext : IHttpContextAccessor
@@ -933,7 +1008,7 @@ public sealed class CommerceOwnershipTests
         };
     }
 
-    private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount, bool oldPayment = false) : IPaymentGateway, IBoundPaymentGateway
+    private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount, bool oldPayment = false) : IPaymentGateway, IBoundPaymentGateway, IPaymentStorefrontRelease
     {
         public string Code => "Kartik";
         public bool CanStart => true;
@@ -942,6 +1017,10 @@ public sealed class CommerceOwnershipTests
         public string? GetPaymentUrl(string providerPaymentId) => null;
         public bool ShouldVerifyCallback(string status) => false;
         public string ConfiguredFeePayer => "merchant";
+        public bool ReleaseApproved { get; set; }
+        public string Environment => "live";
+        public bool CreateSucceeds { get; init; }
+        public int ExpectedOrderId { get; set; } = orderId;
         public string Id { get; } = "bound-" + Guid.NewGuid().ToString("N");
         public string Url => "https://panel.kartik.club/p/" + Id;
         private readonly DateTimeOffset _created = new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero).AddMinutes(oldPayment ? -3000 : -1);
@@ -949,15 +1028,16 @@ public sealed class CommerceOwnershipTests
         public bool Paid, Expired;
         public PaymentProviderBinding PrepareBinding(int id) => new(merchant, "live", "luca-" + merchant + "-" + id);
         private BoundPaymentObservation Observation(bool verified = false) => new(
-            new(PrepareBinding(orderId), Id, amount, amount + 437m, 2500m, "merchant", 437m),
+            new(PrepareBinding(ExpectedOrderId), Id, amount, amount + 437m, 2500m, "merchant", 437m),
             Paid ? ProviderPaymentState.Confirmed : Expired ? ProviderPaymentState.Expired : ProviderPaymentState.Pending, Url,
             _created, _created.AddHours(48), Paid ? _created.AddSeconds(oldPayment ? 48 * 3600 + 1 : 1) : null,
             verified ? _created.AddSeconds(oldPayment ? 48 * 3600 + 2 : 2) : null, Paid ? (oldPayment ? "merchant" : "auto") : null);
         public Task<BoundPaymentObservation> CreatePaymentAsync(BoundPaymentRequest request, CancellationToken ct)
         {
             Interlocked.Increment(ref Creates);
-            Assert.Equal(PrepareBinding(orderId), request.Binding);
+            Assert.Equal(PrepareBinding(ExpectedOrderId), request.Binding);
             Assert.Equal(amount, request.OriginalAmount);
+            if (CreateSucceeds) return Task.FromResult(Observation());
             throw new PaymentProviderException("PROVIDER_TIMEOUT");
         }
         public Task<BoundPaymentObservation> GetBoundPaymentAsync(string id, CancellationToken ct)
@@ -967,7 +1047,7 @@ public sealed class CommerceOwnershipTests
         }
         public Task<IReadOnlyList<BoundPaymentObservation>> FindBoundByOrderAsync(string externalOrderId, CancellationToken ct)
         {
-            Assert.Equal(PrepareBinding(orderId).ExternalOrderId, externalOrderId);
+            Assert.Equal(PrepareBinding(ExpectedOrderId).ExternalOrderId, externalOrderId);
             Interlocked.Increment(ref Lookups);
             return Task.FromResult<IReadOnlyList<BoundPaymentObservation>>([Observation()]);
         }

@@ -110,7 +110,7 @@ namespace Application.Handler.CommandHandler
 
                 if (gateway is IBoundPaymentGateway bound)
                 {
-                    // Resolver keeps this branch gated until PAY-03C/release readiness.
+                    // Resolver requires a configured live provider and explicit deployment approval.
                     PaymentProviderBinding binding;
                     try { binding = bound.PrepareBinding(order.Id); }
                     catch (PaymentProviderException) { return PendingReview(); }
