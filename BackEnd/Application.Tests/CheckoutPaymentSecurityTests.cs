@@ -243,6 +243,60 @@ public sealed class CheckoutPaymentSecurityTests
         Assert.Null(payment.ActualPayableAmount);
     }
 
+    [Fact]
+    public void Bound_dispatch_claim_is_one_way_and_sandbox_cannot_claim_live_dispatch()
+    {
+        var p = Bound();
+        p.ClaimBoundDispatch(42);
+        Assert.Equal(Payment.DispatchClaimed, p.ReconciliationState);
+        Assert.Throws<DomainException>(() => p.ClaimBoundDispatch(42));
+        RecordEvidence(p);
+        Assert.Equal(Payment.AwaitingVerification, p.ReconciliationState);
+        Assert.Throws<DomainException>(() => p.ClaimBoundDispatch(42));
+        Assert.Throws<DomainException>(() => Bound("test").ClaimBoundDispatch(42));
+    }
+
+    [Theory]
+    [InlineData("live", "auto", false, true, true)]
+    [InlineData("live", "merchant", false, true, false)]
+    [InlineData("live", "unknown", false, true, false)]
+    [InlineData("live", "auto", true, true, false)]
+    [InlineData("live", "auto", false, false, false)]
+    [InlineData("test", "test", false, true, false)]
+    public void Settlement_requires_verified_automatic_live_evidence_within_expiry(
+        string mode, string source, bool late, bool verified, bool succeeds)
+    {
+        var p = Bound(mode);
+        RecordEvidence(p, environment: mode, payable: mode == "test" ? 250437m : 252937m,
+            fee: mode == "test" ? 0m : 2500m);
+        var paidAt = BoundCreated.AddHours(late ? 49 : 1);
+        p.RecordBoundConfirmation("provider-1", paidAt, verified ? paidAt.AddMinutes(1) : null, source, 42);
+        if (!succeeds)
+        {
+            Assert.Throws<DomainException>(() => p.SettleBoundPayment("provider-1", 42));
+            Assert.Equal(PaymentStatus.Unknown, p.Status);
+            return;
+        }
+        Assert.Throws<DomainException>(() => p.SettleBoundPayment("wrong-id", 42));
+        p.SettleBoundPayment("provider-1", 42);
+        Assert.Equal(PaymentStatus.Success, p.Status);
+        Assert.Equal(Payment.Settled, p.ReconciliationState);
+        Assert.Equal("provider-1", p.TransactionId);
+        Assert.Throws<DomainException>(() => p.SettleBoundPayment("provider-1", 42));
+    }
+
+    [Fact]
+    public void Conflicting_confirmation_cannot_overwrite_manual_evidence()
+    {
+        var p = Bound();
+        RecordEvidence(p);
+        var paid = BoundCreated.AddMinutes(5);
+        p.RecordBoundConfirmation("provider-1", paid, null, "merchant", 42);
+        Assert.Throws<DomainException>(() => p.RecordBoundConfirmation("provider-1", paid, paid.AddSeconds(1), "auto", 42));
+        Assert.Equal("merchant", p.ConfirmationSource);
+        Assert.Null(p.ProviderVerifiedAt);
+    }
+
     private sealed class NoNetworkHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>

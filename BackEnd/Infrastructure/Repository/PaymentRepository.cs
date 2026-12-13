@@ -38,8 +38,16 @@ namespace OnlineShop.Infrastructure.Repositories
 
         // Include deleted historical attempts: absence of evidence is not evidence
         // that it is safe to create a replacement payment.
-        public Task<List<Payment>> GetPaymentAttemptsAsync(int orderId) =>
-            _context.Set<Payment>().Where(p => p.OrderId == orderId).OrderBy(p => p.Id).ToListAsync();
+        public async Task<List<Payment>> GetPaymentAttemptsAsync(int orderId)
+        {
+            // A bound attempt may have been reconciled by another context while the
+            // first provider request was in flight. Refresh unchanged tracked evidence.
+            foreach (var entry in _context.ChangeTracker.Entries<Payment>()
+                .Where(e => e.Entity.OrderId == orderId && e.Entity.ProviderCode != null &&
+                    e.State == EntityState.Unchanged).ToArray())
+                await entry.ReloadAsync();
+            return await _context.Set<Payment>().Where(p => p.OrderId == orderId).OrderBy(p => p.Id).ToListAsync();
+        }
 
         // Scoped, untracked candidates only: callers must re-read after locking the order.
         // Deleted rows remain evidence; caller must not treat deletion as permission to redispatch.

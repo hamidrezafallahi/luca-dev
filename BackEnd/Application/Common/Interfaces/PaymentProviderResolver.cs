@@ -1,7 +1,7 @@
 namespace Application.Common.Interfaces;
 
-// Until PAY-03 stores immutable provider/account/environment on each attempt, only the
-// existing single-provider ledger may dispatch. Registering another adapter is not enablement.
+// Bound dispatch is implemented in PAY-03B but deliberately stays gated until
+// webhook, reservation lifecycle, admin configuration and release acceptance are complete.
 public sealed class PaymentProviderResolver
 {
     public const string LegacyProviderCode = "Zarinpal";

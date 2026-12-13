@@ -622,6 +622,152 @@ public sealed class CommerceOwnershipTests
         var duplicateId = await Assert.ThrowsAnyAsync<OnlineShop.Domain.Common.DomainException>(
             () => duplicateDb.SaveChangesAsync(ct));
         Assert.Contains("IX_Payment_ProviderPaymentId", duplicateId.TechnicalDetail ?? "");
+
+        // PAY-03B: a synthetic live provider, with no external HTTP or real funds.
+        // Public new dispatch stays gated; directly exercise the trusted claim path on
+        // a committed fixture and use the existing request/verify handlers for recovery.
+        await using var boundDb = NewContext();
+        var kartikMethod = PaymentMethod.Create("kartik-" + suffix, "Kartik", true, null, 0, staff.Id);
+        boundDb.PaymentMethod.Add(kartikMethod);
+        await boundDb.SaveChangesAsync(ct);
+        var recoveryOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, kartikMethod.Id, 250000m, 0m, null);
+        var persistedOffer = await boundDb.ProductOffers.SingleAsync(o => o.Id == offer.Id, ct);
+        recoveryOrder.AddItem(persistedOffer, 1, owner.Id);
+        boundDb.Orders.Add(recoveryOrder);
+        await boundDb.SaveChangesAsync(ct);
+        var synthetic = new BoundGatewayFixture("store-" + suffix, recoveryOrder.Id, recoveryOrder.FinalPrice);
+        var boundProviders = new PaymentProviderResolver([synthetic]);
+        var conversion = new BoundPaymentObserver();
+        RequestPaymentCommandHandler BoundStart(AppDbContext context, int actorId) => new(
+            new OrderRepository(context), new PaymentRepository(context), PaymentTestActor.Context(actorId, "Customer"),
+            boundProviders, conversion, new UserRepository(context), new EfUnitOfWork(context), new PaymentMethodRepository(context));
+        VerifyPaymentCommandHandler BoundVerify(AppDbContext context, int actorId) => new(
+            new OrderRepository(context), new PaymentRepository(context), new CartRepository(context),
+            PaymentTestActor.Context(actorId, "Customer"), boundProviders, new EfUnitOfWork(context), conversion, new UserRepository(context));
+        Assert.False((await BoundStart(boundDb, owner.Id).Handle(new RequestPaymentCommand { OrderId = recoveryOrder.Id }, ct)).IsSuccess);
+        Assert.Equal(0, synthetic.Creates);
+        Assert.False(await boundDb.Set<Payment>().AnyAsync(p => p.OrderId == recoveryOrder.Id, ct));
+
+        var binding = synthetic.PrepareBinding(recoveryOrder.Id);
+        var reservedLive = Payment.CreateBound(recoveryOrder.Id, recoveryOrder.FinalPrice, kartikMethod.Id,
+            owner.Id, synthetic.Code, binding.StoreId, binding.Environment, binding.ExternalOrderId, synthetic.ConfiguredFeePayer);
+        boundDb.Set<Payment>().Add(reservedLive);
+        await boundDb.SaveChangesAsync(ct);
+        var lifecycle = new BoundPaymentLifecycle(new OrderRepository(boundDb), new PaymentRepository(boundDb),
+            new EfUnitOfWork(boundDb), conversion);
+        Assert.False((await lifecycle.DispatchReservedAsync(reservedLive, synthetic, owner.Id, null, ct)).IsSuccess);
+        Assert.Equal(1, synthetic.Creates);
+        Assert.False((await lifecycle.DispatchReservedAsync(reservedLive, synthetic, owner.Id, null, ct)).IsSuccess);
+        Assert.Equal(1, synthetic.Creates);
+        boundDb.ChangeTracker.Clear();
+        var unresolved = await boundDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.OrderId == recoveryOrder.Id, ct);
+        Assert.Equal(Payment.NeedsReview, unresolved.ReconciliationState);
+        Assert.Null(unresolved.ProviderPaymentId);
+
+        await using var recoverDb = NewContext();
+        var recovered = await BoundStart(recoverDb, owner.Id).Handle(new RequestPaymentCommand { OrderId = recoveryOrder.Id }, ct);
+        Assert.True(recovered.IsSuccess);
+        Assert.Equal(synthetic.Url, recovered.Data.PaymentUrl);
+        Assert.Equal(1, synthetic.Creates);
+        Assert.Equal(1, synthetic.Lookups);
+        recoverDb.ChangeTracker.Clear();
+        Assert.True((await BoundStart(recoverDb, owner.Id).Handle(new RequestPaymentCommand { OrderId = recoveryOrder.Id }, ct)).IsSuccess);
+        Assert.Equal(1, synthetic.Creates);
+        Assert.Equal(1, conversion.Captured.Count);
+        Assert.False(await new OrderRepository(recoverDb).DeleteOrderByUserIdAsJobAsync(recoveryOrder.Id, owner.Id));
+
+        VerifyPaymentCommand BoundCallback(string authority, string status = "NOK") =>
+            new() { OrderId = recoveryOrder.Id, Authority = authority, ProviderCode = "Kartik", Status = status };
+        recoverDb.ChangeTracker.Clear();
+        Assert.True((await BoundVerify(recoverDb, other.Id).Handle(BoundCallback(synthetic.Id), ct)).IsForbidden);
+        Assert.True((await BoundVerify(recoverDb, owner.Id).Handle(BoundCallback("wrong-id"), ct)).IsForbidden);
+        Assert.Equal(0, synthetic.Verifications);
+        var pendingBound = await BoundVerify(recoverDb, owner.Id).Handle(BoundCallback(synthetic.Id, "paid"), ct);
+        Assert.False(pendingBound.Data.IsSuccess); // forged browser status is not evidence
+        Assert.Equal(0, synthetic.Verifications);
+
+        synthetic.Paid = true;
+        await using var settleDb = NewContext();
+        await using var replayDb = NewContext();
+        var concurrentVerified = await Task.WhenAll(
+            BoundVerify(settleDb, owner.Id).Handle(BoundCallback(synthetic.Id), ct),
+            BoundVerify(replayDb, owner.Id).Handle(BoundCallback(synthetic.Id), ct));
+        Assert.All(concurrentVerified, x => Assert.True(x.Data.IsSuccess));
+        Assert.All(concurrentVerified, x => Assert.Equal(synthetic.Id, x.Data.TransactionId));
+        Assert.Equal(1, synthetic.Verifications); // provider reports alreadyVerified on that one call
+        Assert.Equal(1, conversion.Confirmed.Count); // idempotent conversion keyed by payment ID
+        var settled = await replayDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.OrderId == recoveryOrder.Id, ct);
+        Assert.Equal(PaymentStatus.Success, settled.Status);
+        Assert.Equal(Payment.Settled, settled.ReconciliationState);
+        Assert.Equal(synthetic.Id, settled.TransactionId);
+        Assert.Equal("auto", settled.ConfirmationSource);
+        Assert.NotNull(settled.ProviderVerifiedAt);
+        Assert.Equal(recoveryOrder.FinalPrice, settled.Amount);
+        Assert.Equal(recoveryOrder.FinalPrice + 437m, settled.ActualPayableAmount);
+        Assert.Equal(OrderStatus.Paid, (await replayDb.Orders.AsNoTracking().SingleAsync(o => o.Id == recoveryOrder.Id, ct)).Status);
+        Assert.Equal(1, await replayDb.Set<Payment>().CountAsync(p => p.OrderId == recoveryOrder.Id, ct));
+    }
+
+    private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount) : IPaymentGateway, IBoundPaymentGateway
+    {
+        public string Code => "Kartik";
+        public bool CanStart => true;
+        public bool SupportsAmount(decimal value) => value > 0;
+        public string? CreateCallbackUrl(int id) => "https://shop.example.test/payment";
+        public string? GetPaymentUrl(string providerPaymentId) => null;
+        public bool ShouldVerifyCallback(string status) => false;
+        public string ConfiguredFeePayer => "merchant";
+        public string Id { get; } = "bound-" + Guid.NewGuid().ToString("N");
+        public string Url => "https://panel.kartik.club/p/" + Id;
+        private readonly DateTimeOffset _created = new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero).AddMinutes(-1);
+        public int Creates, Lookups, Verifications;
+        public bool Paid;
+        public PaymentProviderBinding PrepareBinding(int id) => new(merchant, "live", "luca-" + merchant + "-" + id);
+        private BoundPaymentObservation Observation(bool verified = false) => new(
+            new(PrepareBinding(orderId), Id, amount, amount + 437m, 2500m, "merchant", 437m),
+            Paid ? ProviderPaymentState.Confirmed : ProviderPaymentState.Pending, Url,
+            _created, _created.AddHours(48), Paid ? _created.AddSeconds(1) : null,
+            verified ? _created.AddSeconds(2) : null, Paid ? "auto" : null);
+        public Task<BoundPaymentObservation> CreatePaymentAsync(BoundPaymentRequest request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Creates);
+            Assert.Equal(PrepareBinding(orderId), request.Binding);
+            Assert.Equal(amount, request.OriginalAmount);
+            throw new PaymentProviderException("PROVIDER_TIMEOUT");
+        }
+        public Task<BoundPaymentObservation> GetBoundPaymentAsync(string id, CancellationToken ct)
+        {
+            Assert.Equal(Id, id);
+            return Task.FromResult(Observation());
+        }
+        public Task<IReadOnlyList<BoundPaymentObservation>> FindBoundByOrderAsync(string externalOrderId, CancellationToken ct)
+        {
+            Assert.Equal(PrepareBinding(orderId).ExternalOrderId, externalOrderId);
+            Interlocked.Increment(ref Lookups);
+            return Task.FromResult<IReadOnlyList<BoundPaymentObservation>>([Observation()]);
+        }
+        public Task<BoundPaymentVerification> VerifyBoundPaymentAsync(BoundPaymentEvidence expected, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Verifications);
+            Assert.True(Paid);
+            Assert.Equal(Observation().Evidence, expected);
+            return Task.FromResult(new BoundPaymentVerification(Observation(true), true, true, false));
+        }
+        public Task<PaymentRequestResult> RequestPaymentAsync(decimal value, string callbackUrl, string description) =>
+            throw new InvalidOperationException("Legacy create must not be used.");
+        public Task<PaymentVerifyResult> VerifyPaymentAsync(string authority, decimal value) =>
+            throw new InvalidOperationException("Legacy verify must not be used.");
+    }
+
+    private sealed class BoundPaymentObserver : IAnalyticsConversions
+    {
+        public System.Collections.Concurrent.ConcurrentDictionary<int, byte> Captured { get; } = new();
+        public System.Collections.Concurrent.ConcurrentDictionary<int, byte> Confirmed { get; } = new();
+        public Task CapturePaymentAsync(int id, string? visit, CancellationToken ct)
+        { Captured.TryAdd(id, 0); return Task.CompletedTask; }
+        public Task ConfirmPaymentAsync(int id, CancellationToken ct)
+        { Confirmed.TryAdd(id, 0); return Task.CompletedTask; }
+        public Task RecordLeadAsync(int id, string? visit, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class PaymentGatewayFixture(string authority, string reference) : IPaymentGateway

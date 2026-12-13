@@ -52,8 +52,20 @@ public sealed class AnalyticsConversions(
             if (visit is null)
                 return;
 
-            db.Add(new AnalyticsConversion(kind, businessId, visit, now));
-            await db.SaveChangesAsync(token);
+            // The existing composite PK is the final concurrency guard. Replays
+            // should not normally attempt a duplicate insert or replace attribution.
+            if (!await db.Set<AnalyticsConversion>().AnyAsync(c => c.Kind == kind && c.BusinessId == businessId, token))
+            {
+                db.Add(new AnalyticsConversion(kind, businessId, visit, now));
+                await db.SaveChangesAsync(token);
+            }
+            // Repair the capture/settlement race for bound live payments. A delayed
+            // capture may arrive after confirmation; never confirm a test payment.
+            if (kind == "purchase" && await db.Set<Payment>().AnyAsync(p => p.Id == businessId &&
+                p.ProviderCode != null && p.ProviderEnvironment == "live" &&
+                p.Status == global::Domain.Enums.Domain.Enums.PaymentStatus.Success && !p.IsDeleted, token))
+                await db.Set<AnalyticsConversion>().Where(c => c.Kind == kind && c.BusinessId == businessId &&
+                    c.ConfirmedAtUtc == null).ExecuteUpdateAsync(s => s.SetProperty(c => c.ConfirmedAtUtc, now), token);
         }, cancellationToken);
     }
 

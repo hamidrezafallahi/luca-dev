@@ -118,10 +118,15 @@ namespace OnlineShop.Infrastructure.Repositories
                 .FirstOrDefaultAsync(o => o.Id == orderId && !o.IsDeleted);
         }
 
-        public Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default)
+        public async Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default)
         {
-            return _context.Database.ExecuteSqlInterpolatedAsync(
+            await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Orders\" WHERE \"Id\" = {orderId} FOR UPDATE", cancellationToken);
+            // The context may span reservation and post-dispatch transactions. Do not
+            // let tracked snapshots hide a concurrent settlement under this row lock.
+            var tracked = _context.ChangeTracker.Entries<Order>()
+                .SingleOrDefault(e => e.Entity.Id == orderId && e.State == EntityState.Unchanged);
+            if (tracked != null) await tracked.ReloadAsync(cancellationToken);
         }
 
 
