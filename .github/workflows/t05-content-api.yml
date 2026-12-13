@@ -36,6 +36,9 @@ on:
       - 'BackEnd/Application/Common/Interfaces/PaymentProviderResolver.cs'
       - 'BackEnd/Application/Handler/CommandHandler/BoundPaymentLifecycle.cs'
       - 'BackEnd/Infrastructure/Analytics/AnalyticsConversions.cs'
+      - 'BackEnd/Infrastructure/Jobs/PaymentReconciliationJob.cs'
+      - 'BackEnd/Domain/Entities/PaymentWebhookEvent.cs'
+      - 'BackEnd/Api/Controllers/PaymentWebhooksController.cs'
       - 'BackEnd/Application/Common/PaymentGatewayIdentity.cs'
       - 'BackEnd/Domain/Entities/Payment .cs'
       - 'BackEnd/Domain/Enums/PaymentStatus.cs'
@@ -199,6 +202,23 @@ jobs:
           assert actual == expected, actual ^ expected
           assert all(s.startswith('INSERT INTO "__EFMigrationsHistory"') for s in statements if s.startswith('INSERT '))
           PY
+      - name: Review webhook inbox migration scope
+        run: |
+          dotnet ef migrations script 20261213110000_AddBoundPaymentEvidence 20261213120000_AddPaymentWebhookInbox --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output luc-pay-webhook-inbox.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('luc-pay-webhook-inbox.sql').read_text()
+          statements = [' '.join(s.split()) for s in sql.split(';') if s.strip()]
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP ', 'TRUNCATE '))}
+          expected = {
+              'ALTER TABLE "Payment" ADD "LastReconciledAt" timestamp with time zone',
+              'CREATE TABLE "PaymentWebhookEvents" ("ProviderCode" character varying(50) NOT NULL, "MerchantIdentity" character varying(200) NOT NULL, "Environment" character varying(16) NOT NULL, "EventId" character varying(200) NOT NULL, "EventType" character varying(32) NOT NULL, "ProviderPaymentId" character varying(200), "ExternalOrderId" character varying(100), "ReceivedAt" timestamp with time zone NOT NULL, "NextAttemptAt" timestamp with time zone NOT NULL, "ProcessedAt" timestamp with time zone, CONSTRAINT "PK_PaymentWebhookEvents" PRIMARY KEY ("ProviderCode", "MerchantIdentity", "Environment", "EventId"))',
+              'CREATE INDEX "IX_PaymentWebhookEvents_ProcessedAt_NextAttemptAt" ON "PaymentWebhookEvents" ("ProcessedAt", "NextAttemptAt")',
+          }
+          actual = {s.replace('( "', '("').replace(' )', ')') for s in actual}
+          assert actual == expected, actual ^ expected
+          assert all(s.startswith('INSERT INTO "__EFMigrationsHistory"') for s in statements if s.startswith('INSERT '))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
@@ -209,6 +229,8 @@ jobs:
             t05-article-lifecycle.sql
             t05-article-assets.sql
             luc-pay-bound-evidence.sql
+            luc-pay-webhook-inbox.sql
+            BackEnd/Infrastructure/Migrations/*_AddPaymentWebhookInbox*.cs
             BackEnd/Infrastructure/Migrations/*_AddBoundPaymentEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleAssetEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleLifecycleEvidence*.cs

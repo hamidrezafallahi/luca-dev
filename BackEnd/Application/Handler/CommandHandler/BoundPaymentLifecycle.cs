@@ -23,8 +23,8 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
         new(Binding(p), p.ProviderPaymentId!, p.Amount, p.ActualPayableAmount!.Value,
             p.ProviderFee!.Value, p.RequestedFeePayer!, p.UniqueAmountAdjustment!.Value);
 
-    private static bool Matches(Payment p, Order o, int actor) =>
-        !o.IsDeleted && o.IsActive && o.UserId == actor && !p.IsDeleted && p.IsActive &&
+    private static bool Matches(Payment p, Order o, int? actor) =>
+        !o.IsDeleted && o.IsActive && (actor == null || o.UserId == actor) && !p.IsDeleted && p.IsActive &&
         p.ProviderCode != null && p.OrderId == o.Id && p.PaymentMethodId == o.PaymentMethodId &&
         p.Amount == o.FinalPrice && p.Amount > 0;
 
@@ -182,6 +182,98 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
             (p.ProviderPaymentId != null && p.ProviderPaymentId != authority))
             return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
 
+        return await VerifyLockedAsync(order, p, authority, gateway, actor, tx, ct);
+    }
+
+    // Trusted in-process job only. No user impersonation or HTTP request fields.
+    // The candidate comes from the persisted ledger and is rechecked under lock.
+    public async Task<bool> ReconcileTrustedAsync(Payment candidate, IBoundPaymentGateway gateway,
+        string? eventPaymentId, CancellationToken ct, bool paidNotice = false)
+    {
+        const int systemActor = 0;
+        await using var tx = await unitOfWork.BeginTransactionAsync(ct);
+        await orders.LockForUpdateAsync(candidate.OrderId, ct);
+        var order = await orders.GetOrderWithItemsAsync(candidate.OrderId);
+        var attempts = await payments.GetPaymentAttemptsAsync(candidate.OrderId);
+        var p = attempts.Count == 1 ? attempts[0] : null;
+        if (order == null || p == null || p.Id != candidate.Id || !Matches(p, order, null) ||
+            Binding(p) != Binding(candidate) || p.ProviderCode != candidate.ProviderCode ||
+            (eventPaymentId != null && p.ProviderPaymentId != null && p.ProviderPaymentId != eventPaymentId))
+            return false;
+        if (p.ProviderEnvironment != "live") return true; // test events never mutate real commerce
+        if (p.Status == PaymentStatus.Success)
+        {
+            if (p.ReconciliationState != Payment.Settled ||
+                order.Status is not (OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)) return false;
+            await tx.CommitAsync(CancellationToken.None);
+            await analytics.ConfirmPaymentAsync(p.Id, CancellationToken.None);
+            return true;
+        }
+
+        // Expiry/release and late deposit handling are restricted to the trusted job.
+        BoundPaymentObservation current;
+        try
+        {
+            current = await InquireAsync(p, gateway, ct);
+            if (eventPaymentId != null && current.Evidence.ProviderPaymentId != eventPaymentId) return false;
+            Record(p, current, systemActor);
+        }
+        catch (Exception ex) when (ProviderFailure(ex))
+        {
+            if (p.Status == PaymentStatus.Unknown)
+            {
+                p.RequireBoundReview(systemActor);
+                await CommitAsync(tx);
+            }
+            return false;
+        }
+        // A signed paid notice is not settlement proof, but conflicting terminal
+        // inquiry must not release stock while the paid notice remains unresolved.
+        if (paidNotice && current.State != ProviderPaymentState.Confirmed)
+        {
+            if (p.Status == PaymentStatus.Unknown) p.RequireBoundReview(systemActor);
+            await CommitAsync(tx);
+            return false;
+        }
+        if (order.Status == OrderStatus.Cancelled && p.Status == PaymentStatus.Cancelled &&
+            p.ReconciliationState is (Payment.ReservationReleased or Payment.LatePaymentReview))
+        {
+            if (current.State == ProviderPaymentState.Confirmed)
+            {
+                if (current.PaidAt == null) return false;
+                p.RecordLateBoundConfirmation(current.Evidence.ProviderPaymentId, current.PaidAt.Value,
+                    current.VerifiedAt, current.ConfirmationSource, systemActor);
+                await CommitAsync(tx);
+            }
+            // Never reopen a released order or automatically fulfill/refund a late transfer.
+            return true;
+        }
+        if (order.Status != OrderStatus.Pending || p.Status != PaymentStatus.Unknown) return false;
+        if ((current.State is ProviderPaymentState.Expired or ProviderPaymentState.Cancelled) &&
+            current.PaidAt == null && current.VerifiedAt == null && current.ConfirmationSource == null &&
+            p.ProviderPaidAt == null && p.ProviderVerifiedAt == null &&
+            p.ProviderExpiresAt <= DateTimeOffset.UtcNow && orders is IBoundReservationRelease release &&
+            (order.DiscountCodeId == null || order.CouponReservationHeld == true) &&
+            order.Items.Any(item => !item.IsDeleted))
+        {
+            p.ReleaseBoundReservation(current.Evidence.ProviderPaymentId, DateTimeOffset.UtcNow, systemActor);
+            await release.ReleaseBoundReservationAsync(order, p, systemActor, ct);
+            await CommitAsync(tx);
+            return true;
+        }
+        // Reuse the same verification/settlement code as the customer callback.
+        var result = await VerifyLockedAsync(order, p, current.Evidence.ProviderPaymentId, gateway,
+            systemActor, tx, ct, current);
+        return result.Data?.IsSuccess == true ||
+            (current.State == ProviderPaymentState.Confirmed && p.ProviderPaidAt != null &&
+                p.ReconciliationState == Payment.NeedsReview) ||
+            current.State is ProviderPaymentState.Expired or ProviderPaymentState.Cancelled;
+    }
+
+    private async Task<ServiceResult<PaymentVerifyResponseDto>> VerifyLockedAsync(Order order, Payment p,
+        string authority, IBoundPaymentGateway gateway, int actor,
+        IAppTransaction tx, CancellationToken ct, BoundPaymentObservation? observed = null)
+    {
         if (order.Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)
         {
             if (p.Status != PaymentStatus.Success || p.ReconciliationState != Payment.Settled ||
@@ -199,7 +291,7 @@ public sealed class BoundPaymentLifecycle(IOrderRepository orders, IPaymentRepos
         bool canSettle = false;
         try
         {
-            var current = await InquireAsync(p, gateway, ct);
+            var current = observed ?? await InquireAsync(p, gateway, ct);
             if (current.Evidence.ProviderPaymentId != authority)
                 return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
             Record(p, current, actor);

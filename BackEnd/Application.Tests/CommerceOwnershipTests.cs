@@ -706,9 +706,100 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(recoveryOrder.FinalPrice + 437m, settled.ActualPayableAmount);
         Assert.Equal(OrderStatus.Paid, (await replayDb.Orders.AsNoTracking().SingleAsync(o => o.Id == recoveryOrder.Id, ct)).Status);
         Assert.Equal(1, await replayDb.Set<Payment>().CountAsync(p => p.OrderId == recoveryOrder.Id, ct));
+
+        // PAY-03C: durable scoped inbox with concurrent duplicate delivery.
+        var eventId = "evt_" + suffix;
+        var paidNotice = new ProviderPaymentNotice(eventId, synthetic.Id, "payment.paid", false,
+            binding.StoreId, binding.ExternalOrderId);
+        await using var inboxDb1 = NewContext();
+        await using var inboxDb2 = NewContext();
+        var inbox1 = new Infrastructure.Services.payment.PaymentWebhookInbox(inboxDb1);
+        var inbox2 = new Infrastructure.Services.payment.PaymentWebhookInbox(inboxDb2);
+        Assert.All(await Task.WhenAll(inbox1.AcceptAsync("Kartik", paidNotice, ct),
+            inbox2.AcceptAsync("Kartik", paidNotice, ct)), result => Assert.True(result));
+        Assert.False(await inbox2.AcceptAsync("Kartik", paidNotice with { ProviderPaymentId = "different-id" }, ct));
+        Assert.True(await inbox1.AcceptAsync("Kartik", paidNotice with { IsTest = true }, ct));
+        var inboxRows = await inboxDb1.Set<PaymentWebhookEvent>().AsNoTracking()
+            .Where(e => e.EventId == eventId && e.MerchantIdentity == binding.StoreId).ToListAsync(ct);
+        Assert.Equal(2, inboxRows.Count);
+        Assert.Null(Assert.Single(inboxRows.Where(e => e.Environment == "live")).ProcessedAt);
+        Assert.NotNull(Assert.Single(inboxRows.Where(e => e.Environment == "test")).ProcessedAt);
+        // A stale event cannot undo the already settled order.
+        var staleLifecycle = new BoundPaymentLifecycle(new OrderRepository(replayDb), new PaymentRepository(replayDb),
+            new EfUnitOfWork(replayDb), conversion);
+        Assert.True(await staleLifecycle.ReconcileTrustedAsync(settled, synthetic, synthetic.Id, ct));
+        Assert.Equal(1, synthetic.Verifications);
+
+        // Reserve actual stock and coupon; terminal expiry releases both atomically once.
+        await using var expiryDb = NewContext();
+        var expiryOffer = await expiryDb.ProductOffers.SingleAsync(o => o.Id == offer.Id, ct);
+        var expiryCoupon = DiscountCode.Create("EXPIRY-" + suffix, 10m, true,
+            DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddHours(1), owner.Id, 1, staff.Id);
+        expiryDb.DiscountCode.Add(expiryCoupon);
+        await expiryDb.SaveChangesAsync(ct);
+        var stockBefore = expiryOffer.Inventory;
+        var usesBefore = expiryCoupon.UsedCount;
+        var originalCouponUses = await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == coupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct);
+        var expiryOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, kartikMethod.Id,
+            250000m, 0m, expiryCoupon.Id);
+        expiryOrder.AddItem(expiryOffer, 1, owner.Id);
+        expiryOffer.DecreaseInventory(1, owner.Id);
+        expiryCoupon.Use(owner.Id);
+        expiryOrder.RecordCouponReservation(owner.Id);
+        expiryDb.Orders.Add(expiryOrder);
+        await expiryDb.SaveChangesAsync(ct);
+        Assert.Equal(usesBefore + 1, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == expiryCoupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct));
+        var expiredGateway = new BoundGatewayFixture("store-" + suffix, expiryOrder.Id, expiryOrder.FinalPrice, true);
+        var expiryBinding = expiredGateway.PrepareBinding(expiryOrder.Id);
+        var expiryPayment = Payment.CreateBound(expiryOrder.Id, expiryOrder.FinalPrice, kartikMethod.Id, owner.Id,
+            expiredGateway.Code, expiryBinding.StoreId, expiryBinding.Environment, expiryBinding.ExternalOrderId,
+            expiredGateway.ConfiguredFeePayer);
+        expiryPayment.ClaimBoundDispatch(owner.Id);
+        expiryDb.Set<Payment>().Add(expiryPayment);
+        await expiryDb.SaveChangesAsync(ct);
+        expiryDb.ChangeTracker.Clear();
+        var expiryLifecycle = new BoundPaymentLifecycle(new OrderRepository(expiryDb), new PaymentRepository(expiryDb),
+            new EfUnitOfWork(expiryDb), conversion);
+        // Pending despite elapsed clock: never release on time alone.
+        Assert.False(await expiryLifecycle.ReconcileTrustedAsync(expiryPayment, expiredGateway, expiredGateway.Id, ct));
+        Assert.Equal(stockBefore - 1, await expiryDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        expiredGateway.Expired = true;
+        Assert.False(await expiryLifecycle.ReconcileTrustedAsync(expiryPayment, expiredGateway, expiredGateway.Id, ct, paidNotice: true));
+        Assert.Equal(stockBefore - 1, await expiryDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        await using var releaseDb1 = NewContext();
+        await using var releaseDb2 = NewContext();
+        BoundPaymentLifecycle Release(AppDbContext context) => new(new OrderRepository(context),
+            new PaymentRepository(context), new EfUnitOfWork(context), conversion);
+        Assert.All(await Task.WhenAll(
+            Release(releaseDb1).ReconcileTrustedAsync(expiryPayment, expiredGateway, expiredGateway.Id, ct),
+            Release(releaseDb2).ReconcileTrustedAsync(expiryPayment, expiredGateway, expiredGateway.Id, ct)),
+            result => Assert.True(result));
+        Assert.Equal(stockBefore, await expiryDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        Assert.Equal(usesBefore, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == expiryCoupon.Id).Select(d => d.UsedCount).SingleAsync(ct));
+        Assert.Equal(originalCouponUses, await expiryDb.DiscountCode.AsNoTracking().Where(d => d.Id == coupon.Id)
+            .Select(d => d.UsedCount).SingleAsync(ct));
+        var released = await expiryDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.Id == expiryPayment.Id, ct);
+        Assert.Equal(Payment.ReservationReleased, released.ReconciliationState);
+        var cancelled = await expiryDb.Orders.AsNoTracking().SingleAsync(o => o.Id == expiryOrder.Id, ct);
+        Assert.Equal(OrderStatus.Cancelled, cancelled.Status);
+        Assert.False(cancelled.CouponReservationHeld);
+
+        expiredGateway.Paid = true;
+        await using var lateDb = NewContext();
+        Assert.True(await Release(lateDb).ReconcileTrustedAsync(released, expiredGateway, expiredGateway.Id, ct));
+        var late = await lateDb.Set<Payment>().AsNoTracking().SingleAsync(p => p.Id == expiryPayment.Id, ct);
+        Assert.Equal(Payment.LatePaymentReview, late.ReconciliationState);
+        Assert.Equal(PaymentStatus.Cancelled, late.Status);
+        Assert.NotNull(late.ProviderPaidAt);
+        Assert.Equal(0, expiredGateway.Verifications);
+        Assert.Equal(OrderStatus.Cancelled, (await lateDb.Orders.AsNoTracking().SingleAsync(o => o.Id == expiryOrder.Id, ct)).Status);
+        Assert.Equal(stockBefore, await lateDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
+        Assert.Equal(1, conversion.Confirmed.Count);
     }
 
-    private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount) : IPaymentGateway, IBoundPaymentGateway
+    private sealed class BoundGatewayFixture(string merchant, int orderId, decimal amount, bool oldPayment = false) : IPaymentGateway, IBoundPaymentGateway
     {
         public string Code => "Kartik";
         public bool CanStart => true;
@@ -719,15 +810,15 @@ public sealed class CommerceOwnershipTests
         public string ConfiguredFeePayer => "merchant";
         public string Id { get; } = "bound-" + Guid.NewGuid().ToString("N");
         public string Url => "https://panel.kartik.club/p/" + Id;
-        private readonly DateTimeOffset _created = new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero).AddMinutes(-1);
+        private readonly DateTimeOffset _created = new DateTimeOffset(DateTimeOffset.UtcNow.Ticks / 10 * 10, TimeSpan.Zero).AddMinutes(oldPayment ? -3000 : -1);
         public int Creates, Lookups, Verifications;
-        public bool Paid;
+        public bool Paid, Expired;
         public PaymentProviderBinding PrepareBinding(int id) => new(merchant, "live", "luca-" + merchant + "-" + id);
         private BoundPaymentObservation Observation(bool verified = false) => new(
             new(PrepareBinding(orderId), Id, amount, amount + 437m, 2500m, "merchant", 437m),
-            Paid ? ProviderPaymentState.Confirmed : ProviderPaymentState.Pending, Url,
-            _created, _created.AddHours(48), Paid ? _created.AddSeconds(1) : null,
-            verified ? _created.AddSeconds(2) : null, Paid ? "auto" : null);
+            Paid ? ProviderPaymentState.Confirmed : Expired ? ProviderPaymentState.Expired : ProviderPaymentState.Pending, Url,
+            _created, _created.AddHours(48), Paid ? _created.AddSeconds(oldPayment ? 48 * 3600 + 1 : 1) : null,
+            verified ? _created.AddSeconds(oldPayment ? 48 * 3600 + 2 : 2) : null, Paid ? (oldPayment ? "merchant" : "auto") : null);
         public Task<BoundPaymentObservation> CreatePaymentAsync(BoundPaymentRequest request, CancellationToken ct)
         {
             Interlocked.Increment(ref Creates);

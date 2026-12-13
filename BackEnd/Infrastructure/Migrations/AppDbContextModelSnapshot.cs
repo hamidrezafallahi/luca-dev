@@ -3514,6 +3514,9 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("ReconciliationState")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("LastReconciledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("GatewayAuthority")
@@ -3540,6 +3543,57 @@ namespace Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_Payment_ProviderEvidence", "(\"ProviderPaymentId\" IS NULL AND \"ProviderPaymentUrl\" IS NULL AND \"ActualPayableAmount\" IS NULL AND \"ProviderFee\" IS NULL AND \"UniqueAmountAdjustment\" IS NULL AND \"ProviderCreatedAt\" IS NULL AND \"ProviderExpiresAt\" IS NULL) OR (\"ProviderPaymentId\" IS NOT NULL AND \"ProviderPaymentUrl\" IS NOT NULL AND \"ActualPayableAmount\" IS NOT NULL AND \"ProviderFee\" IS NOT NULL AND \"UniqueAmountAdjustment\" IS NOT NULL AND \"ProviderCreatedAt\" IS NOT NULL AND \"ProviderExpiresAt\" IS NOT NULL AND \"ProviderCode\" IS NOT NULL AND \"ActualPayableAmount\" > 0 AND \"ProviderFee\" >= 0 AND \"UniqueAmountAdjustment\" >= 0 AND \"ActualPayableAmount\" = \"Amount\" + \"UniqueAmountAdjustment\" + CASE WHEN \"RequestedFeePayer\" = 'customer' THEN \"ProviderFee\" ELSE 0 END AND (\"ProviderEnvironment\" <> 'test' OR \"ProviderFee\" = 0) AND \"ProviderExpiresAt\" > \"ProviderCreatedAt\")");
                         });
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.PaymentWebhookEvent", b =>
+                {
+                    b.Property<string>("ProviderCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("MerchantIdentity")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Environment")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ProviderPaymentId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ExternalOrderId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ProviderCode", "MerchantIdentity", "Environment", "EventId");
+
+                    b.HasIndex("ProcessedAt", "NextAttemptAt");
+
+                    b.ToTable("PaymentWebhookEvents");
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.PaymentMethod", b =>

@@ -49,6 +49,7 @@ namespace OnlineShop.Infrastructure.Persistence.Configurations
             builder.Property(p => p.ProviderVerifiedAt).HasColumnType("timestamp with time zone");
             builder.Property(p => p.ConfirmationSource).HasMaxLength(32).HasColumnType("character varying(32)");
             builder.Property(p => p.ReconciliationState).HasColumnType("integer");
+            builder.Property(p => p.LastReconciledAt).HasColumnType("timestamp with time zone");
             builder.HasIndex(p => new { p.ProviderCode, p.MerchantIdentity, p.ProviderEnvironment, p.ExternalOrderId }).IsUnique().HasDatabaseName("IX_Payment_ProviderExternalOrder");
             builder.HasIndex(p => new { p.ProviderCode, p.MerchantIdentity, p.ProviderEnvironment, p.ProviderPaymentId }).IsUnique().HasDatabaseName("IX_Payment_ProviderPaymentId");
             builder.ToTable("Payment", t =>

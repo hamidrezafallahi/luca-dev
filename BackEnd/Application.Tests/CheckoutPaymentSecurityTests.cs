@@ -297,6 +297,35 @@ public sealed class CheckoutPaymentSecurityTests
         Assert.Null(p.ProviderVerifiedAt);
     }
 
+    [Fact]
+    public void Reservation_release_requires_expiry_and_never_reopens_after_late_deposit()
+    {
+        var p = Bound();
+        RecordEvidence(p);
+        Assert.Throws<DomainException>(() => p.ReleaseBoundReservation("provider-1", BoundCreated.AddHours(47), 0));
+        Assert.Throws<DomainException>(() => p.ReleaseBoundReservation("other-id", BoundCreated.AddHours(49), 0));
+        p.ReleaseBoundReservation("provider-1", BoundCreated.AddHours(49), 0);
+        Assert.Equal(PaymentStatus.Cancelled, p.Status);
+        Assert.Equal(Payment.ReservationReleased, p.ReconciliationState);
+        Assert.Throws<DomainException>(() => p.ReleaseBoundReservation("provider-1", BoundCreated.AddHours(49), 0));
+        p.RecordLateBoundConfirmation("provider-1", BoundCreated.AddHours(50), null, "merchant", 0);
+        Assert.Equal(Payment.LatePaymentReview, p.ReconciliationState);
+        Assert.Equal(PaymentStatus.Cancelled, p.Status);
+        Assert.Throws<DomainException>(() => p.SettleBoundPayment("provider-1", 0));
+    }
+
+    [Fact]
+    public void Reservation_with_confirmation_evidence_or_sandbox_is_not_released()
+    {
+        var p = Bound();
+        RecordEvidence(p);
+        p.RecordBoundConfirmation("provider-1", BoundCreated.AddHours(1), null, "merchant", 0);
+        Assert.Throws<DomainException>(() => p.ReleaseBoundReservation("provider-1", BoundCreated.AddHours(49), 0));
+        var sandbox = Bound("test");
+        RecordEvidence(sandbox, environment: "test", payable: 250437m, fee: 0m);
+        Assert.Throws<DomainException>(() => sandbox.ReleaseBoundReservation("provider-1", BoundCreated.AddHours(49), 0));
+    }
+
     private sealed class NoNetworkHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>

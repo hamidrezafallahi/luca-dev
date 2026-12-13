@@ -45,6 +45,9 @@ namespace OnlineShop.Domain.Entities
         public const int NeedsReview = 3;
         public const int Settled = 4;
         public const int DispatchClaimed = 5;
+        public const int ReservationReleased = 6;
+        public const int LatePaymentReview = 7;
+        public DateTimeOffset? LastReconciledAt { get; private set; }
 
         public static Payment CreateBound(int orderId, decimal originalAmount, int paymentMethodId,
             int actorId, string provider, string merchant, string environment, string externalOrderId, string feePayer)
@@ -170,6 +173,43 @@ namespace OnlineShop.Domain.Entities
             PaymentDate = ProviderPaidAt.Value.UtcDateTime;
             Status = PaymentStatus.Success;
             ReconciliationState = Settled;
+            MarkUpdated(actorId);
+        }
+
+        // The application calls this only for an exact, freshly authenticated
+        // terminal unpaid observation after the provider's recorded expiry.
+        public void ReleaseBoundReservation(string providerPaymentId, DateTimeOffset now, int actorId)
+        {
+            if (ProviderCode == null || ProviderEnvironment != "live" || Status != PaymentStatus.Unknown ||
+                ProviderPaymentId != providerPaymentId || ProviderExpiresAt == null || now < ProviderExpiresAt ||
+                ProviderPaidAt != null || ProviderVerifiedAt != null || ConfirmationSource != null)
+                throw new DomainException("Payment reservation cannot be released.");
+            Status = PaymentStatus.Cancelled;
+            ReconciliationState = ReservationReleased;
+            MarkUpdated(actorId);
+        }
+
+        public void RecordLateBoundConfirmation(string providerPaymentId, DateTimeOffset paidAt,
+            DateTimeOffset? verifiedAt, string? source, int actorId)
+        {
+            if (ProviderCode == null || ProviderPaymentId != providerPaymentId || Status != PaymentStatus.Cancelled ||
+                ReconciliationState is not (ReservationReleased or LatePaymentReview) ||
+                ProviderCreatedAt == null || paidAt < ProviderCreatedAt || paidAt.Offset != TimeSpan.Zero ||
+                paidAt.Ticks % 10 != 0 ||
+                (verifiedAt != null && (verifiedAt < paidAt || verifiedAt.Value.Offset != TimeSpan.Zero ||
+                    verifiedAt.Value.Ticks % 10 != 0)))
+                throw new DomainException("Invalid late payment evidence.");
+            var normalized = source is "auto" or "merchant" or "test" ? source : "unknown";
+            if ((ProviderPaidAt != null && ProviderPaidAt != paidAt) ||
+                (ProviderVerifiedAt != null && verifiedAt != null && ProviderVerifiedAt != verifiedAt) ||
+                (ConfirmationSource != null && ConfirmationSource != normalized))
+                throw new DomainException("Conflicting late payment evidence.");
+            if (ReconciliationState == LatePaymentReview && ProviderPaidAt == paidAt &&
+                (verifiedAt == null || ProviderVerifiedAt == verifiedAt) && ConfirmationSource == normalized) return;
+            ProviderPaidAt = paidAt;
+            ProviderVerifiedAt ??= verifiedAt;
+            ConfirmationSource = normalized;
+            ReconciliationState = LatePaymentReview;
             MarkUpdated(actorId);
         }
 

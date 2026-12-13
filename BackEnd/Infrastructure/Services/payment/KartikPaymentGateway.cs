@@ -377,7 +377,7 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
             var type = Text(evt, "type");
             _ = Date(evt, "createdAt");
             var data = Field(evt, "data");
-            if (type == "ping") return data.ValueKind == JsonValueKind.Object ? new(eventId, null, type, IsTest) : null;
+            if (type == "ping") return data.ValueKind == JsonValueKind.Object ? new(eventId, null, type, IsTest, _store) : null;
             var payment = Parse(Field(data, "payment"));
             var expectedState = type switch
             {
@@ -385,7 +385,7 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
                 "payment.canceled" => ProviderPaymentState.Cancelled, _ => ProviderPaymentState.Unknown
             };
             return expectedState != ProviderPaymentState.Unknown && payment.State == expectedState
-                ? new(eventId, payment.Evidence.ProviderPaymentId, type, IsTest) : null;
+                ? new(eventId, payment.Evidence.ProviderPaymentId, type, IsTest, _store, payment.Evidence.Binding.ExternalOrderId) : null;
         }
         catch (JsonException) { return null; }
         catch (PaymentProviderException) { return null; }
