@@ -823,7 +823,9 @@ public sealed class CommerceOwnershipTests
             Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
         }, ct);
         Assert.True(newMethod.IsSuccess);
-        var methodId = newMethod.Data.Id;
+        Assert.NotNull(newMethod.Data);
+        var methodId = Assert.IsType<int>(newMethod.Data.Id);
+        Assert.True(methodId > 0);
         var methodRow = await settingsRepo.GetByIdAsync(methodId);
         Assert.NotNull(methodRow);
         Assert.False(methodRow.IsActive);
