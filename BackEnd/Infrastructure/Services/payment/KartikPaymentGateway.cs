@@ -165,7 +165,7 @@ public sealed class KartikPaymentGateway : IPaymentGateway, IBoundPaymentGateway
     {
         var value = Field(obj, name);
         if (nullable && value.ValueKind == JsonValueKind.Null) return null;
-        return value.ValueKind == JsonValueKind.String && value.TryGetDateTimeOffset(out var date) && date.Offset == TimeSpan.Zero
+        return value.ValueKind == JsonValueKind.String && value.TryGetDateTimeOffset(out var date) && date.Offset == TimeSpan.Zero && date.Ticks % 10 == 0
             ? date : throw Error("INVALID_RESPONSE");
     }
 

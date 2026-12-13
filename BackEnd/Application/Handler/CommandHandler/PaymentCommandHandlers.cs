@@ -58,6 +58,7 @@ namespace Application.Handler.CommandHandler
             var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
             if (actor == null) return ServiceResult<PaymentStartDto>.Unauthorized();
             IPaymentGateway gateway;
+            IBoundPaymentGateway? boundGateway = null;
             string callbackUrl;
             Payment payment;
             await using (var transaction = await _unitOfWork.BeginTransactionAsync(ct))
@@ -69,6 +70,20 @@ namespace Application.Handler.CommandHandler
                 if (!order.IsActive || order.Status != OrderStatus.Pending ||
                     !CheckoutPricing.IsGatewayAmountValid(order.FinalPrice))
                     return ServiceResult<PaymentStartDto>.Failed("این سفارش در وضعیت قابل پرداخت نیست.");
+                var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
+                // Historical bound attempts are resolved by persisted identity, not current method
+                // enablement/default. This is inquiry only, never a second create.
+                if (attempts.Count == 1 && attempts[0].ProviderCode != null)
+                {
+                    var existing = attempts[0];
+                    if (existing.IsDeleted || !existing.IsActive || existing.Amount != order.FinalPrice ||
+                        existing.PaymentMethodId != order.PaymentMethodId ||
+                        _providers.FindRegistered(existing.ProviderCode) is not IBoundPaymentGateway historical)
+                        return PendingReview();
+                    return await new BoundPaymentLifecycle(_orderRepo, _paymentRepo, _unitOfWork, _analytics)
+                        .ResumeStartLockedAsync(order, existing, historical, actor.Id,
+                            _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), transaction, ct);
+                }
                 var method = await _methods.GetByIdAsync(order.PaymentMethodId);
                 if (method == null || method.IsDeleted || !method.IsActive || !((BaseEntity)method).IsActive || !method.IsOnline)
                     return ServiceResult<PaymentStartDto>.Failed("روش پرداخت معتبر نیست.");
@@ -80,7 +95,6 @@ namespace Application.Handler.CommandHandler
                 gateway = selectedGateway;
                 callbackUrl = validCallback;
 
-                var attempts = await _paymentRepo.GetPaymentAttemptsAsync(order.Id);
                 if (attempts.Count > 0)
                 {
                     var existing = attempts.Count == 1 ? attempts[0] : null;
@@ -94,13 +108,33 @@ namespace Application.Handler.CommandHandler
                     return PendingReview();
                 }
 
-                payment = Payment.Create(order.Id, order.FinalPrice, order.PaymentMethodId, actor.Id);
-                payment.MarkDispatchUnknown(actor.Id);
+                if (gateway is IBoundPaymentGateway bound)
+                {
+                    // Resolver keeps this branch gated until PAY-03C/release readiness.
+                    PaymentProviderBinding binding;
+                    try { binding = bound.PrepareBinding(order.Id); }
+                    catch (PaymentProviderException) { return PendingReview(); }
+                    // Storefront is a real commerce ledger, never a sandbox order.
+                    if (binding.Environment != "live") return PendingReview();
+                    payment = Payment.CreateBound(order.Id, order.FinalPrice, order.PaymentMethodId, actor.Id,
+                        gateway.Code, binding.StoreId, binding.Environment, binding.ExternalOrderId, bound.ConfiguredFeePayer);
+                    boundGateway = bound;
+                }
+                else
+                {
+                    payment = Payment.Create(order.Id, order.FinalPrice, order.PaymentMethodId, actor.Id);
+                    payment.MarkDispatchUnknown(actor.Id);
+                }
                 await _paymentRepo.AddAsync(payment);
                 await _paymentRepo.SaveChangesAsync(ct);
                 // No network call before the durable reservation commits.
                 await transaction.CommitAsync(ct);
             }
+
+            if (boundGateway != null)
+                return await new BoundPaymentLifecycle(_orderRepo, _paymentRepo, _unitOfWork, _analytics)
+                    .DispatchReservedAsync(payment, boundGateway, actor.Id,
+                        _accessor.HttpContext?.Request.Headers["X-Analytics-Visit"].ToString(), ct);
 
             PaymentRequestResult result;
             try
@@ -159,6 +193,14 @@ namespace Application.Handler.CommandHandler
             if (actor == null) return ServiceResult<PaymentVerifyResponseDto>.Unauthorized();
             if (!PaymentGatewayIdentity.IsAuthority(request.Authority))
                 return ServiceResult<PaymentVerifyResponseDto>.Failed("شناسه پرداخت معتبر نیست.");
+            if (request.ProviderCode != null && request.ProviderCode != PaymentProviderResolver.LegacyProviderCode)
+            {
+                if (request.OrderId is not > 0 ||
+                    _providers.FindRegistered(request.ProviderCode) is not IBoundPaymentGateway bound)
+                    return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();
+                return await new BoundPaymentLifecycle(_orderRepo, _paymentRepo, _unitOfWork, _analytics)
+                    .VerifyOwnedAsync(request.OrderId.Value, request.ProviderCode, request.Authority, bound, actor.Id, ct);
+            }
             var candidate = await _paymentRepo.FindGatewayAttemptAsync(request.Authority);
             if (candidate == null || (request.OrderId.HasValue && request.OrderId.Value != candidate.OrderId))
                 return CustomerAccess.CommerceDenied<PaymentVerifyResponseDto>();

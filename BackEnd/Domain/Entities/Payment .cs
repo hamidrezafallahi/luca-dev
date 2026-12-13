@@ -43,6 +43,8 @@ namespace OnlineShop.Domain.Entities
         public const int AwaitingDispatch = 1;
         public const int AwaitingVerification = 2;
         public const int NeedsReview = 3;
+        public const int Settled = 4;
+        public const int DispatchClaimed = 5;
 
         public static Payment CreateBound(int orderId, decimal originalAmount, int paymentMethodId,
             int actorId, string provider, string merchant, string environment, string externalOrderId, string feePayer)
@@ -87,7 +89,8 @@ namespace OnlineShop.Domain.Entities
                 string.IsNullOrWhiteSpace(paymentUrl) || paymentUrl.Length > 500 ||
                 !Uri.TryCreate(paymentUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
                 uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
-                expiresAt <= createdAt || createdAt.Offset != TimeSpan.Zero || expiresAt.Offset != TimeSpan.Zero)
+                expiresAt <= createdAt || createdAt.Offset != TimeSpan.Zero || expiresAt.Offset != TimeSpan.Zero ||
+                createdAt.Ticks % 10 != 0 || expiresAt.Ticks % 10 != 0)
                 throw new DomainException("Invalid bound payment evidence.");
 
             if (ProviderPaymentId != null)
@@ -99,7 +102,7 @@ namespace OnlineShop.Domain.Entities
                 return; // identical replay, no mutation
             }
 
-            if (Status != PaymentStatus.Unknown || ReconciliationState is not (AwaitingDispatch or NeedsReview))
+            if (Status != PaymentStatus.Unknown || ReconciliationState is not (AwaitingDispatch or DispatchClaimed or NeedsReview))
                 throw new DomainException("Invalid payment evidence state.");
 
             ProviderPaymentId = providerPaymentId;
@@ -113,12 +116,60 @@ namespace OnlineShop.Domain.Entities
             MarkUpdated(actorId);
         }
 
+        public void ClaimBoundDispatch(int actorId)
+        {
+            if (ProviderCode == null || ProviderEnvironment != "live" || Status != PaymentStatus.Unknown ||
+                ReconciliationState != AwaitingDispatch || ProviderPaymentId != null)
+                throw new DomainException("Payment dispatch has already been claimed.");
+            ReconciliationState = DispatchClaimed;
+            MarkUpdated(actorId);
+        }
+
         public void RequireBoundReview(int actorId)
         {
             if (ProviderCode == null || Status != PaymentStatus.Unknown)
                 throw new DomainException("Invalid payment review state.");
             if (ReconciliationState == NeedsReview) return;
             ReconciliationState = NeedsReview;
+            MarkUpdated(actorId);
+        }
+
+        // Persist authenticated confirmation evidence even when manual/late/test evidence
+        // cannot authorize fulfillment. A conflicting later observation requires review.
+        public void RecordBoundConfirmation(string providerPaymentId, DateTimeOffset paidAt,
+            DateTimeOffset? verifiedAt, string? source, int actorId)
+        {
+            if (ProviderCode == null || ProviderPaymentId != providerPaymentId || Status != PaymentStatus.Unknown ||
+                ProviderCreatedAt == null || paidAt < ProviderCreatedAt || paidAt.Offset != TimeSpan.Zero || paidAt.Ticks % 10 != 0 ||
+                (verifiedAt != null && (verifiedAt < paidAt || verifiedAt.Value.Offset != TimeSpan.Zero || verifiedAt.Value.Ticks % 10 != 0)))
+                throw new DomainException("Invalid bound confirmation evidence.");
+            var normalized = source is "auto" or "merchant" or "test" ? source : "unknown";
+            if ((ProviderPaidAt != null && ProviderPaidAt != paidAt) ||
+                (ProviderVerifiedAt != null && verifiedAt != null && ProviderVerifiedAt != verifiedAt) ||
+                (ConfirmationSource != null && ConfirmationSource != normalized))
+                throw new DomainException("Conflicting payment confirmation evidence.");
+            if (ProviderPaidAt == paidAt && (verifiedAt == null || ProviderVerifiedAt == verifiedAt) &&
+                ConfirmationSource == normalized) return;
+            ProviderPaidAt = paidAt;
+            ProviderVerifiedAt ??= verifiedAt;
+            ConfirmationSource = normalized;
+            MarkUpdated(actorId);
+        }
+
+        // Only called after a matching, successful server-to-server verification.
+        // Sandbox and late/manual transfers must never authorize a real order.
+        public void SettleBoundPayment(string providerPaymentId, int actorId)
+        {
+            if (ProviderCode == null || ProviderEnvironment != "live" || Status != PaymentStatus.Unknown ||
+                ProviderPaymentId != providerPaymentId || ActualPayableAmount == null ||
+                ProviderPaidAt == null || ProviderVerifiedAt == null || ProviderExpiresAt == null ||
+                ProviderPaidAt > ProviderExpiresAt || ConfirmationSource != "auto" ||
+                ReconciliationState is not (AwaitingVerification or NeedsReview))
+                throw new DomainException("Bound payment requires verified live evidence.");
+            TransactionId = providerPaymentId;
+            PaymentDate = ProviderPaidAt.Value.UtcDateTime;
+            Status = PaymentStatus.Success;
+            ReconciliationState = Settled;
             MarkUpdated(actorId);
         }
 

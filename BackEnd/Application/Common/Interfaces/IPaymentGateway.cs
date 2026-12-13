@@ -58,6 +58,8 @@ public interface IBoundPaymentGateway
     PaymentProviderBinding PrepareBinding(int orderId);
     string ConfiguredFeePayer { get; }
     Task<BoundPaymentObservation> CreatePaymentAsync(BoundPaymentRequest request, CancellationToken ct);
+    Task<BoundPaymentObservation> GetBoundPaymentAsync(string providerPaymentId, CancellationToken ct);
+    Task<IReadOnlyList<BoundPaymentObservation>> FindBoundByOrderAsync(string externalOrderId, CancellationToken ct);
     Task<BoundPaymentVerification> VerifyBoundPaymentAsync(BoundPaymentEvidence expected, CancellationToken ct);
 }
 
