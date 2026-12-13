@@ -623,13 +623,60 @@ public sealed class CommerceOwnershipTests
             () => duplicateDb.SaveChangesAsync(ct));
         Assert.Contains("IX_Payment_ProviderPaymentId", duplicateId.TechnicalDetail ?? "");
 
+        // PAY-04: provider settings use the existing method rows and persisted admin
+        // identity, without calling a real provider or enabling production.
+        await using var settingsDb = NewContext();
+        var adminRole = await settingsDb.Roles.SingleAsync(r => r.Id == 2, ct);
+        var settingsAdmin = Make("payment-admin", adminRole);
+        settingsDb.Users.Add(settingsAdmin);
+        await settingsDb.SaveChangesAsync(ct);
+        var settingsRepo = new PaymentMethodRepository(settingsDb);
+        var settingsUsers = new UserRepository(settingsDb);
+        var settingsAccessor = PaymentTestActor.Context(owner.Id, "Admin"); // stale role claim
+        var methodCommands = new PaymentMethodCommandHandler(settingsRepo, settingsAccessor, settingsUsers);
+        Assert.True((await methodCommands.Handle(new CreatePaymentMethodCommand
+        {
+            Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
+        }, ct)).IsForbidden);
+        settingsAccessor.HttpContext!.User = PaymentTestActor.Context(settingsAdmin.Id, "Admin").HttpContext!.User;
+        Assert.False((await methodCommands.Handle(new CreatePaymentMethodCommand
+        {
+            Code = "Kartik", Title = "Kartik", IsOnline = true, ConfigJson = "{\"apiKey\":\"fixture-only\"}"
+        }, ct)).IsSuccess);
+        Assert.False(await settingsDb.PaymentMethod.AsNoTracking().AnyAsync(m => m.Code == "Kartik", ct));
+        var newMethod = await methodCommands.Handle(new CreatePaymentMethodCommand
+        {
+            Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
+        }, ct);
+        Assert.True(newMethod.IsSuccess);
+        Assert.NotNull(newMethod.Data);
+        var methodId = Assert.IsType<int>(newMethod.Data.Id);
+        Assert.True(methodId > 0);
+        var methodRow = await settingsRepo.GetByIdAsync(methodId);
+        Assert.NotNull(methodRow);
+        Assert.False(methodRow.IsActive);
+        Assert.False(((BaseEntity)methodRow).IsActive);
+        Assert.Null(methodRow.ConfigJson);
+        Assert.False((await methodCommands.Handle(new CreatePaymentMethodCommand
+        {
+            Code = "Kartik", Title = "Duplicate", IsOnline = true
+        }, ct)).IsSuccess);
+        Assert.True((await methodCommands.Handle(new UpdatePaymentMethodCommand
+        {
+            Id = methodId, Title = "Smart card transfer", DisplayOrder = 2, IsActive = true
+        }, ct)).IsSuccess);
+        settingsDb.ChangeTracker.Clear();
+        var kartikMethod = await settingsRepo.GetByIdAsync(methodId);
+        Assert.NotNull(kartikMethod);
+        Assert.True(kartikMethod.IsActive);
+        Assert.Equal("Kartik", kartikMethod.Code);
+
         // PAY-03B: a synthetic live provider, with no external HTTP or real funds.
         // Public new dispatch stays gated; directly exercise the trusted claim path on
         // a committed fixture and use the existing request/verify handlers for recovery.
+        // Use the one real method created by the admin command above; a second
+        // Kartik method would correctly be rejected by the duplicate-code guard.
         await using var boundDb = NewContext();
-        var kartikMethod = PaymentMethod.Create("kartik-" + suffix, "Kartik", true, null, 0, staff.Id);
-        boundDb.PaymentMethod.Add(kartikMethod);
-        await boundDb.SaveChangesAsync(ct);
         var recoveryOrder = Order.Create(owner.Id, ownAddress.Id, shipping.Id, kartikMethod.Id, 250000m, 0m, null);
         var persistedOffer = await boundDb.ProductOffers.SingleAsync(o => o.Id == offer.Id, ct);
         recoveryOrder.AddItem(persistedOffer, 1, owner.Id);
@@ -798,47 +845,7 @@ public sealed class CommerceOwnershipTests
         Assert.Equal(stockBefore, await lateDb.ProductOffers.AsNoTracking().Where(o => o.Id == offer.Id).Select(o => o.Inventory).SingleAsync(ct));
         Assert.Equal(1, conversion.Confirmed.Count);
 
-        // PAY-04: provider settings use the existing method rows and persisted admin
-        // identity, without calling a real provider or enabling production.
-        await using var settingsDb = NewContext();
-        var adminRole = await settingsDb.Roles.SingleAsync(r => r.Id == 2, ct);
-        var settingsAdmin = Make("payment-admin", adminRole);
-        settingsDb.Users.Add(settingsAdmin);
-        await settingsDb.SaveChangesAsync(ct);
-        var settingsRepo = new PaymentMethodRepository(settingsDb);
-        var settingsUsers = new UserRepository(settingsDb);
-        var settingsAccessor = PaymentTestActor.Context(owner.Id, "Admin"); // stale role claim
-        var methodCommands = new PaymentMethodCommandHandler(settingsRepo, settingsAccessor, settingsUsers);
-        Assert.True((await methodCommands.Handle(new CreatePaymentMethodCommand
-        {
-            Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
-        }, ct)).IsForbidden);
-        settingsAccessor.HttpContext!.User = PaymentTestActor.Context(settingsAdmin.Id, "Admin").HttpContext!.User;
-        Assert.False((await methodCommands.Handle(new CreatePaymentMethodCommand
-        {
-            Code = "Kartik", Title = "Kartik", IsOnline = true, ConfigJson = "{\"apiKey\":\"fixture-only\"}"
-        }, ct)).IsSuccess);
-        var newMethod = await methodCommands.Handle(new CreatePaymentMethodCommand
-        {
-            Code = "Kartik", Title = "Kartik", IsOnline = true, DisplayOrder = 1
-        }, ct);
-        Assert.True(newMethod.IsSuccess);
-        Assert.NotNull(newMethod.Data);
-        var methodId = Assert.IsType<int>(newMethod.Data.Id);
-        Assert.True(methodId > 0);
-        var methodRow = await settingsRepo.GetByIdAsync(methodId);
-        Assert.NotNull(methodRow);
-        Assert.False(methodRow.IsActive);
-        Assert.False(((BaseEntity)methodRow).IsActive);
-        Assert.Null(methodRow.ConfigJson);
-        Assert.False((await methodCommands.Handle(new CreatePaymentMethodCommand
-        {
-            Code = "Kartik", Title = "Duplicate", IsOnline = true
-        }, ct)).IsSuccess);
-        Assert.True((await methodCommands.Handle(new UpdatePaymentMethodCommand
-        {
-            Id = methodId, Title = "Smart card transfer", DisplayOrder = 2, IsActive = true
-        }, ct)).IsSuccess);
+        // PAY-04: inspect and disable the same method used by the payment lifecycle.
         var methodQueries = new global::PaymentMethodQueryHandler(settingsRepo, null!, settingsAccessor, settingsUsers, boundProviders);
         var inventory = await methodQueries.Handle(new GetPaymentMethodByIdQuery { Id = methodId }, ct);
         Assert.True(inventory.IsSuccess);
