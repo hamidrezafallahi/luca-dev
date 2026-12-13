@@ -1,0 +1,18 @@
+# LUC-PAY-02 — Kartik API adapter
+
+Baseline: 13f1cb01672449d27b26e55fa5736a0376a39c34, PR #6 merged after both checks passed (49098494512, 49098494485).
+Official contract: https://kartik.club/docs (reviewed 2026-12-13). No live/test requests sent.
+
+## Integration
+- Existing IPaymentGateway and resolver retained. Kartik registered as a typed HttpClient adapter; nonlegacy dispatch gate stays closed. Old unbound create/verify fail closed. No controller, checkout, seed, schema or MCP activation.
+- Bound contracts include store, mode, external order key, original and payable amount, fee, payer and unique adjustment; timestamps, confirmation source and provider verification flags. Provider observation is not settlement. A local transaction must persist binding/evidence and independently authorize before dispatch/settlement in PAY-03.
+- Server environment configuration: Kartik__ApiKey, Kartik__WebhookSecret, Kartik__Environment (test or live), Kartik__StoreId, Kartik__OrderNamespace (stable unique deployment namespace, never reuse or rotate for outstanding payments), Kartik__CallbackUrl (HTTPS), Kartik__FeePayer (merchant default or customer). No secrets committed or exposed to UI. GET /me checks configured store and mode before operations; actual key authorization/availability verified only at runtime. Use unique namespace per Luca deployment and dedicated API key; provider visibility spans merchant keys of same mode, so namespace alone is not authorization. PAY-03 must enforce persisted ownership and account/environment identity.
+- Fixed API host, no redirects, bearer key only server-side, bounded response/time, no raw error or card/customer data retention. Payment URL must be canonical HTTPS panel.kartik.club/p/<opaque token>; do not derive it from UUID.
+- Create uses integer toman (1000..100000000), stable Luca external order key. After ambiguous HTTP/create failure, lookup by order; recover only one matching pending/paid record, otherwise raise reconciliation error. No blind second POST; caller must persist Unknown before dispatch and must not call create again for an unresolved attempt. Recovery lookup failures remain unresolved.
+- Verify sends original price plus order ID; validates returned identity, original/payable amounts, rial conversion, fee and adjustment, environment, state and timestamps. AlreadyVerified remains distinct from local settlement. Manual/unknown confirmation requires review. Test confirmation never settles a live order; sandbox simulation only on test credentials.
+- Inquiry, cancellation, test simulation and health implemented. Cancellation verifies prior pending state and resulting evidence; it is not permission to release stock. Later deposits can still require manual review.
+- Raw-byte HMAC-SHA256 with timestamp window 300 seconds, multiple v1 candidates and constant-time comparison. Supports authenticated ping and three documented event types. Notice is only a trigger; no endpoint, acknowledgment, durable event deduplication or settlement yet. PAY-03 must persist event ID and verify under trusted service context before acknowledgment/processing.
+- Mock HTTP and signature contract tests added to existing CI filter. Existing CI gates retained. Static review only until exact-head CI; no credentials, sandbox/live tests, deployment or independent project agent execution.
+
+## Next
+PAY-03: additive migration and snapshot, immutable attempt binding before network, durable original/payable evidence, provider-aware verification/settlement, webhook inbox and reconciliation, safe 48-hour reservation lifecycle and analytics idempotency. Do not enable provider until full persistence and release validation.
