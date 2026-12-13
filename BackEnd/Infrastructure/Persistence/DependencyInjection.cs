@@ -94,6 +94,11 @@ namespace OnlineShop.Infrastructure
             services.AddScoped<ISampleSeedService, SampleSeedService>();
             services.AddHttpClient<ZarinpalPaymentGateway>();
             services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<ZarinpalPaymentGateway>());
+            services.AddHttpClient<KartikPaymentGateway>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+            services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<KartikPaymentGateway>());
             services.AddScoped<PaymentProviderResolver>();
             services.AddScoped<IProductSpecificationRepository, ProductSpecificationRepository>();
             services.AddScoped<IBlogTagRepository, BlogTagRepository>();
