@@ -76,3 +76,4 @@ secrets.txt
 credentials.json
 serviceAccountKey.json
 *.pem
+.gitsecret
