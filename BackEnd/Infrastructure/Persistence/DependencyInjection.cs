@@ -45,11 +45,13 @@ namespace OnlineShop.Infrastructure
                 services.AddHangfire(options => options.UsePostgreSqlStorage(connectionString));
                 services.AddHangfireServer();
                 services.AddScoped<IDataInitializer, AnalyticsRetentionInitializer>();
+                services.AddScoped<IDataInitializer, PaymentReconciliationInitializer>();
             }
             services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
             services.AddScoped<IJwtService, JwtService>();
             services.AddScoped<IBlogRepository, BlogRepository>();
             services.AddScoped<global::Application.Capabilities.Content.IArticleIntegrationStore, global::OnlineShop.Infrastructure.Persistence.ArticleIntegrationStore>();
+            services.AddScoped<global::Application.Capabilities.Content.IArticleMediaCodec, global::OnlineShop.Infrastructure.Services.ArticleMediaCodec>();
             services.AddScoped<IBrandRepository, BrandRepository>();
             services.AddScoped<ICartItemRepository, CartItemRepository>();
             services.AddScoped<ICartRepository, CartRepository>();
@@ -91,7 +93,17 @@ namespace OnlineShop.Infrastructure
             services.AddSingleton<IBackupService, PostgresBackupService>();
             services.AddHostedService<AutoBackupHostedService>();
             services.AddScoped<ISampleSeedService, SampleSeedService>();
-            services.AddHttpClient<IPaymentGateway, ZarinpalPaymentGateway>();
+            services.AddHttpClient<ZarinpalPaymentGateway>();
+            services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<ZarinpalPaymentGateway>());
+            services.AddHttpClient<KartikPaymentGateway>(client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(20);
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+            services.AddScoped<IPaymentGateway>(sp => sp.GetRequiredService<KartikPaymentGateway>());
+            services.AddScoped<PaymentProviderResolver>();
+            services.AddScoped<PaymentWebhookInbox>();
+            services.AddScoped<global::Application.Handler.CommandHandler.BoundPaymentLifecycle>();
+            services.AddScoped<PaymentReconciliationJob>();
             services.AddScoped<IProductSpecificationRepository, ProductSpecificationRepository>();
             services.AddScoped<IBlogTagRepository, BlogTagRepository>();
             services.AddScoped<IUserTagRepository, UserTagRepository>();

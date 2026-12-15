@@ -1,6 +1,8 @@
 ﻿using Application.Common.Interfaces;
+using Application.Common;
 using Application.Dtos;
 using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -35,7 +37,8 @@ namespace Infrastructure.Services.payment
         };
 
         private readonly HttpClient _httpClient;
-        private readonly IConfiguration _configuration;
+        private readonly string? _merchantId;
+        private readonly string? _callbackUrl;
         private readonly ILogger<ZarinpalPaymentGateway> _logger;
 
         public ZarinpalPaymentGateway(
@@ -44,8 +47,29 @@ namespace Infrastructure.Services.payment
             ILogger<ZarinpalPaymentGateway> logger)
         {
             _httpClient = httpClient;
-            _configuration = configuration;
+            _merchantId = configuration["Zarinpal:MerchantId"];
+            _callbackUrl = configuration["Zarinpal:CallbackUrl"];
             _logger = logger;
+        }
+
+        public string Code => PaymentProviderResolver.LegacyProviderCode;
+        public bool CanStart => !string.IsNullOrWhiteSpace(_merchantId) && CreateCallbackUrl(1) != null;
+        public bool SupportsAmount(decimal amount) => CheckoutPricing.IsGatewayAmountValid(amount);
+        public string? GetPaymentUrl(string providerPaymentId) =>
+            PaymentGatewayIdentity.IsAuthority(providerPaymentId)
+                ? "https://www.zarinpal.com/pg/StartPay/" + providerPaymentId : null;
+        public bool ShouldVerifyCallback(string status) =>
+            string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase);
+
+        public string? CreateCallbackUrl(int orderId)
+        {
+            if (orderId <= 0 || !Uri.TryCreate(_callbackUrl, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttps && !(uri.IsLoopback && uri.Scheme == Uri.UriSchemeHttp)) ||
+                !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment) ||
+                QueryHelpers.ParseQuery(uri.Query).Keys.Any(key => key.Equals("orderId", StringComparison.OrdinalIgnoreCase)))
+                return null;
+            return QueryHelpers.AddQueryString(uri.AbsoluteUri, "orderId",
+                orderId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         public async Task<PaymentRequestResult> RequestPaymentAsync(
@@ -53,7 +77,9 @@ namespace Infrastructure.Services.payment
             string callbackUrl,
             string description)
         {
-            var merchantId = _configuration["Zarinpal:MerchantId"];
+            if (!CheckoutPricing.IsGatewayAmountValid(amount))
+                return new PaymentRequestResult { IsSuccess = false, ErrorMessage = "مبلغ پرداخت قابل ارسال به درگاه نیست." };
+            var merchantId = _merchantId;
             if (string.IsNullOrWhiteSpace(merchantId))
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = MerchantMissing };
 
@@ -71,14 +97,14 @@ namespace Infrastructure.Services.payment
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = answer.Failure };
 
             var authority = answer.Text("authority");
-            if (answer.Code != 100 || string.IsNullOrWhiteSpace(authority))
+            if (answer.Code != 100 || !PaymentGatewayIdentity.IsAuthority(authority))
                 return new PaymentRequestResult { IsSuccess = false, ErrorMessage = Describe(answer.Code) };
 
             return new PaymentRequestResult
             {
                 IsSuccess = true,
                 Authority = authority,
-                PaymentUrl = $"https://www.zarinpal.com/pg/StartPay/{authority}"
+                PaymentUrl = GetPaymentUrl(authority!)!
             };
         }
 
@@ -86,7 +112,9 @@ namespace Infrastructure.Services.payment
             string authority,
             decimal amount)
         {
-            var merchantId = _configuration["Zarinpal:MerchantId"];
+            if (!CheckoutPricing.IsGatewayAmountValid(amount))
+                return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = "مبلغ پرداخت قابل تایید درگاه نیست." };
+            var merchantId = _merchantId;
             if (string.IsNullOrWhiteSpace(merchantId))
                 return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = MerchantMissing };
 
@@ -102,7 +130,7 @@ namespace Infrastructure.Services.payment
             if (answer.Failure is not null)
                 return new PaymentVerifyResult { IsSuccess = false, ErrorMessage = answer.Failure };
 
-            if (answer.Code is 100 or 101)
+            if ((answer.Code is 100 or 101) && PaymentGatewayIdentity.IsReference(answer.Text("ref_id")))
             {
                 return new PaymentVerifyResult
                 {
@@ -138,11 +166,15 @@ namespace Infrastructure.Services.payment
 
             using (response)
             {
+                if (!response.IsSuccessStatusCode)
+                    return new GatewayAnswer(null, null, UnreadableAnswer);
                 var text = await response.Content.ReadAsStringAsync();
                 try
                 {
                     using var document = JsonDocument.Parse(text);
                     var root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                        return new GatewayAnswer(null, null, UnreadableAnswer);
                     var data = root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object
                         ? (JsonElement?)d.Clone()
                         : null;
@@ -150,16 +182,17 @@ namespace Infrastructure.Services.payment
                         ? (JsonElement?)e.Clone()
                         : null;
 
+                    if (data.HasValue && errors.HasValue)
+                        return new GatewayAnswer(null, null, UnreadableAnswer);
                     var code = CodeOf(data) ?? CodeOf(errors);
                     if (code is null)
                     {
-                        _logger.LogWarning("Payment gateway answer has no code ({Status}): {Body}",
-                            (int)response.StatusCode, text);
+                        _logger.LogWarning("Payment gateway answer has no code ({Status})", (int)response.StatusCode);
                         return new GatewayAnswer(null, null, UnreadableAnswer);
                     }
 
                     if (errors is not null)
-                        _logger.LogWarning("Payment gateway refused ({Code}): {Body}", code, text);
+                        _logger.LogWarning("Payment gateway refused ({Code})", code);
 
                     return new GatewayAnswer(code, data, null);
                 }
@@ -174,6 +207,7 @@ namespace Infrastructure.Services.payment
         private static int? CodeOf(JsonElement? element) =>
             element is { } value
             && value.TryGetProperty("code", out var code)
+            && code.ValueKind == JsonValueKind.Number
             && code.TryGetInt32(out var number)
                 ? number
                 : null;
@@ -185,7 +219,12 @@ namespace Infrastructure.Services.payment
                 if (Data is not { } data || !data.TryGetProperty(name, out var value))
                     return null;
 
-                return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
+                return value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString(),
+                    JsonValueKind.Number => value.GetRawText(),
+                    _ => null
+                };
             }
         }
     }

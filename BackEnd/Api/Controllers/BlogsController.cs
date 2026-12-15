@@ -18,6 +18,16 @@ public class BlogsController : BaseController
     {
         _mediator = mediator;
     }
+    [HttpGet("media/{id:int}/{hash}.webp")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetArticleThumbnail(int id, string hash, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        var bytes = await _mediator.Send(new Application.Capabilities.Content.GetPublicArticleThumbnail(id, hash), ct);
+        return bytes is null ? NotFound() : File(bytes, "image/webp");
+    }
+
     [HttpGet]
     public async Task<ActionResult<ListDto<BlogDto>>> GetBlogs([FromQuery] GetBlogsQuery query)
     {
@@ -102,6 +112,7 @@ public class BlogsController : BaseController
 
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -116,6 +127,8 @@ public class BlogsController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden)
+            return StatusCode(403, result);
 
         return Ok(result);
     }

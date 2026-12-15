@@ -33,10 +33,16 @@ services:
       - "${BACKEND_PORT:-8080}:8080"
     env_file:
       - .env
+      # Optional backend-only configuration; Compose >= 2.24.
+      - path: .env.payments
+        required: false
+    environment:
+      CustomerOAuth__DataProtectionKeyDirectory: /run/luca-checkout-keys
     volumes:
-      # Persist uploaded files and DB backups only (no source bind-mount)
+      # Persist uploaded files, backups and the checkout protection key ring.
       - uploads:/src/Api/wwwroot/uploads
       - backups:/src/Api/backups
+      - checkout_keys:/run/luca-checkout-keys
     depends_on:
       postgres:
         condition: service_healthy
@@ -90,4 +96,5 @@ volumes:
   postgres_data:
   uploads:
   backups:
+  checkout_keys:
   pgadmin_data:

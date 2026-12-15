@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
+import { trustedKartikUrl } from '@lib/paymentRouting';
 
 import {
   Card,
@@ -29,6 +30,17 @@ export interface IOrderSummarySnapshot {
   finalAmount: number;
 }
 
+export type PaymentStart = {
+  paymentUrl: string;
+  providerCode?: string | null;
+  originalAmount?: number;
+  actualPayableAmount?: number;
+  providerFee?: number;
+  feePayer?: string;
+  uniqueAmountAdjustment?: number;
+  expiresAt?: string;
+};
+
 interface OrderConfirmModalProps {
   onClose: () => void;
   orderId: number;
@@ -41,12 +53,14 @@ export default function FinalizeOrder({
   snapshot,
 }: OrderConfirmModalProps) {
   const t = useTranslations();
+  const fa = useLocale() === 'fa';
+  const [payment, setPayment] = useState<PaymentStart | null>(null);
   const [itemMutate, { isLoading }] = useGetConditionallyMutation();
   const [redirecting, setRedirecting] = useState(false);
 
   const handleFinalizeOrder = async () => {
     try {
-      const res: IBaseQueryResponse<{ paymentUrl: string }> = await itemMutate({
+      const res: IBaseQueryResponse<PaymentStart> = await itemMutate({
         url: '/Payments/request',
         method: 'POST',
         headers: storefrontAnalyticsHeaders(),
@@ -54,6 +68,16 @@ export default function FinalizeOrder({
       }).unwrap();
 
       if (res.isSuccess && res.data?.paymentUrl) {
+        if (res.data.providerCode === 'Kartik') {
+          if (!trustedKartikUrl(res.data.paymentUrl) || !Number.isSafeInteger(res.data.actualPayableAmount) ||
+              !Number.isSafeInteger(res.data.originalAmount) || !res.data.expiresAt ||
+              !Number.isFinite(Date.parse(res.data.expiresAt)) || Date.parse(res.data.expiresAt) <= Date.now()) {
+            showErrorToast(fa ? 'اطلاعات پرداخت معتبر نیست؛ با پشتیبانی تماس بگیرید.' : 'Invalid payment details; contact support.');
+            return;
+          }
+          setPayment(res.data);
+          return;
+        }
         setRedirecting(true);
         window.location.href = res.data.paymentUrl;
         return;
@@ -64,6 +88,9 @@ export default function FinalizeOrder({
       showErrorToast(describeThrown(err));
     }
   };
+
+  if (payment && !redirecting)
+    return <PaymentTransferDetails payment={payment} onClose={onClose} onRedirect={() => setRedirecting(true)} />;
 
   if (redirecting || isLoading) {
     return (
@@ -151,4 +178,40 @@ export default function FinalizeOrder({
       </CardFooter>
     </Card>
   );
+}
+
+export function PaymentTransferDetails({ payment, onClose, onRedirect }: {
+  payment: PaymentStart; onClose: () => void; onRedirect: () => void;
+}) {
+  const fa = useLocale() === 'fa';
+  const t = useTranslations();
+    const money = (value?: number) => value == null ? '—' : value.toLocaleString(fa ? 'fa-IR' : 'en-US') + ' ' + (fa ? 'تومان' : 'toman');
+    return (
+      <Card className="bg-store-surface w-full max-w-[560px] text-start">
+        <CardHeader>
+          <CardTitle>{fa ? 'مبلغ دقیق کارت‌به‌کارت' : 'Exact transfer amount'}</CardTitle>
+          <CardDescription>{fa ? 'برای تطبیق خودکار، فقط مبلغ دقیق زیر را در صفحه امن کارتیک واریز کنید.' : 'Transfer exactly the amount below on the secure Kartik page for automatic matching.'}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <div className="flex justify-between"><span>{t('payment.final_amount')}</span><span>{money(payment.originalAmount)}</span></div>
+          <div className="flex justify-between"><span>{fa ? 'اختلاف مبلغ یکتا' : 'Unique amount adjustment'}</span><span>{money(payment.uniqueAmountAdjustment)}</span></div>
+          {payment.feePayer === 'customer' && <div className="flex justify-between"><span>{fa ? 'کارمزد پرداخت' : 'Payment fee'}</span><span>{money(payment.providerFee)}</span></div>}
+          <div className="flex justify-between border-t border-line pt-3 font-semibold"><span>{fa ? 'مبلغ قابل واریز' : 'Amount to transfer'}</span><span>{money(payment.actualPayableAmount)}</span></div>
+          <p className="text-mute">{fa ? 'مهلت پرداخت: ' : 'Expires: '}{new Date(payment.expiresAt!).toLocaleString(fa ? 'fa-IR' : 'en-US')}</p>
+          <p className="text-mute">{fa ? 'در صورت واریز، پرداخت جدید ایجاد نکنید.' : 'If you have transferred funds, do not start a new payment.'}</p>
+        </CardContent>
+        <CardFooter className="flex gap-2">
+          <button onClick={onClose} className="flex-1 store-btn">{fa ? 'بستن' : 'Close'}</button>
+          <button className="flex-[2] store-btn store-btn-primary" onClick={() => {
+            if (!trustedKartikUrl(payment.paymentUrl) || Date.parse(payment.expiresAt!) <= Date.now()) {
+              showErrorToast(fa ? 'مهلت پرداخت گذشته است؛ وضعیت سفارش را بررسی کنید.' : 'Payment expired; check your order.');
+              return;
+            }
+            onRedirect();
+            window.location.assign(payment.paymentUrl);
+          }}>{fa ? 'رفتن به کارتیک' : 'Continue to Kartik'}</button>
+        </CardFooter>
+      </Card>
+    );
+
 }

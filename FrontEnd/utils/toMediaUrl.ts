@@ -44,6 +44,7 @@ export function isUploadMediaPath(path: string | null | undefined): boolean {
   return (
     normalized.includes('/uploads/') ||
     normalized.startsWith('uploads/') ||
+    /^\/?api\/blogs\/media\/\d+\/[0-9a-f]{64}\.webp$/.test(normalized) ||
     /https?:\/\/[^/]+\/uploads\//i.test(normalized)
   );
 }

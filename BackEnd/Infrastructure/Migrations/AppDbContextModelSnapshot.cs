@@ -887,6 +887,14 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime?>("ApprovalExpiresAt")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("ApprovalKeyId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ApprovalSignatureHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime?>("ApprovedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -895,6 +903,14 @@ namespace Infrastructure.Migrations
 
                     b.Property<int?>("ApprovedBy")
                         .HasColumnType("integer");
+
+                    b.Property<string>("AssetMediaHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AssetTagHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<int>("BlogId")
                         .HasColumnType("integer");
@@ -917,15 +933,41 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ExternalApprovalId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ExternalApproverId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<int?>("ExternalPolicyRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("ImportedBlogVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("IntentId")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("LifecycleExpectedSlug")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("LifecycleImportedSlug")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("LifecycleRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<string>("PublishKey")
                         .HasMaxLength(128)
@@ -933,6 +975,9 @@ namespace Infrastructure.Migrations
 
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("ReplacedArticleId")
+                        .HasColumnType("integer");
 
                     b.Property<string>("RequestHash")
                         .IsRequired()
@@ -947,12 +992,18 @@ namespace Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int?>("SupersededByArticleId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BlogId")
                         .IsUnique();
 
                     b.HasIndex("ClientId", "DraftKey")
+                        .IsUnique();
+
+                    b.HasIndex("ClientId", "ExternalApprovalId")
                         .IsUnique();
 
                     b.HasIndex("ClientId", "PublishKey")
@@ -962,6 +1013,31 @@ namespace Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("ArticleIntegrationLinks", (string)null);
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.Property<int>("BlogId")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BlogId");
+
+                    b.ToTable("ArticleIntegrationMedia", (string)null);
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.Blog", b =>
@@ -3245,6 +3321,9 @@ namespace Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool?>("CouponReservationHeld")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -3343,6 +3422,14 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("DeletedBy")
                         .HasColumnType("integer");
 
+                    b.Property<string>("GatewayAuthority")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("GatewayReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -3371,13 +3458,142 @@ namespace Infrastructure.Migrations
                     b.Property<int?>("UpdatedBy")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ProviderCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("MerchantIdentity")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ProviderEnvironment")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("ExternalOrderId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ProviderPaymentId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ProviderPaymentUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("RequestedFeePayer")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal?>("ActualPayableAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ProviderFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("UniqueAmountAdjustment")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("ProviderCreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProviderExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProviderPaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProviderVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ConfirmationSource")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("ReconciliationState")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("LastReconciledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("GatewayAuthority")
+                        .IsUnique();
+
+                    b.HasIndex("GatewayReference")
+                        .IsUnique();
 
                     b.HasIndex("OrderId");
 
                     b.HasIndex("PaymentMethodId");
 
-                    b.ToTable("Payment");
+                    b.HasIndex("ProviderCode", "MerchantIdentity", "ProviderEnvironment", "ExternalOrderId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Payment_ProviderExternalOrder");
+
+                    b.HasIndex("ProviderCode", "MerchantIdentity", "ProviderEnvironment", "ProviderPaymentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Payment_ProviderPaymentId");
+
+                    b.ToTable("Payment", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Payment_ProviderBinding", "(\"ProviderCode\" IS NULL AND \"MerchantIdentity\" IS NULL AND \"ProviderEnvironment\" IS NULL AND \"ExternalOrderId\" IS NULL AND \"RequestedFeePayer\" IS NULL AND \"ReconciliationState\" IS NULL AND \"ProviderPaymentId\" IS NULL AND \"ProviderPaymentUrl\" IS NULL AND \"ActualPayableAmount\" IS NULL AND \"ProviderFee\" IS NULL AND \"UniqueAmountAdjustment\" IS NULL AND \"ProviderCreatedAt\" IS NULL AND \"ProviderExpiresAt\" IS NULL AND \"ProviderPaidAt\" IS NULL AND \"ProviderVerifiedAt\" IS NULL AND \"ConfirmationSource\" IS NULL) OR (\"ProviderCode\" IS NOT NULL AND \"MerchantIdentity\" IS NOT NULL AND \"ProviderEnvironment\" IS NOT NULL AND \"ExternalOrderId\" IS NOT NULL AND \"RequestedFeePayer\" IS NOT NULL AND \"ReconciliationState\" IS NOT NULL AND \"ProviderEnvironment\" IN ('test', 'live') AND \"RequestedFeePayer\" IN ('merchant', 'customer'))");
+
+                            t.HasCheckConstraint("CK_Payment_ProviderEvidence", "(\"ProviderPaymentId\" IS NULL AND \"ProviderPaymentUrl\" IS NULL AND \"ActualPayableAmount\" IS NULL AND \"ProviderFee\" IS NULL AND \"UniqueAmountAdjustment\" IS NULL AND \"ProviderCreatedAt\" IS NULL AND \"ProviderExpiresAt\" IS NULL) OR (\"ProviderPaymentId\" IS NOT NULL AND \"ProviderPaymentUrl\" IS NOT NULL AND \"ActualPayableAmount\" IS NOT NULL AND \"ProviderFee\" IS NOT NULL AND \"UniqueAmountAdjustment\" IS NOT NULL AND \"ProviderCreatedAt\" IS NOT NULL AND \"ProviderExpiresAt\" IS NOT NULL AND \"ProviderCode\" IS NOT NULL AND \"ActualPayableAmount\" > 0 AND \"ProviderFee\" >= 0 AND \"UniqueAmountAdjustment\" >= 0 AND \"ActualPayableAmount\" = \"Amount\" + \"UniqueAmountAdjustment\" + CASE WHEN \"RequestedFeePayer\" = 'customer' THEN \"ProviderFee\" ELSE 0 END AND (\"ProviderEnvironment\" <> 'test' OR \"ProviderFee\" = 0) AND \"ProviderExpiresAt\" > \"ProviderCreatedAt\")");
+                        });
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.PaymentWebhookEvent", b =>
+                {
+                    b.Property<string>("ProviderCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("MerchantIdentity")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Environment")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ProviderPaymentId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ExternalOrderId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ProviderCode", "MerchantIdentity", "Environment", "EventId");
+
+                    b.HasIndex("ProcessedAt", "NextAttemptAt");
+
+                    b.ToTable("PaymentWebhookEvents");
                 });
 
             modelBuilder.Entity("OnlineShop.Domain.Entities.PaymentMethod", b =>
@@ -4750,6 +4966,17 @@ namespace Infrastructure.Migrations
                     b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
                         .WithOne()
                         .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationLink", "BlogId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Blog");
+                });
+
+            modelBuilder.Entity("OnlineShop.Domain.Entities.ArticleIntegrationMedia", b =>
+                {
+                    b.HasOne("OnlineShop.Domain.Entities.Blog", "Blog")
+                        .WithOne()
+                        .HasForeignKey("OnlineShop.Domain.Entities.ArticleIntegrationMedia", "BlogId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

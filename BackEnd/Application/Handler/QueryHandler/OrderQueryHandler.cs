@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using OnlineShop.Domain.Interfaces;
 
- public class OrderQueryHandler(IOrderRepository _repository,IOrderItemRepository _itemsRepo, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor) :
+ public class OrderQueryHandler(IOrderRepository _repository,IOrderItemRepository _itemsRepo, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor, IUserRepository _users) :
     IRequestHandler<GetOpenOrdersQuery, ServiceResult<IEnumerable<OrderDto>>>,
     IRequestHandler<GetOrdersByUserIdQuery, ServiceResult<IEnumerable<OrderReadModel>>>,
     IRequestHandler<GetOrderWithItemsQuery, ServiceResult<OrderReadModel?>>
@@ -14,6 +14,9 @@ using OnlineShop.Domain.Interfaces;
 
     public async Task<ServiceResult<IEnumerable<OrderDto>>> Handle(GetOpenOrdersQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IEnumerable<OrderDto>>.Unauthorized();
+        if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<IEnumerable<OrderDto>>();
         var orders = await _repository.Query()
             .Include(o => o.Items)
                 .ThenInclude(i => i.ProductOffer)
@@ -29,7 +32,7 @@ using OnlineShop.Domain.Interfaces;
                 Status = or.Status,
                 TotalPrice = or.TotalPrice,
                 UserId = or.UserId,
-                Items=or.Items.Select(oi=>new OrderItemDto {
+                Items=or.Items.Where(oi => !oi.IsDeleted).Select(oi=>new OrderItemDto {
                 OrderId = oi.Id,
                 ProductOfferId = oi.ProductOfferId,
                 Quantity = oi.Quantity,
@@ -46,21 +49,21 @@ using OnlineShop.Domain.Interfaces;
         }
     public async Task<ServiceResult<IEnumerable<OrderReadModel>>> Handle(GetOrdersByUserIdQuery request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<IEnumerable<OrderReadModel>>.Unauthorized();
-        var orders = await _repository.GetOrdersByUserIdAsync(userId.Value);
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IEnumerable<OrderReadModel>>.Unauthorized();
+        var orders = await _repository.GetOrdersByUserIdAsync(actor.Id);
         return ServiceResult<IEnumerable<OrderReadModel>>.Ok(orders);
     }
     public async Task<ServiceResult<OrderReadModel?>> Handle(GetOrderWithItemsQuery request, CancellationToken cancellationToken)
     {
-        var userId = _accessor.HttpContext.GetUserId();
-        if (userId == null)
-            return ServiceResult<OrderReadModel>.Unauthorized();
-
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<OrderReadModel?>.Unauthorized();
+        var staff = CustomerAccess.IsCommerceStaff(actor);
+        if (!await _repository.Query(x => x.Id == request.OrderId && (staff || x.UserId == actor.Id)).AnyAsync(cancellationToken))
+            return CustomerAccess.CommerceDenied<OrderReadModel?>();
         var order = await _repository.GetOrderWithItemsReadModelAsync(request.OrderId);
-        if (order == null)
-            return ServiceResult<OrderReadModel?>.Failed("سفارش موردنظر پیدا نشد.");
+        if (order == null || !CustomerAccess.CanReadCommerce(actor, order.UserId))
+            return CustomerAccess.CommerceDenied<OrderReadModel?>();
         var dto = new OrderReadModel
         {
             Id = order.Id,
@@ -92,7 +95,7 @@ using OnlineShop.Domain.Interfaces;
 
 }
  
- public class OrderItemsQueryHandler(IOrderItemRepository _repository, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor) :
+ public class OrderItemsQueryHandler(IOrderItemRepository _repository, IEntityConfigRepository _configRepo, IHttpContextAccessor _accessor, IUserRepository _users, IOrderRepository _orders) :
     IRequestHandler<GetOrderItemsQuery, ServiceResult<ListDto<DisplayOrderItemDto>>>,
     IRequestHandler<GetItemsByOrderIdQuery, ServiceResult<IEnumerable<OrderItemReadModel?>>>,
     IRequestHandler<GetOrderItemByIdQuery, ServiceResult<OrderItemReadModel?>>,
@@ -100,6 +103,9 @@ using OnlineShop.Domain.Interfaces;
 {
     public async Task<ServiceResult<ListDto<DisplayOrderItemDto>>> Handle(GetOrderItemsQuery request, CancellationToken cancellationToken)
     {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<ListDto<DisplayOrderItemDto>>.Unauthorized();
+        if (!CustomerAccess.IsCommerceStaff(actor)) return CustomerAccess.CommerceDenied<ListDto<DisplayOrderItemDto>>();
         int pageNumber = request.page ?? 1;
         int pageSize = request.pageSize ?? 10;
         string filter = request.Q;
@@ -109,7 +115,8 @@ using OnlineShop.Domain.Interfaces;
         {
             if (!request.OnlyActives.HasValue || request.OnlyActives == false)
             {
-                query = _repository.Query()
+                query = _repository.Query(oi => !oi.Order.IsDeleted)
+                    .Include(oi => oi.ProductOffer).ThenInclude(po => po.Supplier)
                     .Include(oi => oi.ProductOffer)
                         .ThenInclude(po => po.Product).ThenInclude(p => p.Images)
                     .Include(oi => oi.Order)
@@ -122,8 +129,9 @@ using OnlineShop.Domain.Interfaces;
             }
             else
             {
-                query = _repository.Query(b => b.IsActive)
-                     .Include(oi => oi.ProductOffer)
+                query = _repository.Query(b => b.IsActive && !b.Order.IsDeleted)
+                     .Include(oi => oi.ProductOffer).ThenInclude(po => po.Supplier)
+                    .Include(oi => oi.ProductOffer)
                         .ThenInclude(po => po.Product).ThenInclude(p => p.Images)
                     .Include(oi => oi.Order)
                         .ThenInclude(or => or.User)
@@ -139,7 +147,8 @@ using OnlineShop.Domain.Interfaces;
             if (!request.OnlyActives.HasValue || request.OnlyActives == false)
             {
 
-                query = _repository.Query().Include(oi => oi.ProductOffer)
+                query = _repository.Query(oi => !oi.Order.IsDeleted).Include(oi => oi.ProductOffer).ThenInclude(po => po.Supplier)
+                    .Include(oi => oi.ProductOffer)
                         .ThenInclude(po => po.Product).ThenInclude(p=>p.Images)
                     .Include(oi => oi.Order)
                         .ThenInclude(or => or.User)
@@ -148,7 +157,8 @@ using OnlineShop.Domain.Interfaces;
             }
             else
             {
-                query = _repository.Query(b => b.IsActive).Include(oi => oi.ProductOffer)
+                query = _repository.Query(b => b.IsActive && !b.Order.IsDeleted).Include(oi => oi.ProductOffer).ThenInclude(po => po.Supplier)
+                    .Include(oi => oi.ProductOffer)
                         .ThenInclude(po => po.Product).ThenInclude(p => p.Images)
                     .Include(oi => oi.Order)
                         .ThenInclude(or => or.User).Skip((pageNumber - 1) * pageSize)
@@ -203,6 +213,10 @@ using OnlineShop.Domain.Interfaces;
 
     public async Task<ServiceResult<IEnumerable<OrderItemReadModel?>>> Handle( GetItemsByOrderIdQuery request, CancellationToken cancellationToken)
         {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<IEnumerable<OrderItemReadModel?>>.Unauthorized();
+            if (!await CanReadOrder(actor, request.OrderId, cancellationToken))
+                return CustomerAccess.CommerceDenied<IEnumerable<OrderItemReadModel?>>();
             var orderItems = await _repository.GetItemsByOrderIdAsync(request.OrderId);
 
             if (orderItems == null || !orderItems.Any())
@@ -212,10 +226,12 @@ using OnlineShop.Domain.Interfaces;
         }
     public async Task<ServiceResult<OrderItemReadModel?>> Handle(GetOrderItemByIdQuery request,CancellationToken cancellationToken)
     {
-        var orderItem = _repository.Query(oi => oi.Id == request.Id).FirstOrDefault();
-
-        if (orderItem == null)
-            return ServiceResult<OrderItemReadModel?>.Failed("سفارش موردنظر پیدا نشد.");
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<OrderItemReadModel?>.Unauthorized();
+        var staff = CustomerAccess.IsCommerceStaff(actor);
+        var orderItem = await _repository.Query(oi => oi.Id == request.Id && !oi.Order.IsDeleted &&
+            (staff || oi.Order.UserId == actor.Id)).FirstOrDefaultAsync(cancellationToken);
+        if (orderItem == null) return CustomerAccess.CommerceDenied<OrderItemReadModel?>();
         var orderItemDto = new OrderItemReadModel
         {
             Id = orderItem.Id,
@@ -230,9 +246,18 @@ using OnlineShop.Domain.Interfaces;
     }
     public async Task<ServiceResult<TotalPriceDto>> Handle(CalculateTotalPriceQuery request, CancellationToken cancellationToken)
     {
+        var actor = await CustomerAccess.ActiveActorAsync(_accessor.HttpContext, _users);
+        if (actor == null) return ServiceResult<TotalPriceDto>.Unauthorized();
+        if (!await CanReadOrder(actor, request.OrderId, cancellationToken))
+            return CustomerAccess.CommerceDenied<TotalPriceDto>();
         var total = await _repository.CalculateTotalPriceAsync(request.OrderId);
         if (total == null) return ServiceResult<TotalPriceDto>.Failed("مبلغ کل این سفارش پیدا نشد.");
         return ServiceResult<TotalPriceDto>.Ok(new TotalPriceDto { TotalPrice = total });
+    }
+    private Task<bool> CanReadOrder(OnlineShop.Domain.Entities.User actor, int id, CancellationToken ct)
+    {
+        var staff = CustomerAccess.IsCommerceStaff(actor);
+        return _orders.Query(x => x.Id == id && (staff || x.UserId == actor.Id)).AnyAsync(ct);
     }
 }
  

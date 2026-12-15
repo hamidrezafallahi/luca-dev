@@ -7,7 +7,7 @@ using OnlineShop.Infrastructure.Persistence;
 
 namespace OnlineShop.Infrastructure.Repositories
 {
-    public class OrderRepository : Repository<Order>, IOrderRepository
+    public class OrderRepository : Repository<Order>, IOrderRepository, IBoundReservationRelease
     {
         public OrderRepository(AppDbContext context) : base(context) { }
 
@@ -28,7 +28,7 @@ namespace OnlineShop.Infrastructure.Repositories
                 OrderDate = o.OrderDate,
                 Status = o.Status,
                 TotalPrice = o.TotalPrice,
-                ShippingAddress = new UserAddressReadModel
+                ShippingAddress = o.ShippingAddress.UserId != o.UserId ? new UserAddressReadModel() : new UserAddressReadModel
                 {
                     Id = o.ShippingAddress.Id,
                     City = o.ShippingAddress.City,
@@ -36,7 +36,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     PostalCode = o.ShippingAddress.PostalCode,
                     FullAddress = o.ShippingAddress.FullAddress
                 },
-                Items = o.Items.Select(i => new OrderItemReadModel
+                Items = o.Items.Where(i => !i.IsDeleted).Select(i => new OrderItemReadModel
                 {
                     ProductOfferId = i.ProductOfferId,
                     Quantity = i.Quantity,
@@ -52,7 +52,7 @@ namespace OnlineShop.Infrastructure.Repositories
 
         public async Task<UserAddress?> GetUserAddressByIdAsync(int addressId)
         {
-            return await _context.Addresses
+            return await _context.Addresses.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == addressId && !a.IsDeleted);
         }
 
@@ -85,7 +85,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     Title = order.ShippingMethod.Title,
                     Cost = order.ShippingMethod.Price
                 },
-                ShippingAddress = new UserAddressReadModel
+                ShippingAddress = order.ShippingAddress.UserId != order.UserId ? new UserAddressReadModel() : new UserAddressReadModel
                 {
                     Id = order.ShippingAddress.Id,
                     Name = order.ShippingAddress.Name,
@@ -94,7 +94,7 @@ namespace OnlineShop.Infrastructure.Repositories
                     PostalCode = order.ShippingAddress.PostalCode,
                     FullAddress = order.ShippingAddress.FullAddress
                 },
-                Items = order.Items.Select(i => new OrderItemReadModel
+                Items = order.Items.Where(i => !i.IsDeleted).Select(i => new OrderItemReadModel
                 {
                     ProductOfferId = i.ProductOfferId,
                     Quantity = i.Quantity,
@@ -118,13 +118,42 @@ namespace OnlineShop.Infrastructure.Repositories
                 .FirstOrDefaultAsync(o => o.Id == orderId && !o.IsDeleted);
         }
 
-        public Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default)
+        public async Task LockForUpdateAsync(int orderId, CancellationToken cancellationToken = default)
         {
-            return _context.Database.ExecuteSqlInterpolatedAsync(
+            await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT 1 FROM \"Orders\" WHERE \"Id\" = {orderId} FOR UPDATE", cancellationToken);
+            // The context may span reservation and post-dispatch transactions. Do not
+            // let tracked snapshots hide a concurrent settlement under this row lock.
+            var tracked = _context.ChangeTracker.Entries<Order>()
+                .SingleOrDefault(e => e.Entity.Id == orderId && e.State == EntityState.Unchanged);
+            if (tracked != null) await tracked.ReloadAsync(cancellationToken);
         }
 
 
+
+        // Called only inside the application transaction. Lock the cart before reading
+        // its items and lock offers in deterministic order across competing checkouts.
+        public async Task LockCheckoutAsync(int userId, int addressId, int shippingMethodId,
+            int paymentMethodId, string? code, CancellationToken ct)
+        {
+            if (_context.Database.CurrentTransaction == null)
+                throw new InvalidOperationException("Checkout requires a transaction.");
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Carts\" WHERE \"UserId\" = {userId} AND NOT \"IsDeleted\" FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT i.\"Id\" FROM \"CartItems\" i JOIN \"Carts\" c ON c.\"Id\" = i.\"CartId\" WHERE c.\"UserId\" = {userId} AND NOT c.\"IsDeleted\" ORDER BY i.\"Id\" FOR UPDATE OF i", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT o.\"Id\" FROM \"ProductOffers\" o WHERE o.\"Id\" IN (SELECT i.\"ProductOfferId\" FROM \"CartItems\" i JOIN \"Carts\" c ON c.\"Id\" = i.\"CartId\" WHERE c.\"UserId\" = {userId} AND NOT c.\"IsDeleted\" AND NOT i.\"IsDeleted\" AND i.\"IsActive\") ORDER BY o.\"Id\" FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Addresses\" WHERE \"Id\" = {addressId} AND \"UserId\" = {userId} FOR UPDATE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"ShippingMethods\" WHERE \"Id\" = {shippingMethodId} FOR SHARE", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"PaymentMethod\" WHERE \"Id\" = {paymentMethodId} FOR SHARE", ct);
+            if (code != null)
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"DiscountCode\" WHERE \"Code\" = {code} AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR UPDATE", ct);
+        }
 
         public async Task<OrderReadModel?> AddItemToOrderAsync(
             int orderId,
@@ -153,7 +182,7 @@ namespace OnlineShop.Infrastructure.Repositories
 
 
 
-        public async Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId)
+        public async Task<bool> DeleteOrderByUserIdAsJobAsync(int orderId, int userId, int? actorId = null)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync();
             await LockForUpdateAsync(orderId);
@@ -165,17 +194,23 @@ namespace OnlineShop.Infrastructure.Repositories
                     (o.Status == OrderStatus.Pending || o.Status == OrderStatus.Confirmed));
 
             if (order == null) return false;
-            order.DeleteOrder(userId);
+            // Any historical payment attempt, including deleted rows, is a hold.
+            // Expiry and manual cancellation use exactly the same order lock.
+            if (order.Status != OrderStatus.Pending || await HasPaymentAttemptAsync(orderId, CancellationToken.None))
+                return false;
+            await LockReservationRowsAsync(orderId, order.DiscountCodeId, CancellationToken.None);
+            await ReleaseCouponAsync(order, actorId ?? userId, CancellationToken.None);
             var orderItems = await _context.OrderItems
-                .Where(oi => oi.OrderId == orderId)
+                .Where(oi => oi.OrderId == orderId && !oi.IsDeleted)
                 .ToListAsync();
-            if (orderItems == null) return false;
-            foreach (var item in orderItems)
+            foreach (var item in orderItems.Where(i => !i.IsDeleted))
             {
                 var offer = await _context.ProductOffers.FirstOrDefaultAsync(o => o.Id == item.ProductOfferId);
-                offer.increaseInventory(item.Quantity, userId);
-                item.Delete(userId);
+                if (offer == null) throw new DomainException("پیشنهاد محصول یافت نشد.");
+                offer.increaseInventory(item.Quantity, actorId ?? userId);
+                item.Delete(actorId ?? userId);
             }
+            order.DeleteOrder(actorId ?? userId);
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();
             return true;
@@ -190,12 +225,15 @@ namespace OnlineShop.Infrastructure.Repositories
             decimal discountAmount,
             int? discountCodeId)
         {
+            if (!await _context.Addresses.AnyAsync(a => a.Id == shippingAddressId && a.UserId == currentUserId && a.IsActive && !a.IsDeleted))
+                return 0;
             var cart = await _context.Carts
                 .Include(c => c.Items)
                     .ThenInclude(i => i.ProductOffer)
-                .FirstOrDefaultAsync(c => c.UserId == currentUserId && !c.IsDeleted);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId && !c.IsDeleted && c.IsActive && c.Status == CartStatus.Active);
 
-            if (cart == null || !cart.Items.Any()) return 0;
+            if (cart == null || !cart.Items.Any(i => !i.IsDeleted && i.IsActive)) return 0;
+            if (_context.Database.CurrentTransaction == null) throw new InvalidOperationException("Checkout requires a transaction.");
 
             var order = Order.Create(
                 currentUserId,
@@ -205,14 +243,16 @@ namespace OnlineShop.Infrastructure.Repositories
                 shippingCost,
                 discountAmount,
                 discountCodeId);
+            if (discountCodeId.HasValue) order.RecordCouponReservation(currentUserId);
 
-            foreach (var item in cart.Items.Where(i => !i.IsDeleted))
+            foreach (var item in cart.Items.Where(i => !i.IsDeleted && i.IsActive))
             {
                 item.ProductOffer.DecreaseInventory(item.Quantity, currentUserId);
                 order.AddItem(item.ProductOffer, item.Quantity, currentUserId);
                 item.Delete(currentUserId);
             }
 
+            cart.Touch(currentUserId);
             await _context.Orders.AddAsync(order);
             await _context.SaveChangesAsync();
             return order.Id;
@@ -303,6 +343,77 @@ namespace OnlineShop.Infrastructure.Repositories
             order.RemoveDiscountCode(currentUserId);
             await _context.SaveChangesAsync();
             return true;
+        }
+
+        // The application owns the transaction and order row lock. Pending orders
+        // with any payment attempt must go through payment reconciliation instead.
+        public async Task<bool> CancelPendingOrderAsync(int orderId, int ownerId, int actorId, CancellationToken ct)
+        {
+            var order = await _context.Orders.Include(o => o.Items)
+                .ThenInclude(i => i.ProductOffer)
+                .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == ownerId && !o.IsDeleted && o.Status == OrderStatus.Pending, ct);
+            if (order == null || await HasPaymentAttemptAsync(orderId, ct))
+                return false;
+            await LockReservationRowsAsync(orderId, order.DiscountCodeId, ct);
+            await ReleaseCouponAsync(order, actorId, ct);
+            order.Cancel(actorId);
+            foreach (var item in order.Items.Where(i => !i.IsDeleted))
+            {
+                if (item.ProductOffer == null) throw new DomainException("پیشنهاد محصول یافت نشد.");
+                item.ProductOffer.increaseInventory(item.Quantity, actorId);
+            }
+            await _context.SaveChangesAsync(ct);
+            return true;
+        }
+
+        public Task<bool> HasPaymentAttemptAsync(int orderId, CancellationToken ct) =>
+            _context.Set<Payment>().AnyAsync(p => p.OrderId == orderId, ct);
+
+        public async Task ReleaseBoundReservationAsync(Order order, Payment payment, int actorId, CancellationToken ct)
+        {
+            if (_context.Database.CurrentTransaction == null || order.Status != OrderStatus.Pending ||
+                order.IsDeleted || payment.OrderId != order.Id ||
+                payment.Status != global::Domain.Enums.Domain.Enums.PaymentStatus.Cancelled ||
+                payment.ReconciliationState != Payment.ReservationReleased ||
+                (order.DiscountCodeId != null && order.CouponReservationHeld != true))
+                throw new DomainException("Payment reservation is not releasable.");
+            await LockReservationRowsAsync(order.Id, order.DiscountCodeId, ct);
+            var items = await _context.OrderItems.Where(i => i.OrderId == order.Id && !i.IsDeleted).ToListAsync(ct);
+            if (items.Count == 0) throw new DomainException("Reservation has no order items.");
+            await ReleaseCouponAsync(order, actorId, ct);
+            foreach (var item in items)
+            {
+                var offer = await _context.ProductOffers.SingleOrDefaultAsync(o => o.Id == item.ProductOfferId, ct);
+                if (offer == null) throw new DomainException("Reserved offer not found.");
+                offer.increaseInventory(item.Quantity, actorId);
+                // Keep order and item history; Cancelled + released payment prevents repeat release.
+            }
+            order.Cancel(actorId);
+        }
+
+        private async Task LockReservationRowsAsync(int orderId, int? couponId, CancellationToken ct)
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT o.\"Id\" FROM \"ProductOffers\" o WHERE o.\"Id\" IN (SELECT i.\"ProductOfferId\" FROM \"OrderItems\" i WHERE i.\"OrderId\" = {orderId} AND NOT i.\"IsDeleted\") ORDER BY o.\"Id\" FOR UPDATE", ct);
+            if (couponId.HasValue)
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"DiscountCode\" WHERE \"Id\" = {couponId.Value} FOR UPDATE", ct);
+            // A previously loaded offer must not overwrite stock committed by a
+            // checkout while this transaction was waiting for its lock.
+            var ids = await _context.OrderItems.Where(i => i.OrderId == orderId && !i.IsDeleted)
+                .Select(i => i.ProductOfferId).Distinct().ToListAsync(ct);
+            foreach (var entry in _context.ChangeTracker.Entries<ProductOffers>().Where(e => ids.Contains(e.Entity.Id)).ToList())
+                await entry.ReloadAsync(ct);
+        }
+
+        private async Task ReleaseCouponAsync(Order order, int actorId, CancellationToken ct)
+        {
+            if (order.CouponReservationHeld != true) return;
+            var coupon = await _context.DiscountCode.SingleOrDefaultAsync(c => c.Id == order.DiscountCodeId, ct);
+            if (coupon == null) throw new DomainException("رزرو تخفیف پیدا نشد.");
+            await _context.Entry(coupon).ReloadAsync(ct);
+            coupon.ReleaseReservedUse(actorId);
+            order.RecordCouponRelease(actorId);
         }
     }
 }

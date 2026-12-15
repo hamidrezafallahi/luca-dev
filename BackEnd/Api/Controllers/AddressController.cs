@@ -4,9 +4,12 @@ using Application.Dtos;
 using Application.Queries;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 
 [ApiController]
 [Route("api/[controller]")]
+[Authorize]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class AddressController : BaseController
 {
     private readonly IMediator _mediator;
@@ -16,12 +19,13 @@ public class AddressController : BaseController
         _mediator = mediator;
     }
     [HttpGet]
-    //[Authorize(Policy = "AdminOnly")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
     public async Task<ActionResult<List<UserAddressDto>>> GetAll([FromQuery] GetAddressesQuery query)
     {
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -31,6 +35,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(new GetUserAddressByIdQuery { Id = id });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
     [HttpGet("ByUserId/{userId}")]
@@ -39,6 +44,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(new GetUserAddressByUserIdQuery { UserId = userId });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
     [HttpGet("ByUser")]
@@ -47,6 +53,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(new GetUserAddressByUserQuery());
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
     [HttpGet("default")]
@@ -56,6 +63,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(query);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -66,6 +74,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -76,6 +85,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
   
@@ -88,6 +98,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -110,6 +121,7 @@ public class AddressController : BaseController
         var result = await _mediator.Send(new DeleteUserAddressCommand { Id = id });
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
 
     }

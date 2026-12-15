@@ -93,12 +93,11 @@ function ProductCard({ product }: { product: IDetailedProductOffer }) {
   const router = useRouter();
   const handleAddToCart = async (product: IDetailedProductOffer) => {
     if (isAuthenticated) {
-      console.log(product)
       try {
         const syncCartResponse = await addToShoppingCart({
           url: '/CartItems',
           body: {
-            productId: product.id,
+            productId: product.productId,
             productOfferId: product.id,
             quantity: 1,
           },
@@ -112,7 +111,7 @@ function ProductCard({ product }: { product: IDetailedProductOffer }) {
     } else {
 dispatch(addToCart({
   product: {
-    id: product.id,
+    id: product.productId,
     productOfferId: product.id,
     name: product.productName,
     description: product.productDescription,

@@ -27,6 +27,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -43,24 +44,26 @@ namespace WebApi.Controllers
             });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // POST: api/shippingmethods
         [HttpPost]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Create([FromBody] CreateShippingMethodCommand command)
         {
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
 
         // PUT: api/shippingmethods/5
         [HttpPut]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Update([FromBody] UpdateShippingMethodCommand command)
         {
@@ -68,10 +71,12 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
        
         [HttpPut("set-default")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
         public async Task<ActionResult<IdDto>> SetDefaultShippingMethod(int shippingMethodId)
         {
             var command = new SetDefaultShippingMethodCommand
@@ -81,10 +86,11 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         [HttpPut("active")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Active([FromBody] ActiveShippingMethodCommand command)
         {
@@ -94,18 +100,20 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
+        [Authorize(Roles = "SuperAdmin,Admin")]
 
         public async Task<ActionResult<IdDto>> Delete(int id)
         {
             var result = await _mediator.Send(new DeleteShippingMethodCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
 
         }

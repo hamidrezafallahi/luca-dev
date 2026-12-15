@@ -12,6 +12,7 @@ namespace WebApi.Controllers
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public class CartsController : BaseController
     {
         private readonly IMediator _mediator;
@@ -22,10 +23,12 @@ namespace WebApi.Controllers
         }
 
         [HttpGet]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<List<CartDto>>> GetAll([FromQuery] GetAllCartsQuery query)
         {
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -36,30 +39,32 @@ namespace WebApi.Controllers
         {
             var result = await _mediator.Send(new GetCartByIdQuery { Id = id });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
 
         }
 
         [HttpGet("detailcart/{id}")]
-        public async Task<ActionResult<CartDto>> GetDetailCartById([FromQuery] GetDetailCartByIdQuery query)
+        public async Task<ActionResult<CartDto>> GetDetailCartById(int id)
         {
           
 
-            var result = await _mediator.Send(query);
+            var result = await _mediator.Send(new GetDetailCartByIdQuery { Id = id });
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
 
         [HttpGet("byUserId")]
-        //[Authorize(Roles ="Admin")]
         public async Task<ActionResult<IEnumerable<CartDto>>> GetCartsByUserId([FromQuery] GetCartsByUserIdQuery query)
         {
  
             var result = await _mediator.Send(query);
             if (result.IsUnauthorized) return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -70,6 +75,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -81,6 +87,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -91,6 +98,7 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
@@ -106,11 +114,13 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
 
         [HttpPut("active")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> Active([FromBody] ActiveCartCommand command)
         {
             if (!ModelState.IsValid)
@@ -119,15 +129,18 @@ namespace WebApi.Controllers
             var result = await _mediator.Send(command);
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
 
             return Ok(result);
         }
         [HttpDelete("{Id}")]
+        [Authorize(Roles = "SuperAdmin,Admin,StoreManager")]
         public async Task<ActionResult<IdDto>> Delete(int id)
         {
             var result = await _mediator.Send(new DeleteCartCommand { Id = id });
             if (result.IsUnauthorized)
                 return Unauthorized(result);
+            if (result.IsForbidden) return StatusCode(403, result);
             return Ok(result);
         }
         

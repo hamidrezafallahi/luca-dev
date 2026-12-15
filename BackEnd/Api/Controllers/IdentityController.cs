@@ -61,25 +61,29 @@ public async Task<IActionResult> RefreshToken(
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
     [HttpPut("changepassword")]
+    [Authorize]
     public async Task<ActionResult<bool>> ChangePassword([FromBody] ChangeUserPasswordCommand command)
     {
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
     [HttpPut("role")]
     [Authorize(Roles = "SuperAdmin,Admin")]
-    public async Task<ActionResult<bool>> ChangeRole([FromBody] SetUserRoleCommand command)
+    public async Task<ActionResult<bool>> ChangeRole([FromBody] global::SetUserRoleCommand command)
     {
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
 
@@ -94,6 +98,7 @@ public async Task<IActionResult> RefreshToken(
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
 
         return Ok(result);
     }
@@ -107,6 +112,7 @@ public async Task<IActionResult> RefreshToken(
         var result = await _mediator.Send(command);
         if (result.IsUnauthorized)
             return Unauthorized(result);
+        if (result.IsForbidden) return StatusCode(403, result);
         return Ok(result);
     }
    

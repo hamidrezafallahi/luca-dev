@@ -1,4 +1,7 @@
 # T05.ARCH — Agent-ready platform, revised decision
+
+> **Current decision (2026-12-11):** [T05.ARCH.2 MCP-first](T05-MCP-FIRST.md) supersedes REST-first for new article publishing. Preserve site-owned capabilities and security; the rest of this document records the historical pilot.
+
 Status: implementation pilot / review pending. 2026-12-11. Baseline master 247c04e915314c1f32dd32899547c3b122558eae. Supersedes Studio-specific naming in unmerged PR #3. Same independent branch preserves review history. No production changes.
 
 ## Decision

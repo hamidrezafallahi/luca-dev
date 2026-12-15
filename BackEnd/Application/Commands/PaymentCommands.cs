@@ -22,6 +22,9 @@ namespace Application.Commands
         public string Authority { get; set; } = string.Empty;
         public string Status { get; set; } = string.Empty;
         public int? OrderId { get; set; }
+        // Explicit provider routing; browser values never authorize settlement.
+        public string? ProviderCode { get; set; }
+        public string? ExternalOrderId { get; set; }
     }
 
     public class MarkPaymentAsPaidCommand : IRequest<ServiceResult<IdDto>>

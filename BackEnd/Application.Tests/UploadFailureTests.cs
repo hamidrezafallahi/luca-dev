@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Claims;
 using Application.Commands;
+using Application.Capabilities.Content;
 using Application.Common.Interfaces;
 using Application.Handler.CommandHandler;
 using Common;
@@ -486,6 +487,7 @@ public class UploadFailureTests
     {
         var users = new Table<User>();
         var user = User.Create("Sara", "sara@example.com", "09120000000", "");
+        typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(user, 1);
         user.SetImage(Stored, 1);
         users.Rows.Add(user);
         var failing = new FakeUploader(failure);
@@ -526,7 +528,24 @@ public class UploadFailureTests
         new(table.Repository<ICategoryRepository>(), SignedIn(), uploader, table);
 
     private static BlogCommandHandler Blogs(Table<Blog> table, FakeUploader uploader) =>
-        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table);
+        new(table.Repository<IBlogRepository>(), null!, SignedIn(), uploader, table, new NoAssetArticles());
+
+    private sealed class NoAssetArticles : IArticleIntegrationStore
+    {
+        public IQueryable<Blog> Blogs => throw new NotSupportedException();
+        public IQueryable<User> Users => throw new NotSupportedException();
+        public IQueryable<BlogTag> BlogTags => throw new NotSupportedException();
+        public IQueryable<Tag> Tags => throw new NotSupportedException();
+        public IQueryable<ArticleIntegrationMedia> Media => throw new NotSupportedException();
+        public IQueryable<ArticleIntegrationLink> Links => throw new NotSupportedException();
+        public Task<bool> IsAssetManagedAsync(int blogId, CancellationToken ct) => Task.FromResult(false);
+        public void Add(Blog blog) => throw new NotSupportedException();
+        public void Add(BlogTag tag) => throw new NotSupportedException();
+        public void Add(ArticleIntegrationMedia media) => throw new NotSupportedException();
+        public void Add(ArticleIntegrationLink link) => throw new NotSupportedException();
+        public Task SaveAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<ArticleOutcome> WriteAsync(Func<Task<ArticleOutcome>> operation, CancellationToken ct) => throw new NotSupportedException();
+    }
 
     private static SlideCommandHandler Slides(Table<Slide> table, FakeUploader uploader) =>
         new(

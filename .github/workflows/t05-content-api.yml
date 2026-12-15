@@ -5,7 +5,16 @@ on:
     branches: [master]
     paths:
       - 'BackEnd/Application/Capabilities/Content/**'
+      - 'BackEnd/Application/Capabilities/Administration/**'
+      - 'BackEnd/Application/Common/Interfaces/ISeoOpsService.cs'
+      - 'BackEnd/Infrastructure/Services/SeoOpsService.cs'
+      - 'BackEnd/Application.Tests/AdministrativeSeoTests.cs'
+      - 'BackEnd/Application/Capabilities/Customer/**'
       - 'BackEnd/Domain/Entities/ArticleIntegrationLink.cs'
+      - 'BackEnd/Domain/Entities/ArticleIntegrationMedia.cs'
+      - 'BackEnd/Infrastructure/Services/ArticleMediaCodec.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BlogTagCommandHandler.cs'
+      - 'BackEnd/Api/Controllers/BlogTagsController.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'
       - 'BackEnd/Api/Integrations/**'
@@ -16,7 +25,41 @@ on:
       - 'BackEnd/Api/Program.cs'
       - 'BackEnd/Api/Security/ServiceIdentity*.cs'
       - 'BackEnd/Application/Handler/QueryHandler/Blog*QueryHandler*.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BlogCommandsHandler.cs'
+      - 'BackEnd/Api/Controllers/BlogsController.cs'
+      - 'BackEnd/Application.Tests/UploadFailureTests.cs'
       - 'BackEnd/Application.Tests/ArticleIntegration*Tests.cs'
+      - 'BackEnd/Application.Tests/CommerceOwnershipTests.cs'
+      - 'BackEnd/Application.Tests/CheckoutPaymentSecurityTests.cs'
+      - 'BackEnd/Application.Tests/KartikPaymentGatewayTests.cs'
+      - 'BackEnd/Application/Common/Interfaces/IPaymentGateway.cs'
+      - 'BackEnd/Application/Common/Interfaces/PaymentProviderResolver.cs'
+      - 'BackEnd/Application/Handler/CommandHandler/BoundPaymentLifecycle.cs'
+      - 'BackEnd/Infrastructure/Analytics/AnalyticsConversions.cs'
+      - 'BackEnd/Infrastructure/Jobs/PaymentReconciliationJob.cs'
+      - 'BackEnd/Domain/Entities/PaymentWebhookEvent.cs'
+      - 'BackEnd/Api/Controllers/PaymentWebhooksController.cs'
+      - 'BackEnd/Application/Common/PaymentGatewayIdentity.cs'
+      - 'BackEnd/Domain/Entities/Payment .cs'
+      - 'BackEnd/Domain/Enums/PaymentStatus.cs'
+      - 'BackEnd/Infrastructure/Repository/PaymentRepository.cs'
+      - 'BackEnd/Application.Tests/PaymentTestActor.cs'
+      - 'BackEnd/Application.Tests/AnalyticsPaymentTests.cs'
+      - 'BackEnd/Application.Tests/PaymentQueryHandlersTests.cs'
+      - 'BackEnd/Application/Common/CheckoutPricing.cs'
+      - 'BackEnd/Application/Handler/**/Payment*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/Discount*Handler*.cs'
+      - 'BackEnd/Application/Handler/**/ShippingMethod*Handler*.cs'
+      - 'BackEnd/Api/Controllers/*Payment*Controller.cs'
+      - 'BackEnd/Infrastructure/Services/payment/**'
+      - 'BackEnd/Application/Handler/**/Cart*Handler.cs'
+      - 'BackEnd/Application/Handler/**/CardQueryHandler.cs'
+      - 'BackEnd/Application/Handler/**/Order*Handler.cs'
+      - 'BackEnd/Application/Common/CustomerAccess.cs'
+      - 'BackEnd/Api/Controllers/Cart*Controller*.cs'
+      - 'BackEnd/Api/Controllers/Order*Controller.cs'
+      - 'BackEnd/Infrastructure/Repository/Cart*Repository.cs'
+      - 'BackEnd/Infrastructure/Repository/Order*Repository.cs'
       - '.github/workflows/t05-content-api.yml'
 permissions:
   contents: read
@@ -53,12 +96,19 @@ jobs:
       - run: dotnet restore BackEnd/OnlineShop.sln
       - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - run: dotnet tool install --global dotnet-ef --version 10.0.16
+      - name: Scaffold delegated approval migration candidate if absent
+        run: |
+          if ! compgen -G 'BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval.cs' >/dev/null; then
+            dotnet ef migrations add AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output-dir Migrations
+            touch t05-approval-migration-not-committed
+          fi
+      - run: dotnet build BackEnd/OnlineShop.sln --no-restore
       - name: Verify committed migration and model drift
         run: |
           git ls-files 'BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks.cs' | grep -q AddArticleIntegrationLinks
           dotnet ef migrations has-pending-model-changes --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
       - name: Generate SQL for review
-        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
+        run: dotnet ef migrations script 20261209123000_AddHeroCopyAnchorAndMarqueeBackground 20261211124737_AddArticleIntegrationLinks --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-content-migration.sql
       - name: Guard migration scope
         run: |
           if grep -Eq '^(UPDATE|DELETE FROM|ALTER TABLE|DROP TABLE) ' t05-content-migration.sql; then
@@ -66,14 +116,144 @@ jobs:
             exit 1
           fi
           grep -q 'CREATE TABLE "ArticleIntegrationLinks"' t05-content-migration.sql
+      - name: Generate delegated approval delta
+        run: dotnet ef migrations script 20261211124737_AddArticleIntegrationLinks 20261211133714_AddDelegatedArticleApproval --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-delegated-approval.sql
+      - name: Review payment evidence migration scope
+        run: |
+          dotnet ef migrations script 20261211133714_AddDelegatedArticleApproval 20261212120000_AddPaymentReconciliationEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-payment-evidence.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-payment-evidence.sql').read_text()
+          statements = [s.strip() for s in sql.split(';') if s.strip()]
+          expected = {
+              'ALTER TABLE "Payment" ADD "GatewayAuthority" character varying(200)',
+              'ALTER TABLE "Payment" ADD "GatewayReference" character varying(200)',
+              'ALTER TABLE "Orders" ADD "CouponReservationHeld" boolean',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayAuthority" ON "Payment" ("GatewayAuthority")',
+              'CREATE UNIQUE INDEX "IX_Payment_GatewayReference" ON "Payment" ("GatewayReference")',
+          }
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          assert actual == expected, actual
+          PY
+      - name: Review article lifecycle migration scope
+        run: |
+          dotnet ef migrations script 20261212120000_AddPaymentReconciliationEvidence 20261212130000_AddArticleLifecycleEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-article-lifecycle.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-article-lifecycle.sql').read_text()
+          statements = [s.strip() for s in sql.split(';') if s.strip()]
+          expected = {
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleExpectedSlug" character varying(200)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleImportedSlug" character varying(200)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "LifecycleRequestHash" character varying(64)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "ReplacedArticleId" integer',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "SupersededByArticleId" integer',
+          }
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          assert actual == expected, actual
+          PY
+      - name: Review article asset migration scope
+        run: |
+          dotnet ef migrations script 20261212130000_AddArticleLifecycleEvidence 20261212140000_AddArticleAssetEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output t05-article-assets.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('t05-article-assets.sql').read_text()
+          statements = [' '.join(s.split()) for s in sql.split(';') if s.strip()]
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP '))}
+          expected = {
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "AssetMediaHash" character varying(64)',
+              'ALTER TABLE "ArticleIntegrationLinks" ADD "AssetTagHash" character varying(64)',
+              'CREATE TABLE "ArticleIntegrationMedia" ("BlogId" integer NOT NULL, "Bytes" bytea NOT NULL, "Height" integer NOT NULL, "Sha256" character varying(64) NOT NULL, "Width" integer NOT NULL, CONSTRAINT "PK_ArticleIntegrationMedia" PRIMARY KEY ("BlogId"), CONSTRAINT "FK_ArticleIntegrationMedia_Blogs_BlogId" FOREIGN KEY ("BlogId") REFERENCES "Blogs" ("Id") ON DELETE RESTRICT)',
+          }
+          # Normalize only whitespace around the CREATE TABLE parentheses.
+          actual = {s.replace('( "', '("').replace(' )', ')') for s in actual}
+          assert actual == expected, actual
+          PY
+      - name: Review bound payment evidence migration scope
+        run: |
+          dotnet ef migrations script 20261212140000_AddArticleAssetEvidence 20261213110000_AddBoundPaymentEvidence --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output luc-pay-bound-evidence.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('luc-pay-bound-evidence.sql').read_text()
+          statements = [' '.join(s.split()) for s in sql.split(';') if s.strip()]
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP ', 'TRUNCATE '))}
+          expected = {
+              "ALTER TABLE \"Payment\" ADD \"ProviderCode\" character varying(50)",
+              "ALTER TABLE \"Payment\" ADD \"MerchantIdentity\" character varying(200)",
+              "ALTER TABLE \"Payment\" ADD \"ProviderEnvironment\" character varying(16)",
+              "ALTER TABLE \"Payment\" ADD \"ExternalOrderId\" character varying(100)",
+              "ALTER TABLE \"Payment\" ADD \"ProviderPaymentId\" character varying(200)",
+              "ALTER TABLE \"Payment\" ADD \"ProviderPaymentUrl\" character varying(500)",
+              "ALTER TABLE \"Payment\" ADD \"RequestedFeePayer\" character varying(16)",
+              "ALTER TABLE \"Payment\" ADD \"ActualPayableAmount\" decimal(18,2)",
+              "ALTER TABLE \"Payment\" ADD \"ProviderFee\" decimal(18,2)",
+              "ALTER TABLE \"Payment\" ADD \"UniqueAmountAdjustment\" decimal(18,2)",
+              "ALTER TABLE \"Payment\" ADD \"ProviderCreatedAt\" timestamp with time zone",
+              "ALTER TABLE \"Payment\" ADD \"ProviderExpiresAt\" timestamp with time zone",
+              "ALTER TABLE \"Payment\" ADD \"ProviderPaidAt\" timestamp with time zone",
+              "ALTER TABLE \"Payment\" ADD \"ProviderVerifiedAt\" timestamp with time zone",
+              "ALTER TABLE \"Payment\" ADD \"ConfirmationSource\" character varying(32)",
+              "ALTER TABLE \"Payment\" ADD \"ReconciliationState\" integer",
+              "CREATE UNIQUE INDEX \"IX_Payment_ProviderExternalOrder\" ON \"Payment\" (\"ProviderCode\", \"MerchantIdentity\", \"ProviderEnvironment\", \"ExternalOrderId\")",
+              "CREATE UNIQUE INDEX \"IX_Payment_ProviderPaymentId\" ON \"Payment\" (\"ProviderCode\", \"MerchantIdentity\", \"ProviderEnvironment\", \"ProviderPaymentId\")",
+              "ALTER TABLE \"Payment\" ADD CONSTRAINT \"CK_Payment_ProviderBinding\" CHECK ((\"ProviderCode\" IS NULL AND \"MerchantIdentity\" IS NULL AND \"ProviderEnvironment\" IS NULL AND \"ExternalOrderId\" IS NULL AND \"RequestedFeePayer\" IS NULL AND \"ReconciliationState\" IS NULL AND \"ProviderPaymentId\" IS NULL AND \"ProviderPaymentUrl\" IS NULL AND \"ActualPayableAmount\" IS NULL AND \"ProviderFee\" IS NULL AND \"UniqueAmountAdjustment\" IS NULL AND \"ProviderCreatedAt\" IS NULL AND \"ProviderExpiresAt\" IS NULL AND \"ProviderPaidAt\" IS NULL AND \"ProviderVerifiedAt\" IS NULL AND \"ConfirmationSource\" IS NULL) OR (\"ProviderCode\" IS NOT NULL AND \"MerchantIdentity\" IS NOT NULL AND \"ProviderEnvironment\" IS NOT NULL AND \"ExternalOrderId\" IS NOT NULL AND \"RequestedFeePayer\" IS NOT NULL AND \"ReconciliationState\" IS NOT NULL AND \"ProviderEnvironment\" IN ('test', 'live') AND \"RequestedFeePayer\" IN ('merchant', 'customer')))",
+              "ALTER TABLE \"Payment\" ADD CONSTRAINT \"CK_Payment_ProviderEvidence\" CHECK ((\"ProviderPaymentId\" IS NULL AND \"ProviderPaymentUrl\" IS NULL AND \"ActualPayableAmount\" IS NULL AND \"ProviderFee\" IS NULL AND \"UniqueAmountAdjustment\" IS NULL AND \"ProviderCreatedAt\" IS NULL AND \"ProviderExpiresAt\" IS NULL) OR (\"ProviderPaymentId\" IS NOT NULL AND \"ProviderPaymentUrl\" IS NOT NULL AND \"ActualPayableAmount\" IS NOT NULL AND \"ProviderFee\" IS NOT NULL AND \"UniqueAmountAdjustment\" IS NOT NULL AND \"ProviderCreatedAt\" IS NOT NULL AND \"ProviderExpiresAt\" IS NOT NULL AND \"ProviderCode\" IS NOT NULL AND \"ActualPayableAmount\" > 0 AND \"ProviderFee\" >= 0 AND \"UniqueAmountAdjustment\" >= 0 AND \"ActualPayableAmount\" = \"Amount\" + \"UniqueAmountAdjustment\" + CASE WHEN \"RequestedFeePayer\" = 'customer' THEN \"ProviderFee\" ELSE 0 END AND (\"ProviderEnvironment\" <> 'test' OR \"ProviderFee\" = 0) AND \"ProviderExpiresAt\" > \"ProviderCreatedAt\"))",
+          }
+          assert actual == expected, actual ^ expected
+          assert all(s.startswith('INSERT INTO "__EFMigrationsHistory"') for s in statements if s.startswith('INSERT '))
+          PY
+      - name: Review webhook inbox migration scope
+        run: |
+          dotnet ef migrations script 20261213110000_AddBoundPaymentEvidence 20261213120000_AddPaymentWebhookInbox --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj --output luc-pay-webhook-inbox.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          sql = Path('luc-pay-webhook-inbox.sql').read_text()
+          statements = [' '.join(s.split()) for s in sql.split(';') if s.strip()]
+          actual = {s for s in statements if s.startswith(('ALTER ', 'CREATE ', 'UPDATE ', 'DELETE ', 'DROP ', 'TRUNCATE '))}
+          expected = {
+              'ALTER TABLE "Payment" ADD "LastReconciledAt" timestamp with time zone',
+              'CREATE TABLE "PaymentWebhookEvents" ("ProviderCode" character varying(50) NOT NULL, "MerchantIdentity" character varying(200) NOT NULL, "Environment" character varying(16) NOT NULL, "EventId" character varying(200) NOT NULL, "EventType" character varying(32) NOT NULL, "ProviderPaymentId" character varying(200), "ExternalOrderId" character varying(100), "ReceivedAt" timestamp with time zone NOT NULL, "NextAttemptAt" timestamp with time zone NOT NULL, "ProcessedAt" timestamp with time zone, CONSTRAINT "PK_PaymentWebhookEvents" PRIMARY KEY ("ProviderCode", "MerchantIdentity", "Environment", "EventId"))',
+              'CREATE INDEX "IX_PaymentWebhookEvents_ProcessedAt_NextAttemptAt" ON "PaymentWebhookEvents" ("ProcessedAt", "NextAttemptAt")',
+          }
+          actual = {s.replace('( "', '("').replace(' )', ')') for s in actual}
+          assert actual == expected, actual ^ expected
+          assert all(s.startswith('INSERT INTO "__EFMigrationsHistory"') for s in statements if s.startswith('INSERT '))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: t05-content-migration-review
           path: |
+            BackEnd/Infrastructure/Migrations/*_AddDelegatedArticleApproval*.cs
+            t05-delegated-approval.sql
+            t05-payment-evidence.sql
+            t05-article-lifecycle.sql
+            t05-article-assets.sql
+            luc-pay-bound-evidence.sql
+            luc-pay-webhook-inbox.sql
+            BackEnd/Infrastructure/Migrations/*_AddPaymentWebhookInbox*.cs
+            BackEnd/Infrastructure/Migrations/*_AddBoundPaymentEvidence*.cs
+            BackEnd/Infrastructure/Migrations/*_AddArticleAssetEvidence*.cs
+            BackEnd/Infrastructure/Migrations/*_AddArticleLifecycleEvidence*.cs
+            BackEnd/Infrastructure/Migrations/*_AddPaymentReconciliationEvidence*.cs
             BackEnd/Infrastructure/Migrations/*_AddArticleIntegrationLinks*.cs
             BackEnd/Infrastructure/Migrations/AppDbContextModelSnapshot.cs
             t05-content-migration.sql
           if-no-files-found: error
       - name: Apply shop migrations only to disposable PostgreSQL
         run: dotnet ef database update --no-build --context AppDbContext --project BackEnd/Infrastructure/Infrastructure.csproj --startup-project BackEnd/Api/Api.csproj
-      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests"
+      - run: dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --filter "FullyQualifiedName~AdministrativeSeoTests|FullyQualifiedName~ArticleIntegrationTests|FullyQualifiedName~ArticleIntegrationPostgresTests|FullyQualifiedName~AgentInterfaceTests|FullyQualifiedName~UploadFailureTests|FullyQualifiedName~CommerceOwnershipTests|FullyQualifiedName~CheckoutPaymentSecurityTests|FullyQualifiedName~KartikPaymentGatewayTests|FullyQualifiedName~AnalyticsPaymentTests|FullyQualifiedName~PaymentQueryHandlersTests"
+      - name: Require reviewed committed delegated migration
+        run: |
+          if [ -f t05-approval-migration-not-committed ]; then
+            echo "Review and commit delegated approval migration before merge."
+            exit 1
+          fi
+          if grep -Eq '^(UPDATE|DELETE FROM|DROP TABLE|DROP INDEX|CREATE TABLE) ' t05-delegated-approval.sql; then
+            echo "Unexpected changes in delegated approval migration."
+            exit 1
+          fi
+          if grep '^ALTER TABLE ' t05-delegated-approval.sql | grep -v '^ALTER TABLE "ArticleIntegrationLinks" ADD '; then
+            echo "Unexpected table alteration."
+            exit 1
+          fi
+          grep -q 'ADD "ExternalApprovalId"' t05-delegated-approval.sql

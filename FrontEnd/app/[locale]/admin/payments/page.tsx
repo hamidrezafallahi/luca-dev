@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   ApiRequestError,
@@ -9,6 +9,7 @@ import {
   readApiResult,
 } from '@lib/apiError';
 import { fetchWithAuth } from '@lib/client-auth';
+import PaymentProviderSettings from './providerSettings';
 
 type Payment = {
   id: number;
@@ -17,6 +18,17 @@ type Payment = {
   status: string | number;
   paymentDate: string;
   transactionId?: string | null;
+  providerCode?: string | null;
+  providerEnvironment?: string | null;
+  providerPaymentId?: string | null;
+  externalOrderId?: string | null;
+  actualPayableAmount?: number | null;
+  providerFee?: number | null;
+  feePayer?: string | null;
+  reconciliationState?: number | null;
+  confirmationSource?: string | null;
+  providerExpiresAt?: string | null;
+  lastReconciledAt?: string | null;
 };
 
 type PaymentsResponse = {
@@ -41,11 +53,12 @@ const statusLabelMap: Record<string, string> = {
   failed: 'ناموفق',
   pending: 'در انتظار',
   cancelled: 'لغو شده',
+  unknown: 'نامعلوم / در انتظار تطبیق',
 };
 
 function normalizeStatus(status: string | number) {
   if (typeof status === 'number') {
-    return ({ 1: 'pending', 2: 'success', 3: 'failed', 4: 'cancelled' } as Record<number, string>)[status] ?? 'unknown';
+    return ({ 1: 'pending', 2: 'success', 3: 'failed', 4: 'cancelled', 5: 'unknown' } as Record<number, string>)[status] ?? 'unknown';
   }
   return status.toLowerCase();
 }
@@ -66,7 +79,9 @@ export default function AdminPaymentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [providerFilter, setProviderFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,7 +90,16 @@ export default function AdminPaymentsPage() {
       setIsLoading(true);
       setError(null);
       try {
-        const response = await fetchWithAuth('/auth/bff/admin/payments?page=1&pageSize=100', {
+        const params = new URLSearchParams({ page: String(currentPage), pageSize: String(pageSize) });
+        const search = query.trim();
+        if (search) {
+          if (/^[1-9][0-9]{0,9}$/.test(search) && Number(search) <= 2147483647) params.set('orderId', search);
+          else params.set('q', search);
+        }
+        if (providerFilter !== 'all') params.set('providerCode', providerFilter);
+        if (statusFilter === 'review') params.set('reviewOnly', 'true');
+        else if (statusFilter !== 'all') params.set('status', statusFilter);
+        const response = await fetchWithAuth('/auth/bff/admin/payments?' + params, {
           cache: 'no-store',
           signal: controller.signal,
         });
@@ -96,30 +120,11 @@ export default function AdminPaymentsPage() {
 
     void loadPayments();
     return () => controller.abort();
-  }, []);
+  }, [currentPage, query, statusFilter, providerFilter, refresh]);
 
-  const filteredPayments = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    return payments.filter((payment) => {
-      const matchesQuery = normalizedQuery.length === 0 ||
-        String(payment.id).includes(normalizedQuery) ||
-        String(payment.orderId).includes(normalizedQuery) ||
-        (payment.transactionId ?? '').toLowerCase().includes(normalizedQuery);
-
-      const matchesStatus =
-        statusFilter === 'all' || normalizeStatus(payment.status) === statusFilter;
-
-      return matchesQuery && matchesStatus;
-    });
-  }, [payments, query, statusFilter]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredPayments.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const safePage = Math.min(currentPage, totalPages);
-  const paginatedPayments = filteredPayments.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize,
-  );
+  const paginatedPayments = payments;
 
   const formatAmount = (amount: number) =>
     new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';
@@ -136,15 +141,16 @@ export default function AdminPaymentsPage() {
         </span>
       </div>
 
+      <PaymentProviderSettings />
       <div>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-4">
           <input
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setCurrentPage(1);
             }}
-            placeholder="جستجو بر اساس شناسه یا تراکنش"
+            placeholder="شناسه سفارش یا شناسه تراکنش"
             className="!h-11 text-sm luca-input"
           />
 
@@ -157,13 +163,23 @@ export default function AdminPaymentsPage() {
             className="!h-11 text-sm luca-input"
           >
             <option value="all">همه وضعیت‌ها</option>
-            <option value="success">موفق</option>
-            <option value="pending">در انتظار</option>
-            <option value="failed">ناموفق</option>
+            <option value="2">موفق</option>
+            <option value="1">در انتظار</option>
+            <option value="3">ناموفق</option>
+            <option value="4">لغو شده</option>
+            <option value="5">نامعلوم</option>
+            <option value="review">نیازمند بررسی</option>
           </select>
 
+          <select className="!h-11 text-sm luca-input" value={providerFilter} onChange={event => {
+            setProviderFilter(event.target.value); setCurrentPage(1);
+          }}>
+            <option value="all">همه ارائه‌دهندگان</option>
+            <option value="Kartik">Kartik</option>
+          </select>
           <div className="flex items-center justify-end text-sm text-slate-500">
             صفحه {safePage} از {totalPages}
+            <button type="button" className="admin-btn ms-2" onClick={() => setRefresh(x => x + 1)}>به‌روزرسانی</button>
           </div>
         </div>
       </div>
@@ -176,6 +192,7 @@ export default function AdminPaymentsPage() {
                 <th className="px-4 py-3">ID</th>
                 <th className="px-4 py-3">سفارش</th>
                 <th className="px-4 py-3">مبلغ</th>
+                <th className="px-4 py-3">ارائه‌دهنده / تطبیق</th>
                 <th className="px-4 py-3">وضعیت</th>
                 <th className="px-4 py-3">تاریخ</th>
                 <th className="px-4 py-3">شناسه تراکنش</th>
@@ -184,15 +201,15 @@ export default function AdminPaymentsPage() {
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">در حال دریافت پرداخت‌ها...</td>
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">در حال دریافت پرداخت‌ها...</td>
                 </tr>
               ) : error ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-error">{error}</td>
+                  <td colSpan={7} className="px-4 py-8 text-center text-error">{error}</td>
                 </tr>
               ) : paginatedPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     رکوردی پیدا نشد.
                   </td>
                 </tr>
@@ -201,7 +218,18 @@ export default function AdminPaymentsPage() {
                   <tr key={payment.id}>
                     <td className="px-4 py-3 font-medium">#{payment.id}</td>
                     <td className="px-4 py-3">#{payment.orderId}</td>
-                    <td className="px-4 py-3">{formatAmount(payment.amount)}</td>
+                    <td className="px-4 py-3">
+                      {formatAmount(payment.amount)}
+                      {payment.actualPayableAmount != null && <div className="text-xs text-mute">واریزی: {formatAmount(payment.actualPayableAmount)}</div>}
+                      {payment.providerFee != null && <div className="text-xs text-mute">کارمزد: {formatAmount(payment.providerFee)} ({payment.feePayer === 'customer' ? 'مشتری' : 'فروشگاه'})</div>}
+                    </td>
+                    <td className="px-4 py-3 text-sm">
+                      <div>{payment.providerCode ?? 'قدیمی'} {payment.providerEnvironment && '(' + payment.providerEnvironment + ')'}</div>
+                      <div className="text-xs">{({ 1: 'در انتظار ارسال', 2: 'در انتظار تأیید', 3: 'نیازمند بررسی', 4: 'تسویه شده', 5: 'ارسال ثبت شده', 6: 'رزرو آزاد شده', 7: 'واریز دیرهنگام' } as Record<number, string>)[payment.reconciliationState ?? 0] ?? '—'}</div>
+                      {payment.confirmationSource && <div className="text-xs">{payment.confirmationSource}</div>}
+                      {payment.providerExpiresAt && <div className="text-xs">انقضا: {formatDate(payment.providerExpiresAt)}</div>}
+                      {payment.lastReconciledAt && <div className="text-xs">آخرین بررسی: {formatDate(payment.lastReconciledAt)}</div>}
+                    </td>
                     <td className="px-4 py-3">
                       <span
                           className={`luca-badge ${statusStyleMap[normalizeStatus(payment.status)] ?? 'luca-badge-mute'}`}
@@ -210,7 +238,7 @@ export default function AdminPaymentsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">{formatDate(payment.paymentDate)}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{payment.transactionId || 'بدون شناسه'}</td>
+                    <td className="px-4 py-3 font-mono text-xs">{payment.providerPaymentId || payment.transactionId || 'بدون شناسه'}{payment.externalOrderId && <div className="text-xs break-all">{payment.externalOrderId}</div>}</td>
                   </tr>
                 ))
               )}
