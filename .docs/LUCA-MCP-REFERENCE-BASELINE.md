@@ -1,5 +1,11 @@
 # Luca MCP — Reference Architecture Baseline v1
 
+Current-source update (2026-12-17): see [final handoff](LUC-MCP-FINAL-HANDOFF.md).
+The inventory is now 55 tools (14 public, 20 customer, 21 service) including the five
+customer payment/checkout tools from PAY-05. The legacy content REST adapter is removed
+locally; external consumer cutover must be verified before deployment. The following
+baseline preserves historical decisions and evidence, not the current release status.
+
 **Milestone:** LUC-MCP-15  
 **Baseline date:** 2026-12-13  
 **Status:** Architecture baseline; not a new operational release or blanket security sign-off.

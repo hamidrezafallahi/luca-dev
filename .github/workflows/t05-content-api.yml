@@ -17,7 +17,6 @@ on:
       - 'BackEnd/Api/Controllers/BlogTagsController.cs'
       - 'BackEnd/Infrastructure/Persistence/**'
       - 'BackEnd/Infrastructure/Migrations/**'
-      - 'BackEnd/Api/Integrations/**'
       - 'BackEnd/Api/AgentInterface/**'
       - 'BackEnd/Application/Capabilities/Catalog/**'
       - 'BackEnd/Application.Tests/AgentInterfaceTests.cs'

@@ -1,4 +1,7 @@
 # T05.ARCH.2A — protected workload MCP contract
+Current status: [final handoff](LUC-MCP-FINAL-HANDOFF.md). This document retains the
+frozen profile and historical evidence. Legacy REST endpoint references below are
+historical; the adapter is now removed locally. Production has an explicit opt-in gate.
 Date: 2026-12-11. Profile: `content-article-mcp-v1`. Implemented in Luca PR #4, default off; latest CI must pass before next implementation gate. Not a production or live publication claim. Companion Studio PR #4 retains existing REST adapter until ARCH.2D.
 
 ## Endpoint and trust

@@ -77,3 +77,6 @@ credentials.json
 serviceAccountKey.json
 *.pem
 .gitsecret
+
+# Downloaded agent runtime packages are local caches, not project source.
+.codex/plugins/cache/

@@ -154,7 +154,8 @@
       "faq": "FAQ",
       "cooperation": "Work with us",
       "trackOrder": "Track an order",
-      "story": "The Luca story"
+      "story": "The Luca story",
+      "mcp": "Connect an agent (MCP)"
     },
     "social": {
       "instagram": "Instagram",
@@ -1452,5 +1453,39 @@
     "whatAnswer": "A curated selection of Luca products in this category.",
     "authenticQuestion": "Are products in this category authentic?",
     "authenticAnswer": "Luca sells authentic products only; each product page lists detailed specs."
+  },
+  "mcpPage": {
+    "title": "Connect an AI agent to LUCA",
+    "description": "Public information, authorized shopping and content workflows through MCP.",
+    "intro": "LUCA provides one MCP server inside its existing backend, with three separate authorization resources. Content Studio is an optional client. A LUCA-specific plugin is not required by MCP; your host application may have its own connector requirements. Resources must be enabled by the operator before use.",
+    "public": {
+      "title": "Public information",
+      "description": "Anonymous, read-only product search, specifications, price and availability, categories, brands, offers, articles, shipping, FAQ and store information."
+    },
+    "customer": {
+      "title": "Customer shopping",
+      "description": "Your profile, addresses, cart, orders, checkout preparation, payment methods, payment status and verified receipts. Requires a registered client, OAuth authorization code with S256 PKCE, explicit consent and the relevant customer scopes. Access remains limited to your account."
+    },
+    "service": {
+      "title": "Authorized service access",
+      "description": "Article drafts, approved publication, operation receipts and optional content and SEO capabilities. Requires an operator-provisioned client, client-credentials OAuth and explicit scopes and per-client permissions."
+    },
+    "registration": {
+      "title": "Registration and authentication",
+      "description": "The site operator provisions service clients and customer clients with least-privilege scopes. Customer clients need an exact registered HTTPS redirect URI. There is no open dynamic registration. Protected-resource metadata: /.well-known/oauth-protected-resource/mcp/customer and /.well-known/oauth-protected-resource/mcp/service. Authorization-server metadata: /.well-known/oauth-authorization-server/api/service-identity/. Token endpoint: /api/service-identity/token. Use the exact MCP URL as the OAuth resource; keep secrets in the client’s protected configuration."
+    },
+    "discovery": {
+      "title": "Discover the tools you can use",
+      "description": "Connect using Streamable HTTP and complete MCP initialization. Request tools/list to receive the authorized tool names, descriptions, input schemas and annotations; follow pagination cursors when present. Invoke a tool using tools/call. The protocol is the authoritative inventory: permissions and enabled extensions determine what each client sees. Reconnect and list again after grants change; do not hardcode a global tool list."
+    },
+    "confirmation": {
+      "title": "Human confirmation",
+      "description": "Checkout and payment preparation return a link for you to review and confirm on LUCA. An agent cannot transfer money or confirm a purchase automatically. Article publication also retains the configured approval requirements. Unconfigured or unapproved payment providers are unavailable."
+    },
+    "connection": {
+      "title": "Example connection",
+      "description": "In a compatible MCP host, add a Streamable HTTP server with URL https://lucaloupe.ir/mcp. Start with anonymous public reads, initialize, list tools and call search_products. For protected capabilities, register with the operator and use the customer or service URL and its OAuth flow. The current transport accepts non-browser clients and rejects Origin headers; direct browser JavaScript access is unsupported."
+    },
+    "exampleNote": "Illustrative host configuration: adapt the keys to your MCP client. /llms.txt is supplementary documentation and does not guarantee automatic discovery. Never put tokens or client secrets in public configuration."
   }
 }

@@ -1,4 +1,6 @@
 # T05.ARCH.2 — MCP-first content integration
+Historical plan: current implementation and retirement status are maintained in
+[final handoff](LUC-MCP-FINAL-HANDOFF.md). Do not restart completed milestones below.
 Date: 2026-12-11. Decision: accepted by owner; Luca ARCH.2A implementation registered, latest CI pending. [Frozen workload contract and evidence](T05-MCP-WORKLOAD-CONTRACT.md). Supersedes the REST-first integration direction in T05.ARCH / ADR-037 for NEW T05 site article publishing, not the existing security controls or historical evidence. Both companion PR #4 remain draft. No production authorization.
 
 ## Target architecture

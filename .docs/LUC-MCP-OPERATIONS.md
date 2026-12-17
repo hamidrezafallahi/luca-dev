@@ -1,3 +1,29 @@
+# Current local operations — 2026-12-17
+
+The current source contract and single operator checklist are in
+[final handoff](LUC-MCP-FINAL-HANDOFF.md). Older status statements below are historical.
+The six `/api/content/v2` integration endpoints have been removed locally. Keep
+`ContentIntegration__Enabled` for Service MCP; it no longer maps a REST adapter.
+No frontend route depended on that adapter. External consumer cutover and pending-operation
+reconciliation must be confirmed before deployment; never resend an ambiguous publication.
+
+Public connection guides are `/fa/developers/mcp` and `/en/developers/mcp`; `/llms.txt`
+links them. Register the resource URL in a compatible non-browser Streamable HTTP host,
+initialize, discover authorized schemas with `tools/list`, invoke with `tools/call`.
+There is no LUCA-specific plugin requirement, open dynamic registration or custom tool registry.
+The current explicit inventory is 14 public + 20 customer + 21 service tools.
+Service provisioning scopes are `articles.read`, `articles.draft.write`, `articles.publish`.
+Customer payment/checkout scopes and prerequisites are documented in
+[payment MCP compatibility](LUC-PAY-05-mcp-payment-compatibility.md).
+
+Local production infrastructure at abff7cda347e83ff83158c14c82bd1a8f8b7bd6d already routes
+MCP and OAuth and mounts OAuth certificates. It still needs backend-only optional
+`.env.payments` and persistent checkout key storage. This session has read access to that
+repository but its enforced writable roots exclude `C:\fallahi\luca-prod`.
+No production-infrastructure modification or runtime validation is claimed.
+
+## Historical operational notes
+
 # Luca MCP operational configuration (release candidate)
 
 This is a development-branch configuration guide, not authorization to release. No production services, secrets, database or proxy have been changed. Keep PR #4 draft until the owner approves release. The application gate is now implemented; external operational acceptance is still required.

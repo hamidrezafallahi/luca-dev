@@ -13,9 +13,7 @@ public static class ServiceIdentityPolicies
     public const string ReadScope = "articles.read";
     public const string DraftScope = "articles.draft.write";
     public const string PublishScope = "articles.publish";
-    public const string PublishPolicy = "ServiceArticlesPublish";
     public const string ReadPolicy = "ServiceArticlesRead";
-    public const string DraftPolicy = "ServiceArticlesDraftWrite";
 
     public const string McpReadPolicy = "WorkloadMcpRead";
     public const string McpDraftPolicy = "WorkloadMcpDraft";

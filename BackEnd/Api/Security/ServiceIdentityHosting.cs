@@ -130,10 +130,6 @@ public static class ServiceIdentityHosting
         {
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.ReadPolicy,
                 ServiceIdentityPolicies.ReadScope);
-            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.DraftPolicy,
-                ServiceIdentityPolicies.DraftScope);
-            ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.PublishPolicy,
-                ServiceIdentityPolicies.PublishScope);
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpReadPolicy, ServiceIdentityPolicies.ReadScope, mcp: true);
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpDraftPolicy, ServiceIdentityPolicies.DraftScope, mcp: true);
             ServiceIdentityPolicies.AddPolicy(options, ServiceIdentityPolicies.McpPublishPolicy, ServiceIdentityPolicies.PublishScope, mcp: true);

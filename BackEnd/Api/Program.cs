@@ -254,8 +254,6 @@ public class Program
         if (serviceIdentityEnabled)
         {
             app.MapServiceIdentityEndpoints();
-            if (app.Configuration.GetValue<bool>("ContentIntegration:Enabled"))
-                Api.Integrations.ContentIntegrationEndpoints.Map(app);
         }
         app.Run();
     }

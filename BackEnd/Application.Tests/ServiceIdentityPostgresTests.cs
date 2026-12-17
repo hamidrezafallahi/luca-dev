@@ -71,8 +71,6 @@ public sealed class ServiceIdentityPostgresTests
         app.UseAuthorization();
         app.MapServiceIdentityEndpoints();
         app.MapGet("/legacy-admin", () => "legacy").RequireAuthorization(new AuthorizeAttribute { Roles = "Admin" });
-        app.MapGet("/draft-probe", () => "draft-scope").RequireAuthorization(ServiceIdentityPolicies.DraftPolicy);
-        app.MapGet("/publish-probe", () => "publish-scope").RequireAuthorization(ServiceIdentityPolicies.PublishPolicy);
         await app.StartAsync();
 
         using var http = app.GetTestClient();
@@ -134,10 +132,6 @@ public sealed class ServiceIdentityPostgresTests
         Assert.False(omitted.IsSuccessStatusCode);
         using var noToken = await Get(ServiceIdentityHosting.ProbePath);
         Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
-        using var forbiddenDraft = await Get("/draft-probe", token);
-        Assert.Equal(HttpStatusCode.Forbidden, forbiddenDraft.StatusCode);
-        using var forbiddenPublish = await Get("/publish-probe", token);
-        Assert.Equal(HttpStatusCode.Forbidden, forbiddenPublish.StatusCode);
         using var forbiddenLegacy = await Get("/legacy-admin", token);
         Assert.Equal(HttpStatusCode.Unauthorized, forbiddenLegacy.StatusCode);
 

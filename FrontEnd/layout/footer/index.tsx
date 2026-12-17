@@ -55,6 +55,7 @@ const COLUMNS = [
       { href: 'order', labelKey: 'trackOrder' as const },
       { href: 'cooperation', labelKey: 'cooperation' as const },
       { href: 'sitemap', labelKey: 'sitemap' as const },
+      { href: 'developers/mcp', labelKey: 'mcp' as const },
     ],
   },
 ] as const;

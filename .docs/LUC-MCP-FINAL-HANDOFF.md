@@ -1,4 +1,112 @@
-# Luca MCP Server — final development handoff
+# Luca final local implementation — 2026-12-17
+
+## Current source contract
+
+This section supersedes the historical snapshots below. The local application started at
+2009c81901842582bda8fe71f9e8751c3ff37c1e. No live server was inspected or changed.
+
+- Exactly two business transports: existing storefront/admin REST and one in-process MCP server.
+  MCP resources are `/mcp`, `/mcp/customer`, `/mcp/service`; both transports reuse Application/Domain via MediatR.
+- Removed `Api/Integrations/ContentIntegrationEndpoints.cs` and its Program registration.
+  All six `/api/content/v2` routes are retired, including temporary admin preview/approval.
+  No frontend consumer was found locally. Ordinary Blogs APIs remain.
+- Removed unused REST draft/publish policies and their two synthetic test probes.
+  Kept the read policy used by the operational service-identity probe and all MCP policies.
+  Scope escalation, audience isolation, token revocation and MCP authorization tests remain.
+- Shared ContentIntegration activation, handlers, approval, validation, receipts, ledger,
+  audit and migrations remain. No schema change, new API or replacement publishing engine.
+- Actual explicit tool inventory: public 14, customer 20, service 21 (55 total).
+  The five payment-related customer tools are already implemented; historical 50-tool
+  inventories below predate them. Optional extensions remain per-client opt-in.
+- Standard SDK stateless Streamable HTTP initialization, `tools/list` and `tools/call`
+  remain authoritative. Input schemas and annotations come from existing SDK tool definitions.
+  Discovery and calls check current grants. Reconnect/relist after permission changes.
+- Public guides: `/fa/developers/mcp` and `/en/developers/mcp`, linked from the footer;
+  `/llms.txt` supplements them. No proprietary plugin is required by MCP. Host compatibility
+  varies; this server rejects Origin headers and currently supports non-browser clients.
+- Registration is operator-controlled using existing service/customer provisioning commands;
+  no unrestricted dynamic registration. Service: client credentials, exact resource/scopes.
+  Customer: authorization code + S256 PKCE, exact registered HTTPS callback and human consent.
+- Existing dynamic payment resolver, Kartik and bank adapters, immutable binding, webhook inbox,
+  reconciliation, verification and human checkout confirmation remain unchanged. Kartik needs
+  backend-only credentials, matching live store, stable namespace, release approval and an
+  active method. No transactions or provider calls were made.
+
+## Cutover and operator acceptance
+
+Local removal is authorized; deployment must first inventory external REST consumers and
+reconcile outstanding operations by their original keys. The historical Studio REST profile
+cannot be checked from these repositories. Confirm every actual consumer uses MCP and no
+temporary admin approval workflow is still needed. Do not deploy this cutover over an active
+REST integration without migrating it. Studio is optional; another compatible authorized
+client can exercise publication independently.
+
+1. Review and publish matching application/infrastructure versions through the owner's process;
+   verify actual deployed image versions. This local task does not deploy or run remote CI.
+2. Back up shop/identity DBs, media, OAuth certificates/passwords, consent secret and persistent
+   checkout keys; restore-test in isolation. Keep existing keys during server migration.
+3. Configure MCP flags, exact issuer/resource, protected identity connection and stable RSA
+   certificates. Provision permitted service/customer clients using existing CLIs; configure
+   exact customer redirect and frontend server-only consent settings.
+4. Configure backend-only Kartik environment/key/webhook secret/store/namespace/callback/fee payer;
+   confirm stored shop currency matches the adapter's TOMAN contract. Verify connectivity,
+   webhook signatures and reconciliation before approving and enabling the method.
+5. Enable only accepted MCP resources. For publication configure author, public approval key,
+   required approval marker and publish/delegated flags; verify one authorized article and receipt.
+6. Verify one customer consent, shopping and human-confirmed payment scenario. No automatic transfer.
+
+ImageSharp 3.1.11 advisory GHSA-v76p-62qx-wwq2 remains an existing documented release issue;
+transport/cache cleanup does not fix it. No package upgrade or risk acceptance is claimed.
+
+## Local validation and execution limitations
+
+- Frontend: `node node_modules/typescript/bin/tsc --noEmit --incremental false` passed.
+- Source inventory check passed: 55 unique explicit tool names; both locale guide keys and
+  footer keys exist; the legacy adapter and Program registration are absent.
+- `dotnet build BackEnd/OnlineShop.sln --no-restore` did not pass. A diagnostic serial build
+  identified CS1061 on UseOpenIddict: the local assets omit the OpenIddict dependency already
+  declared in Infrastructure.csproj. No package or source workaround was introduced.
+- Targeted `dotnet test` for AgentInterfaceTests and ServiceIdentityTests was blocked at
+  compilation by the same missing local dependency; no runtime test pass is claimed.
+- Restoring the declared dependencies failed with NU1301 because api.nuget.org cannot resolve
+  in this environment. Complete restore, backend build and focused protocol regressions remain.
+- Production candidate Compose passed `docker compose --project-directory C:/fallahi/luca-prod
+  -f - config --quiet` using the proposed configuration through stdin; no services were started.
+  The candidate is an unapplied patch because production source is outside the writable roots.
+- Docker engine is unavailable; Nginx runtime and PostgreSQL-backed MCP tests were not run.
+- Downloaded plugin cache removal stopped on Access denied under .codex/plugins/cache.
+  Its contents remain protected; ignore rules prevent future untracked cache additions.
+- Per the owner's subsequent instruction, no Git mutation, commit, branch cleanup, push,
+  remote metadata query or CI dispatch was performed. Both initial local branches were master.
+- Primary agent worked directly. All 16 project agent definitions were discovered; runtime
+  registration could not be verified, so no specialist or independent reviewer was executed.
+  A direct review pass checked changed source and retained authorization boundaries.
+- Read project AGENTS.md, .codex/config.toml, the eight engineering
+  standards under .docs, feature-implementation.md, frontend-design-system.md, MCP handoff,
+  operations/reference/contract documents and PAY-01 through PAY-06 implementation records.
+  luca-prod has no root AGENTS.md or .docs inventory; existing docs and configuration were used.
+  The combined read of .codex/agents/*.toml and some long historical documents was truncated;
+  the inventory was enumerated but a complete read of every agent definition is not claimed.
+  No delegation relied on that truncated output.
+
+## Changed-file inventory
+
+- Backend: Api/Program.cs, Api/Security/ServiceIdentityPolicies.cs,
+  Api/Security/ServiceIdentityHosting.cs; deleted Api/Integrations/ContentIntegrationEndpoints.cs.
+- Tests: Application.Tests/ServiceIdentityPostgresTests.cs removes only the retired
+  draft/publish policy probes. Actual MCP scope enforcement tests remain unchanged.
+- Frontend: app/[locale]/developers/mcp/page.tsx (new), public/llms.txt (new),
+  layout/footer/index.tsx, messages/fa.json and messages/en.json.
+- Cleanup: root .gitignore and .github/workflows/t05-content-api.yml (removed obsolete
+  Integrations directory trigger; no new workflow or execution).
+- Documentation: this handoff, LUC-MCP-OPERATIONS.md, LUCA-MCP-REFERENCE-BASELINE.md,
+  T05-MCP-FIRST.md, T05-MCP-WORKLOAD-CONTRACT.md and T05-content-integration.md under .docs.
+- Production: no source files changed. The unapplied candidate covers compose, Nginx,
+  .env.payments.example, .env.mcp.example, .gitignore and the three existing MCP operator docs.
+
+## Historical implementation evidence (superseded status)
+
+# Luca MCP Server - final development handoff
 
 Date: 2026-12-12. Repository: https://github.com/hamidrezafallahi/luca-dev ; PR #4 https://github.com/hamidrezafallahi/luca-dev/pull/4 ; branch feature/t05-delegated-content-approval. Last code HEAD (tested): fb02b887bab6be901670a07aa75e00783fae350a. This handoff is a documentation-only descendant. Studio companion: https://github.com/hamidrezafallahi/Studio/pull/4, inspected HEAD c17b2a5894c0a8f2fc78e916a3bff00acf45ccf3. Both PRs are open/draft/unmerged at inspection. No production authorization. Do not merge, push master, dispatch the main deployment workflow, change luca-prod, publish Docker images, use real credentials/transactions, or extend payments as part of this handoff. No modifications to Studio were made here.
 
