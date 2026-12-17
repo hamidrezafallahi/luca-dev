@@ -16,11 +16,20 @@ Service provisioning scopes are `articles.read`, `articles.draft.write`, `articl
 Customer payment/checkout scopes and prerequisites are documented in
 [payment MCP compatibility](LUC-PAY-05-mcp-payment-compatibility.md).
 
-Local production infrastructure at abff7cda347e83ff83158c14c82bd1a8f8b7bd6d already routes
-MCP and OAuth and mounts OAuth certificates. It still needs backend-only optional
-`.env.payments` and persistent checkout key storage. This session has read access to that
-repository but its enforced writable roots exclude `C:\fallahi\luca-prod`.
-No production-infrastructure modification or runtime validation is claimed.
+Local production infrastructure remains as completed on 2026-12-17 in `C:\fallahi\luca-prod`:
+optional backend-only `.env.payments`, persistent writable checkout key mount,
+matching disabled/safe templates, API/frontend proxy cache bypass and query-safe access logging.
+OAuth certificate mount remains read-only. Real env, keys and host were not changed.
+A later same-day continuation only deleted the confirmed local plugin cache
+`C:\fallahi\luca-dev\.codex\plugins\cache` after a reparse-point check; it did not change
+application or production source. Docker Engine, disposable identity PostgreSQL and local
+nginx were still unavailable, so proxy/`ServiceIdentityMcpTests` acceptance was not rerun.
+See that repository's `docs/LUC-MCP-PROD-HANDOFF.md`, `LUC-MCP-PROD-01.md` and
+`LUC-MCP-SERVER-MIGRATION.md` for coordinated rollout, ownership, encrypted recovery and
+pending payment rollback. Local validation is in [final handoff](LUC-MCP-FINAL-HANDOFF.md).
+Former REST integration admin approval has no active HTTP adapter: ordinary Blogs CRUD is
+not equivalent. Before cutover migrate any actual dependent workflow to signed delegated
+approval, or explicitly scope a necessary site-admin flow; never bypass authorization.
 
 ## Historical operational notes
 

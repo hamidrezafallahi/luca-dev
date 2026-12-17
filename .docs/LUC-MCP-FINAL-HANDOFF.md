@@ -1,5 +1,130 @@
 # Luca final local implementation — 2026-12-17
 
+## Latest continuation — local revalidation and cache cleanup
+
+This continuation did not reimplement completed MCP, payment or production-infrastructure
+source work. Application business/frontend/schema code was unchanged. Production Compose,
+Nginx, env templates and mount layout were left as previously applied.
+
+Local tooling on 2026-12-17 (this session):
+
+- Docker Engine still unavailable: `dockerDesktopLinuxEngine` named pipe absent; `docker version`
+  failed with that named-pipe error. Docker Compose CLI is present (`v5.1.4`) but cannot talk
+  to a daemon. No containers, `nginx -t`, or `scripts/test-mcp-proxy.sh` were run. No local
+  `nginx` executable. No listener on TCP 5432. `T05_TEST_CONNECTION` unset. `bash` not on PATH.
+- Previously green incremental `dotnet build` / focused 32 AgentInterface+ServiceIdentity tests
+  and `docker compose ... config --quiet` were not repeated (no related source change).
+- Static recheck: retired adapter/file and `/api/content/v2` references remain absent from
+  API and frontend source. `Program.cs` has no ContentIntegration mapping. Explicit tool names
+  remain 14 public + 20 customer + 21 service = 55 unique. Origin-reject transport guard remains.
+  Approve/Preview article handlers remain without an HTTP adapter.
+- Plugin cache: `C:\fallahi\luca-dev\.codex\plugins\cache` was a normal directory (no reparse
+  point on C:\, `C:\fallahi`, luca-dev, `.codex`, `plugins`, `cache`, or cache subtree). Contents
+  were marketplace caches (`docker`, `dotnet-agent-skills`, `openai-bundled`, `openai-curated-remote`,
+  `openai-primary-runtime`). That directory was deleted. `.codex\agents`, root `AGENTS.md` and
+  `.docs` remain. No credentials, backups or agent definitions were removed.
+
+No Git, deploy, remote CI, VPS, provider or payment operation. Historical branch/SHA baselines
+were not re-queried. Main agent only; 16 project TOML definitions exist on disk and are not
+runtime-registered in this Cursor session. No subagent or independent reviewer. luca-prod has
+no root AGENTS.md or `.docs`. Nested BackEnd/FrontEnd AGENTS.md are absent.
+
+Source readiness is unchanged: REST storefront/admin + one in-process MCP host with three
+resources; backend-only payment env and checkout-key mount exist in luca-prod source. Cutover
+still needs external `/api/content/v2` consumer inventory, original-key reconciliation, and
+confirmation of any former admin preview/approval dependency. Operator activation (images,
+secrets, certificates, client provisioning, publication flags, Kartik/TOMAN/webhook, human
+checkout) remains separate and unexecuted. ImageSharp GHSA-v76p-62qx-wwq2 remains unresolved.
+
+## Previous continuation — local infrastructure applied
+
+### Validation of that continuation
+
+Executed locally on 2026-12-17, after final implementation (not historical CI):
+
+```powershell
+dotnet build BackEnd/OnlineShop.sln --no-restore -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity minimal
+dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --no-restore --filter 'FullyQualifiedName~Application.Tests.AgentInterfaceTests|FullyQualifiedName~Application.Tests.ServiceIdentityTests' --verbosity minimal
+# From C:/fallahi/luca-prod:
+docker compose -f docker-compose.prod.yml config --quiet
+```
+
+- Build exit 0: 0 errors, 4 warnings (incremental build). NU1903 ImageSharp and MSB3277
+  EF Relational 10.0.15 vs 10.0.16 remain; no restore/package changes or risk waiver.
+- Focused xUnit/VSTest run exit 0: 32 passed, 0 failed, 0 skipped. The public SDK test
+  initializes Streamable HTTP, lists 14 read-only tools, calls shared catalog handlers,
+  rejects unexpected Origin/host and checks hidden-product behavior. ServiceIdentityTests
+  cover configuration/scope contracts, not actual PostgreSQL-backed protected-resource OAuth.
+- Compose final file exit 0. Static final check confirms one backend-only payment env entry,
+  checkout mount, and zero nonempty secret slots in `.env.example`. The real `.env` was
+  neither printed nor modified. Static source inventory is 14 public/20 customer/21 service,
+  55 unique names; no retired adapter or route/registration references in API/frontend.
+- Docker engine probe fails: `dockerDesktopLinuxEngine` named pipe is absent. No containers,
+  nginx runtime test or proxy runtime smoke were run. `nginx` executable is not installed locally.
+- `T05_TEST_CONNECTION` is not configured. ServiceIdentityMcpTests and other PostgreSQL-backed
+  scope/ownership/permission-refresh acceptance were not run; schema/output/pagination/server
+  metadata across all protected tools are not fully established by the public focused test.
+  Existing output schema declarations and request-local permission-filtered tool collections
+  were inspected; no custom registry was added. No end-to-end live discovery claim.
+- Frontend/business payment code did not change: previous TypeScript evidence was not rerun,
+  and no new payment test, frontend build or browser rendering check was performed.
+  No schema change, database migration/check, script change/syntax check or Docker build.
+- Direct review checked the actual final snippets and unchanged routing/authorization guards;
+  no independent reviewer or Git diff was used. Source infrastructure gaps are addressed,
+  but protected-resource/database/proxy runtime acceptance and cutover prerequisites remain.
+
+That infrastructure continuation changed only two app documents (`LUC-MCP-FINAL-HANDOFF.md` and
+`LUC-MCP-OPERATIONS.md`). The earlier application modified/deleted inventory below belongs
+to the prior session and was preserved. Production changed eight files and added one:
+Compose, Nginx production config, `.env.example`, `.env.mcp.example`, `.gitignore`, the three
+existing production MCP docs, and new `.env.payments.example`. No physical deletion completed
+in that continuation.
+
+This update supersedes earlier statements that luca-prod was unwritable or its candidate patch
+was unapplied. Work was performed directly in the two confirmed local roots, with no Git commands,
+remote CI, VPS, deployment, provider requests or payment. Historical branch/SHA baselines remain
+`master` / `2009c81901842582bda8fe71f9e8751c3ff37c1e` (app) and `master` /
+`abff7cda347e83ff83158c14c82bd1a8f8b7bd6d` (infra); current metadata was not verified.
+
+Application business code and frontend were preserved. One MCP host still registers three resources;
+the 55 explicit tools and payment provider architecture remain. The retired adapter/registration
+remain absent. No replacement content API, schema, migration or package upgrade was introduced.
+
+Actual infrastructure edits:
+- `docker-compose.prod.yml`: optional backend `.env.payments` after `.env.mcp`; backend-only
+  persistent writable `./.mcp-secrets/checkout-keys:/run/luca-checkout-keys`. Existing services,
+  volumes, health checks and read-only OAuth certificate mount retained.
+- `.env.payments.example` added with test/unapproved defaults and optional bank adapter slots;
+  `.env.mcp.example` sets `CustomerOAuth__DataProtectionKeyDirectory`; `.gitignore` permits
+  the new template while real operator files remain ignored.
+- `.env.example`: blank secret slots, explicit database/image placeholders and canonical `.ir`
+  origin replace unsafe example values. Real environment files were not edited.
+- `docker/nginx/conf.d/production.conf`: API/frontend/backup proxy locations use cache bypass
+  and existing `mcp_safe` logs. Existing resource, metadata, consent, webhook and storefront
+  routing retained, including default Authorization/Origin/signature/raw-body forwarding.
+- Existing three production MCP docs updated with current source vs historical evidence,
+  coordinated versions, key UID/GID/modes, encrypted backup/restore, merchant activation,
+  client provisioning, publication and payment-compatible rollback. `deploy.sh` retained:
+  backend recreation already consumes Compose; nginx-only rollout cannot apply backend settings.
+
+No source file was deleted during that continuation. Plugin-cache cleanup was then blocked by
+execution policy before the command ran; that session claimed no deletion. Existing
+agent definitions/instructions were retained. Main agent worked directly; 16 definitions were
+inventoried, but project-specialist runtime registration was not verified. No subagent or
+independent reviewer ran. Some combined historical/definition reads were truncated; decisions
+use current source, focused document reads and existing conventions, not a claim of full reads.
+Production has no root AGENTS.md or .docs directory. Applicable app AGENTS.md and engineering
+standards, current MCP handoff/operations/reference/contracts, payment records and actual infra
+configuration/deployment script were consulted. Prior session evidence below remains historical.
+
+Cutover remains blocked on external consumer inventory and original-key reconciliation, and on
+confirming any former admin preview/approval dependency. The handlers remain but have no active
+HTTP adapter. Signed delegated approval is the existing alternative; ordinary Blogs CRUD does
+not approve integration links. Required live workflow acceptance cannot be inferred locally.
+Merchant secrets, actual image UID/GID and key-storage encryption, exact customer callbacks,
+consent/certificates, TOMAN currency, webhook/connectivity and real publication/payment acceptance
+remain authorized operator activation work. ImageSharp advisory remains unresolved.
+
 ## Current source contract
 
 This section supersedes the historical snapshots below. The local application started at
@@ -59,6 +184,48 @@ ImageSharp 3.1.11 advisory GHSA-v76p-62qx-wwq2 remains an existing documented re
 transport/cache cleanup does not fix it. No package upgrade or risk acceptance is claimed.
 
 ## Local validation and execution limitations
+
+### Follow-up validation - 2026-12-17
+
+After the owner's successful dependency restore, the following commands were run locally:
+
+```powershell
+dotnet build BackEnd/OnlineShop.sln --no-restore -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity minimal
+dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --no-restore --filter 'FullyQualifiedName~Application.Tests.AgentInterfaceTests|FullyQualifiedName~Application.Tests.ServiceIdentityTests' --verbosity minimal
+```
+
+- Solution build: exit 0, 0 errors, 560 warnings. The previous `UseOpenIddict` compile
+  failure is resolved with restored assets; no source workaround or package upgrade was needed.
+- Focused tests: exit 0, 32 passed, 0 failed, 0 skipped. These are local results,
+  not remote CI or PostgreSQL-backed service/content acceptance.
+- Build warnings include NU1903 for ImageSharp and MSB3277 selecting EF Core Relational
+  10.0.15 over a referenced 10.0.16. Compilation and these focused tests do not establish
+  PostgreSQL runtime compatibility; database-backed acceptance remains unexecuted.
+- Source recheck: 55 explicit tool declarations, 55 distinct names; the retired adapter
+  is absent, with no `/api/content/v2` reference or registration in API/frontend source.
+- Docker engine probe failed because `dockerDesktopLinuxEngine` named pipe is absent.
+  No containers, Nginx runtime check or PostgreSQL-backed tests were started.
+- Production source still lacks the optional backend `.env.payments` file and checkout
+  key mount. No production files were modified: `C:/fallahi/luca-prod` is outside the
+  current writable roots. The existing candidate patch remains unapplied.
+- Protected `.codex` resources are read-only under current permissions; plugin-cache
+  deletion was not retried. No permission bypass, Git mutation or remote operation occurred.
+- This follow-up was performed directly by the primary agent; no project specialist or
+  independent reviewer ran. Root AGENTS.md, project standards, feature/design guidance,
+  MCP current-contract sections, payment implementation records and relevant source were read.
+  Some combined historical-document/agent-definition reads were truncated; no delegation
+  or implementation decision relies on claiming those reads were complete.
+
+Approval cutover limitation: `ApproveArticleDraft` and `PreviewArticleDraft` remain in
+Application, but no HTTP adapter currently dispatches them after retirement of the six
+routes. Ordinary Blogs CRUD is not an equivalent integration approval: non-delegated
+`PublishArticleDraft` still requires a valid admin approval on the integration link.
+Signed delegated publication keeps its separate existing verification path. Before
+deployment, confirm no active client requires the removed admin-approval flow; migrate
+such a client to the existing signed approval flow or explicitly scope a required admin
+workflow. Do not silently relax publication authorization or restore a dedicated content API.
+
+### Earlier session evidence (superseded where updated above)
 
 - Frontend: `node node_modules/typescript/bin/tsc --noEmit --incremental false` passed.
 - Source inventory check passed: 55 unique explicit tool names; both locale guide keys and
