@@ -1,5 +1,56 @@
 # Luca final local implementation — 2026-12-17
 
+## Final local closeout — this execution (2026-12-17)
+
+Only one source change was made in this execution: an explicit
+`Microsoft.EntityFrameworkCore.Relational 10.0.16` PackageReference in
+`BackEnd/Application.Tests/Application.Tests.csproj`. Cause: `OpenIddict.EntityFrameworkCore
+7.10.1` requires Relational >=10.0.15 on net10.0; Api/Infrastructure also reference EF Design
+10.0.16 and resolve 10.0.16, but the test project (no Design reference) resolved 10.0.15 and
+produced MSB3277. No SDK/framework upgrade, no suppression and no runtime project change.
+
+Executed locally (all exit 0):
+
+```powershell
+dotnet restore BackEnd/Application.Tests/Application.Tests.csproj --ignore-failed-sources -p:NuGetAudit=false --verbosity minimal
+dotnet build BackEnd/Application.Tests/Application.Tests.csproj --no-restore -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity minimal
+dotnet test BackEnd/Application.Tests/Application.Tests.csproj --no-build --no-restore --filter 'FullyQualifiedName~Application.Tests.AgentInterfaceTests|FullyQualifiedName~Application.Tests.ServiceIdentityTests' --verbosity minimal
+```
+
+Build: 0 errors, 556 warnings (pre-existing nullable/xUnit analyzer warnings in unchanged code);
+Application.Tests now resolves Relational 10.0.16 and a warning-code scan found no MSB3277,
+NU1608, NU1605 or NU1900. Focused tests: 32 passed, 0 failed, 0 skipped. NU1903 was not emitted
+because the offline restore used `NuGetAudit=false` for that command only; this is not a fix.
+
+ImageSharp blocker remains precise and unresolved: the local NuGet cache contains only 3.1.11,
+the fixed 3.2.0/4.1.x builds are not available for a verifiable offline restore, and patched
+Release builds require a Six Labors licence key. GHSA-v76p-62qx-wwq2 is still open. No
+`NuGetAuditSuppress` was added for it; the five existing suppressions for unreachable advisories
+were left unchanged. No risk acceptance is claimed.
+
+Narrow dependency check: `ApproveArticleDraft` and `PreviewArticleDraft` exist only in
+Application contracts/handler and tests, with no HTTP adapter in the local source.
+`/api/content/v2` appears only in documentation in both repositories, with no API or frontend
+source reference. No local evidence of the six retired routes' consumers or of pending/ambiguous
+operations is available; external consumer inventory and original-key reconciliation remain a
+cutover blocker. No REST route was restored and no authorization was weakened.
+
+One-time availability probe: dotnet 10.0.301; Docker CLI present but the
+`dockerDesktopLinuxEngine` named pipe is absent (no Engine); `nginx` not on PATH;
+`C:\WINDOWS\system32\bash.exe` is present and functional (`BASH_OK`), which supersedes earlier
+"bash not on PATH" notes but does not provide nginx or a daemon; `T05_TEST_CONNECTION` unset
+(value not printed); no TCP 5432 listener. Therefore `ServiceIdentityMcpTests`, other
+PostgreSQL-backed identity/content acceptance, `nginx -t` and `scripts/test-mcp-proxy.sh`
+were not run. That proxy fixture requires Docker Engine and temporarily writes `.env` in
+luca-prod, which is outside this execution's authorization.
+
+No Git command, branch/commit/push/PR, deploy, remote CI, VPS, provider call, payment, real
+env/credential/certificate change or live host access. 16 project TOML agent definitions exist;
+no project specialist or independent reviewer was spawned; the main agent worked directly.
+Local build/test evidence is separate from the GitHub workflow and historical live evidence
+below. Source readiness remains unchanged; cutover and live activation remain unproven and no
+full production-ready claim is made.
+
 ## Latest continuation — local revalidation and cache cleanup
 
 This continuation did not reimplement completed MCP, payment or production-infrastructure

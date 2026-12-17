@@ -1,5 +1,19 @@
 # Current local operations — 2026-12-17
 
+## Final local closeout — this execution (2026-12-17)
+
+`Application.Tests` now pins EF Core Relational 10.0.16, removing a test-project-only MSB3277;
+Api/Infrastructure and all runtime projects were unchanged. Offline restore, targeted build and
+the same 32 focused tests passed; details are in the final handoff. ImageSharp 3.1.11 /
+GHSA-v76p-62qx-wwq2 remains unresolved: no locally verifiable patched build exists and patched
+Release needs a Six Labors licence key; no suppression or waiver was added. One-time probe:
+Docker Engine pipe absent, nginx absent, bash.exe functional, `T05_TEST_CONNECTION` unset and
+no 5432 listener, so protected PostgreSQL-backed tests, `nginx -t` and
+`scripts/test-mcp-proxy.sh` were not run (the fixture also needs Docker and writes a temporary
+`.env`). The retired admin preview/approval handlers still have no HTTP adapter and no local
+consumer evidence, so external cutover inventory is still required. No Git, deploy, provider,
+payment or real environment change was performed.
+
 The current source contract and single operator checklist are in
 [final handoff](LUC-MCP-FINAL-HANDOFF.md). Older status statements below are historical.
 The six `/api/content/v2` integration endpoints have been removed locally. Keep
