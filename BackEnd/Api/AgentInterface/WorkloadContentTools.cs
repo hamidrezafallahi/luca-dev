@@ -81,8 +81,7 @@ public static partial class WorkloadContentTools
         foreach (var item in Allowed)
         {
             if (await Authorized(http, item.Policy) is null) continue;
-            tools.Add(McpServerTool.Create(typeof(WorkloadContentTools).GetMethod(item.Method)!,
-                target: null, options: new() { Services = http.RequestServices, SerializerOptions = Json }));
+            tools.Add(CreateTool(item.Method, http.RequestServices));
         }
         // The frozen Studio v1 connector rejects unfamiliar discovery entries.
         // Extensions are explicitly opted in per workload, never enabled globally.
@@ -184,7 +183,7 @@ public static partial class WorkloadContentTools
 
     [McpServerTool(Name = "create_article_draft", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
-    [Description("Create an inactive validated article draft with a stable draft idempotency key.")]
+    [Description(DraftInstructions)]
     public static async Task<CallToolResult> Draft(IServiceProvider services, McpDraftRequest request, CancellationToken cancellationToken)
     {
         var user = await Authorized(Http(services), ServiceIdentityPolicies.McpDraftPolicy);
@@ -196,7 +195,7 @@ public static partial class WorkloadContentTools
 
     [McpServerTool(Name = "publish_article", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(McpArticleResult))]
-    [Description("Publish the owned unchanged draft using an independent signed approval bound to this MCP resource.")]
+    [Description(PublishInstructions)]
     public static async Task<CallToolResult> Publish(IServiceProvider services, McpPublishRequest request, CancellationToken cancellationToken)
     {
         var user = await Authorized(Http(services), ServiceIdentityPolicies.McpPublishPolicy);

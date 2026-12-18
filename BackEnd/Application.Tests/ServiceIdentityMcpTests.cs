@@ -162,7 +162,13 @@ public sealed class ServiceIdentityMcpTests
         var requestSchema = publishSchema.GetProperty("properties").GetProperty("request");
         Assert.Contains("idempotency_key", requestSchema.GetRawText());
         Assert.Contains("article_id", requestSchema.GetRawText());
-        var draft = ArticleIntegrationTests.Draft(suffix);
+        // A new client learns the payload from discovery, without repository fixtures.
+        var draftSchema = listedTools.Single(t => t.Name == "create_article_draft").ProtocolTool.InputSchema;
+        var discoveredExample = draftSchema.GetProperty("examples")[0].GetProperty("request")
+            .Deserialize<McpDraftRequest>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var draft = discoveredExample.Input! with { Slug = "discovered-" + suffix,
+            ContentId = "content-" + suffix, IntentId = "intent-" + suffix };
+        ArticleValidation.NormalizeDraft(draft);
         var draftArgs = new Dictionary<string, object?> { ["request"] = new { idempotency_key = "draft-" + suffix,
             input = JsonSerializer.SerializeToElement(draft, new JsonSerializerOptions(JsonSerializerDefaults.Web)) } };
         var created = await writeMcp.CallToolAsync("create_article_draft", draftArgs);

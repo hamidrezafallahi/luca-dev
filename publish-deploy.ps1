@@ -1,0 +1,159 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('all', 'frontend', 'backend')]
+    [string]$Target = 'all',
+
+    [string]$EnvFile = (Join-Path $PSScriptRoot '.env'),
+
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$repo = $PSScriptRoot
+
+function Read-Settings([string]$Path) {
+    $settings = @{}
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        if ($line -match '^\s*(?:#|$)') { continue }
+        if ($line -notmatch '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') { continue }
+        $name = $Matches[1]
+        $value = $Matches[2].Trim()
+        if ($value.Length -ge 2 -and (
+            ($value.StartsWith('"') -and $value.EndsWith('"')) -or
+            ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $settings[$name] = $value
+    }
+    return $settings
+}
+
+function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
+    & $Executable @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Executable failed (exit $LASTEXITCODE)."
+    }
+}
+
+$settings = Read-Settings $EnvFile
+foreach ($key in @('DOCKER_USERNAME', 'DOCKERHUB_TOKEN', 'VPS_HOST', 'VPS_PORT', 'VPS_USER', 'VPS_PASSWORD', 'VPS_HOSTKEY')) {
+    if (!$settings.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($settings[$key])) {
+        throw "Missing $key in $EnvFile."
+    }
+}
+
+$port = 0
+if (![int]::TryParse($settings.VPS_PORT, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+    throw 'VPS_PORT must be between 1 and 65535.'
+}
+if ($settings.VPS_HOST -notmatch '^[A-Za-z0-9][A-Za-z0-9.:-]*$' -or
+    $settings.VPS_USER -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' -or
+    $settings.DOCKER_USERNAME -notmatch '^[a-z0-9][a-z0-9_-]*$' -or
+    $settings.VPS_HOSTKEY -notmatch '^SHA256:[A-Za-z0-9+/]{43}=?$') {
+    throw 'Invalid VPS_HOST, VPS_USER, DOCKER_USERNAME or VPS_HOSTKEY.'
+}
+
+$platform = 'linux/amd64'
+if ($settings.ContainsKey('DEPLOY_PLATFORM') -and $settings.DEPLOY_PLATFORM) {
+    $platform = $settings.DEPLOY_PLATFORM
+}
+if ($platform -notin @('linux/amd64', 'linux/arm64')) {
+    throw 'DEPLOY_PLATFORM must be linux/amd64 or linux/arm64.'
+}
+
+$sha = (& git -C $repo rev-parse --verify HEAD)
+if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[a-f0-9]{40}$') {
+    throw 'Could not resolve the current Git commit SHA.'
+}
+$services = switch ($Target) {
+    'all' { 'backend'; 'frontend' }
+    'backend' { 'backend' }
+    'frontend' { 'frontend' }
+}
+$sourceDirectories = @($services | ForEach-Object {
+    if ($_ -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
+})
+$pending = & git -C $repo status --porcelain -- @sourceDirectories
+if ($LASTEXITCODE -ne 0) { throw 'Could not read Git status.' }
+if ($pending) { throw 'Commit the selected service source changes before publishing a Git SHA-tagged image.' }
+
+Write-Host "Release: $sha ($Target, $platform)"
+foreach ($service in $services) {
+    Write-Host "Image: $($settings.DOCKER_USERNAME)/luca-${service}:$sha"
+}
+if ($DryRun) {
+    Write-Host "Dry run. Remote command: ./deploy.sh $Target $sha"
+    return
+}
+
+$plink = Get-Command plink.exe -ErrorAction SilentlyContinue
+if (!$plink) {
+    $installedPlink = Join-Path $env:ProgramFiles 'PuTTY/plink.exe'
+    if (Test-Path -LiteralPath $installedPlink) {
+        $plink = Get-Item -LiteralPath $installedPlink
+    } else {
+        throw 'PuTTY Plink is required for password SSH. Install with: winget install --id PuTTY.PuTTY -e'
+    }
+}
+$plinkPath = if ($plink -is [System.IO.FileInfo]) { $plink.FullName } else { $plink.Source }
+Invoke-Checked 'docker' @('info', '--format', '{{.OSType}}')
+Invoke-Checked 'docker' @('buildx', 'version')
+
+# The archive contains only committed application sources, keeping the SHA accurate
+# even if local ignored files or secrets exist in the working tree.
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$releaseDir = Join-Path $tempRoot ('luca-release-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $releaseDir | Out-Null
+try {
+    $archive = Join-Path $releaseDir 'source.zip'
+    Invoke-Checked 'git' (@('-C', $repo, 'archive', '--format=zip', "--output=$archive", $sha, '--') + $sourceDirectories)
+    $source = Join-Path $releaseDir 'source'
+    Expand-Archive -LiteralPath $archive -DestinationPath $source
+
+    $settings.DOCKERHUB_TOKEN | & docker login --username $settings.DOCKER_USERNAME --password-stdin
+    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
+
+    foreach ($service in $services) {
+        $directory = if ($service -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
+        $context = Join-Path $source $directory
+        $image = "$($settings.DOCKER_USERNAME)/luca-${service}:$sha"
+        $arguments = @('buildx', 'build', '--platform', $platform, '--push',
+            '--provenance=false', '--sbom=false', '--tag', $image,
+            '--file', (Join-Path $context 'Dockerfile.prod'))
+        if ($service -eq 'frontend') {
+            $arguments += @(
+                '--build-arg', 'NEXT_PUBLIC_SITE_URL=https://lucaloupe.ir',
+                '--build-arg', 'NEXT_PUBLIC_SITE_NAME=Luca Loupe',
+                '--build-arg', 'NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=5Xmt0Vj5lqBoAhz7VYIZb6tdXeMt2iFpi9z7wUu05ko',
+                '--build-arg', 'INTERNAL_SERVER_SIDE_API_URL=http://backend:8080'
+            )
+        }
+        Invoke-Checked 'docker' ($arguments + $context)
+    }
+
+    # Plink reads the password from a temporary file instead of the process command line.
+    $passwordFile = Join-Path $releaseDir 'ssh-password'
+    [IO.File]::WriteAllText($passwordFile, $settings.VPS_PASSWORD, [Text.UTF8Encoding]::new($false))
+    $remoteCommand = @"
+set -eu
+cd /opt/luca-prod
+git fetch --all --prune
+git pull --ff-only origin master
+sed -i 's/\r$//' deploy.sh
+chmod +x deploy.sh
+./deploy.sh $Target $sha
+"@
+    $remoteCommand = $remoteCommand.Replace("`r`n", "`n")
+    Write-Host 'Images published. Starting VPS deployment...'
+    Invoke-Checked $plinkPath @('-ssh', '-batch', '-P', "$port", '-hostkey', $settings.VPS_HOSTKEY,
+        '-l', $settings.VPS_USER, '-pwfile', $passwordFile, $settings.VPS_HOST, $remoteCommand)
+    Write-Host "Deployment completed: $Target @ $sha"
+}
+finally {
+    $resolved = [IO.Path]::GetFullPath($releaseDir)
+    if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Split-Path -Leaf $resolved) -match '^luca-release-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
