@@ -2,6 +2,10 @@
 bin/
 obj/
 publish/
+# Exclude artifacts from every nested .NET project, not just the context root.
+**/bin/
+**/obj/
+**/publish/
 *.user
 *.suo
 *.userosscache

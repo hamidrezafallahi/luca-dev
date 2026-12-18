@@ -5,6 +5,14 @@ param(
 
     [string]$EnvFile = (Join-Path $PSScriptRoot '.env'),
 
+    [switch]$DeployOnly,
+
+    [ValidatePattern('^[a-fA-F0-9]{40}$')]
+    [string]$FrontendTag,
+
+    [ValidatePattern('^[a-fA-F0-9]{40}$')]
+    [string]$BackendTag,
+
     [switch]$DryRun
 )
 
@@ -73,28 +81,48 @@ if ($platform -notin @('linux/amd64', 'linux/arm64')) {
     throw 'DEPLOY_PLATFORM must be linux/amd64 or linux/arm64.'
 }
 
-$sha = (& git -C $repo rev-parse --verify HEAD)
-if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[a-f0-9]{40}$') {
-    throw 'Could not resolve the current Git commit SHA.'
-}
 $services = switch ($Target) {
     'all' { 'backend'; 'frontend' }
     'backend' { 'backend' }
     'frontend' { 'frontend' }
 }
+$tags = @{}
+if ($DeployOnly) {
+    foreach ($service in $services) {
+        $tag = if ($service -eq 'backend') { $BackendTag } else { $FrontendTag }
+        if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw "An explicit image tag is required for $service in DeployOnly mode."
+        }
+        $tags[$service] = $tag.ToLowerInvariant()
+    }
+} else {
+    if ($FrontendTag -or $BackendTag) { throw 'Use -DeployOnly with explicit image tags.' }
+    $sha = (& git -C $repo rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[a-f0-9]{40}$') {
+        throw 'Could not resolve the current Git commit SHA.'
+    }
+    foreach ($service in $services) { $tags[$service] = $sha }
+}
 $sourceDirectories = @($services | ForEach-Object {
     if ($_ -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
 })
-$pending = & git -C $repo status --porcelain -- @sourceDirectories
-if ($LASTEXITCODE -ne 0) { throw 'Could not read Git status.' }
-if ($pending) { throw 'Commit the selected service source changes before publishing a Git SHA-tagged image.' }
+if (!$DeployOnly) {
+    $pending = & git -C $repo status --porcelain -- @sourceDirectories
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read Git status.' }
+    if ($pending) { throw 'Commit the selected service source changes before publishing a Git SHA-tagged image.' }
+}
 
-Write-Host "Release: $sha ($Target, $platform)"
+$deploymentCommands = if ($Target -eq 'all' -and $tags.backend -eq $tags.frontend) {
+    "./deploy.sh all $($tags.backend)"
+} else {
+    foreach ($service in $services) { "./deploy.sh $service $($tags[$service])" }
+}
+Write-Host "Release: $Target ($platform)"
 foreach ($service in $services) {
-    Write-Host "Image: $($settings.DOCKER_USERNAME)/luca-${service}:$sha"
+    Write-Host "Image: $($settings.DOCKER_USERNAME)/luca-${service}:$($tags[$service])"
 }
 if ($DryRun) {
-    Write-Host "Dry run. Remote command: ./deploy.sh $Target $sha"
+    foreach ($command in $deploymentCommands) { Write-Host "Dry run. Remote command: $command" }
     return
 }
 
@@ -117,11 +145,6 @@ $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $releaseDir = Join-Path $tempRoot ('luca-release-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $releaseDir | Out-Null
 try {
-    $archive = Join-Path $releaseDir 'source.zip'
-    Invoke-Checked 'git' (@('-C', $repo, 'archive', '--format=zip', "--output=$archive", $sha, '--') + $sourceDirectories)
-    $source = Join-Path $releaseDir 'source'
-    Expand-Archive -LiteralPath $archive -DestinationPath $source
-
     if ($settings.ContainsKey('DOCKERHUB_TOKEN') -and ![string]::IsNullOrWhiteSpace($settings.DOCKERHUB_TOKEN)) {
         $settings.DOCKERHUB_TOKEN | & docker login --username $settings.DOCKER_USERNAME --password-stdin
         if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
@@ -129,22 +152,33 @@ try {
         Write-Host 'Using existing Docker Hub credentials from Docker Desktop.'
     }
 
-    foreach ($service in $services) {
-        $directory = if ($service -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
-        $context = Join-Path $source $directory
-        $image = "$($settings.DOCKER_USERNAME)/luca-${service}:$sha"
-        $arguments = @('buildx', 'build', '--platform', $platform, '--push',
-            '--provenance=false', '--sbom=false', '--tag', $image,
-            '--file', (Join-Path $context 'Dockerfile.prod'))
-        if ($service -eq 'frontend') {
-            $arguments += @(
-                '--build-arg', 'NEXT_PUBLIC_SITE_URL=https://lucaloupe.ir',
-                '--build-arg', 'NEXT_PUBLIC_SITE_NAME=Luca Loupe',
-                '--build-arg', 'NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=5Xmt0Vj5lqBoAhz7VYIZb6tdXeMt2iFpi9z7wUu05ko',
-                '--build-arg', 'INTERNAL_SERVER_SIDE_API_URL=http://backend:8080'
-            )
+    if (!$DeployOnly) {
+        $archive = Join-Path $releaseDir 'source.zip'
+        Invoke-Checked 'git' (@('-C', $repo, 'archive', '--format=zip', "--output=$archive", $sha, '--') + $sourceDirectories)
+        $source = Join-Path $releaseDir 'source'
+        Expand-Archive -LiteralPath $archive -DestinationPath $source
+        foreach ($service in $services) {
+            $directory = if ($service -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
+            $context = Join-Path $source $directory
+            $image = "$($settings.DOCKER_USERNAME)/luca-${service}:$($tags[$service])"
+            $arguments = @('buildx', 'build', '--platform', $platform, '--push',
+                '--provenance=false', '--sbom=false', '--tag', $image,
+                '--file', (Join-Path $context 'Dockerfile.prod'))
+            if ($service -eq 'frontend') {
+                $arguments += @(
+                    '--build-arg', 'NEXT_PUBLIC_SITE_URL=https://lucaloupe.ir',
+                    '--build-arg', 'NEXT_PUBLIC_SITE_NAME=Luca Loupe',
+                    '--build-arg', 'NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=5Xmt0Vj5lqBoAhz7VYIZb6tdXeMt2iFpi9z7wUu05ko',
+                    '--build-arg', 'INTERNAL_SERVER_SIDE_API_URL=http://backend:8080'
+                )
+            }
+            Invoke-Checked 'docker' ($arguments + $context)
         }
-        Invoke-Checked 'docker' ($arguments + $context)
+    }
+    Write-Host 'Verifying selected image tags on Docker Hub...'
+    foreach ($service in $services) {
+        $image = "$($settings.DOCKER_USERNAME)/luca-${service}:$($tags[$service])"
+        Invoke-Checked 'docker' @('buildx', 'imagetools', 'inspect', $image)
     }
 
     # Plink reads the password from a temporary file instead of the process command line.
@@ -157,13 +191,13 @@ git fetch --all --prune
 git pull --ff-only origin master
 sed -i 's/\r$//' deploy.sh
 chmod +x deploy.sh
-./deploy.sh $Target $sha
+$($deploymentCommands -join "`n")
 "@
     $remoteCommand = $remoteCommand.Replace("`r`n", "`n")
-    Write-Host 'Images published. Starting VPS deployment...'
+    Write-Host 'Images available. Starting VPS deployment...'
     Invoke-Checked $plinkPath @('-ssh', '-batch', '-P', "$port", '-hostkey', $settings.VPS_HOSTKEY,
         '-l', $settings.VPS_USER, '-pwfile', $passwordFile, $settings.VPS_HOST, $remoteCommand)
-    Write-Host "Deployment completed: $Target @ $sha"
+    Write-Host "Deployment completed: $Target"
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($releaseDir)

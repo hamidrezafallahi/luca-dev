@@ -1,0 +1,116 @@
+# ساخت و انتشار ایمیج luca-dev با تگ مشخص
+
+این راهنما برای اجرای دستی در PowerShell ویندوز است. Docker Desktop باید روشن و روی Linux containers باشد. نام‌ها مطابق Compose پروژه luca-prod هستند. repositoryهای luca-backend و luca-frontend باید در حساب Docker Hub شما وجود داشته باشند؛ برای کد خصوصی visibility مناسب انتخاب کنید.
+
+## ساخت محلی
+
+تگ و نام کاربری را تنظیم کنید. SiteUrl باید دامنه واقعی همین محیط باشد؛ مقادیر NEXT_PUBLIC در زمان build وارد خروجی فرانت می‌شوند. اسرار را در build args یا ایمیج قرار ندهید.
+
+```powershell
+Set-Location C:\fallahi\luca-dev
+$DockerUser = "hamidrezafalahi"
+$ImageTag = "2026.12.18-1"
+$SiteUrl = "https://lucaloupe.ir"
+
+docker build -f .\BackEnd\Dockerfile.prod -t "${DockerUser}/luca-backend:${ImageTag}" .\BackEnd
+if ($LASTEXITCODE -ne 0) { throw "Backend build failed; stop before push." }
+
+docker build -f .\FrontEnd\Dockerfile.prod -t "${DockerUser}/luca-frontend:${ImageTag}" --build-arg "NEXT_PUBLIC_SITE_URL=$SiteUrl" .\FrontEnd
+if ($LASTEXITCODE -ne 0) { throw "Frontend build failed; stop before push." }
+
+docker image inspect "${DockerUser}/luca-backend:${ImageTag}" --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0) { throw "Backend image/tag missing." }
+docker image inspect "${DockerUser}/luca-frontend:${ImageTag}" --format '{{.Id}}'
+if ($LASTEXITCODE -ne 0) { throw "Frontend image/tag missing." }
+```
+
+## ارسال به Docker Hub
+
+این مرحله را پس از موفقیت ساخت و بررسی تگ‌ها اجرا کنید. در نشست جدید PowerShell، DockerUser و ImageTag را دوباره با همان مقادیر تعریف کنید.
+
+```powershell
+docker login
+if ($LASTEXITCODE -ne 0) { throw "Docker login failed." }
+
+docker push "${DockerUser}/luca-backend:${ImageTag}"
+if ($LASTEXITCODE -ne 0) { throw "Backend push failed; do not deploy." }
+
+docker push "${DockerUser}/luca-frontend:${ImageTag}"
+if ($LASTEXITCODE -ne 0) { throw "Frontend push failed; do not deploy." }
+```
+
+تنها پس از موفقیت هر دو push، تگ سرور را تغییر دهید. پیش‌نیاز معماری: ایمیج ساخته‌شده باید با معماری سرور سازگار باشد؛ برای سرور با معماری متفاوت از buildx با platform مناسب استفاده کنید.
+
+## رفع خطاهای انتشار
+
+### ResolvePackageAssets و مسیر NuGet ویندوز در کانتینر لینوکس
+
+اگر build خطای MSB4018 و مسیر C:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages داد، فایل‌های obj ویندوز ممکن است با COPY . . روی خروجی restore لینوکسی کپی شده باشند. فایل BackEnd/.dockerignore باید **/obj/ و **/bin/ را برای تمام زیرپروژه‌ها حذف کند؛ الگوهای obj/ و bin/ به‌تنهایی کافی نیستند. این الگوها در پروژه اصلاح شده‌اند.
+
+پس از اصلاح، دستور build بالا را دوباره اجرا کنید. در صورت استفاده از cache قدیمی، یک بار --no-cache به docker build اضافه کنید. نیازی به ساخت مسیر ویندوز داخل لینوکس یا حذف پوشه‌های محلی نیست. فقط پس از موفقیت build و inspect، push کنید.
+
+### tag does not exist
+
+این خطا یعنی ایمیجی با همین نام و تگ در Docker محلی و context فعلی موجود نیست؛ خطای احراز هویت Docker Hub نیست. لینک View build details به‌تنهایی موفقیت بیلد را ثابت نمی‌کند.
+
+ابتدا نام و تگ‌های محلی و context را ببینید:
+
+```powershell
+docker context show
+docker image ls
+docker image inspect "${DockerUser}/luca-backend:${ImageTag}"
+```
+
+اگر تگ موجود نیست، دستور build بک‌اند بالا را دوباره اجرا کنید و اولین خطای واقعی build را رفع کنید. اسکریپت بالا در صورت شکست متوقف می‌شود. فقط بعد از موفقیت inspect، push کنید. اگر ایمیج صحیح از قبل با تگ دیگری موجود است، همان ایمیج را تگ بزنید (مقادیر نمونه را جایگزین کنید):
+
+```powershell
+docker tag EXISTING_IMAGE:OLD_TAG "${DockerUser}/luca-backend:${ImageTag}"
+```
+
+اگر قبلاً با buildx و builder جداگانه ساخته‌اید، برای ورود نتیجه به Docker محلی از buildx build --load استفاده کنید؛ خروجی صرفاً cache قابل docker push نیست.
+
+### lookup registry-1.docker.io: no such host
+
+این خطا نشان می‌دهد Docker Desktop نتوانسته نام رجیستری را به IP تبدیل کند. Waiting برای لایه‌ها نشانه موفقیت ارسال نیست. عبارت no HTTPS proxy یعنی اتصال مستقیم انتخاب شده؛ فقط در صورتی باید پراکسی تنظیم کنید که شبکه شما به آن نیاز دارد.
+
+در PowerShell بررسی کنید:
+
+```powershell
+Resolve-DnsName registry-1.docker.io
+Test-NetConnection registry-1.docker.io -Port 443
+curl.exe -I https://registry-1.docker.io/v2/
+```
+
+پاسخ HTTP 401 از مسیر /v2/ بدون ورود، طبیعی است و دسترسی HTTP به رجیستری را نشان می‌دهد. موفقیت تست‌های ویندوز تضمین نمی‌کند مسیر شبکه Docker Desktop هم سالم است.
+
+1. اگر Resolve-DnsName شکست خورد، اتصال اینترنت، DNS کارت شبکه و DNS نرم‌افزار VPN را بررسی کنید؛ با شبکه سالم دیگری هم آزمایش کنید.
+2. اگر اینترنت فقط از پراکسی/VPN برنامه‌ای عبور می‌کند، در Docker Desktop، Settings بخش Proxies را باز کنید (در بعضی نسخه‌ها زیر Resources). System proxy یا آدرس واقعی HTTP/HTTPS proxy خودتان را تنظیم کنید؛ پورت را از برنامه پراکسی بگیرید و حدس نزنید. اگر Containers proxy جداگانه نمایش داده می‌شود، تنظیم آن را هم با مسیر اتصال هماهنگ کنید.
+3. تغییر تنظیمات را اعمال کنید و Docker Desktop را Restart کنید. رجیستری نباید در bypass پراکسی قرار گرفته باشد اگر اتصال مستقیم شبکه کار نمی‌کند.
+4. بعد از رفع ارتباط، همان دستور push را تکرار کنید؛ برای خطای شبکه نیازی به build دوباره فرانت نیست.
+
+از IP ثابت در hosts، غیرفعال کردن TLS یا insecure registry برای Docker Hub استفاده نکنید.
+
+مرجع: [تنظیمات پراکسی Docker Desktop](https://docs.docker.com/desktop/settings-and-maintenance/settings/) و [شبکه Docker Desktop](https://docs.docker.com/desktop/features/networking/).
+
+## انتخاب تگ روی سرور
+
+در پوشه production همین پروژه، مقادیر زیر را در فایل موجود .env ویرایش کنید؛ سایر تنظیمات را حفظ کنید:
+
+```dotenv
+DOCKER_USERNAME=hamidrezafalahi
+luca-backend_IMAGE_TAG=2026.12.18-1
+FRONTEND_IMAGE_TAG=2026.12.18-1
+```
+
+سپس روی سرور داخل پوشه‌ای که docker-compose.prod.yml دارد اجرا کنید (برای repository خصوصی ابتدا docker login):
+
+```bash
+docker compose -f docker-compose.prod.yml pull backend frontend
+# فقط پس از موفقیت pull:
+docker compose -f docker-compose.prod.yml up -d backend frontend
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs --tail=100 backend frontend
+```
+
+برای هر انتشار تگ تازه بدهید و تگ منتشرشده را بازنویسی نکنید. تگ بک‌اند و فرانت می‌تواند مستقل باشد. برای بازگشت، تگ نسخه قبلی را در .env تنظیم و pull و up را تکرار کنید؛ بازگشت ایمیج، تغییرات دیتابیس را برنمی‌گرداند و سازگاری آن باید جداگانه بررسی شود.
+
