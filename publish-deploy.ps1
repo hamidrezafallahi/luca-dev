@@ -37,7 +37,7 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
 }
 
 $settings = Read-Settings $EnvFile
-foreach ($key in @('DOCKER_USERNAME', 'DOCKERHUB_TOKEN', 'VPS_HOST', 'VPS_PORT', 'VPS_USER', 'VPS_PASSWORD', 'VPS_HOSTKEY')) {
+foreach ($key in @('DOCKER_USERNAME', 'VPS_HOST', 'VPS_PORT', 'VPS_USER', 'VPS_PASSWORD', 'VPS_HOSTKEY')) {
     if (!$settings.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($settings[$key])) {
         throw "Missing $key in $EnvFile."
     }
@@ -47,12 +47,23 @@ $port = 0
 if (![int]::TryParse($settings.VPS_PORT, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
     throw 'VPS_PORT must be between 1 and 65535.'
 }
-if ($settings.VPS_HOST -notmatch '^[A-Za-z0-9][A-Za-z0-9.:-]*$' -or
-    $settings.VPS_USER -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' -or
-    $settings.DOCKER_USERNAME -notmatch '^[a-z0-9][a-z0-9_-]*$' -or
-    $settings.VPS_HOSTKEY -notmatch '^SHA256:[A-Za-z0-9+/]{43}=?$') {
-    throw 'Invalid VPS_HOST, VPS_USER, DOCKER_USERNAME or VPS_HOSTKEY.'
+foreach ($key in @('VPS_HOST', 'VPS_USER', 'DOCKER_USERNAME')) {
+    $pattern = switch ($key) {
+        'VPS_HOST' { '^[A-Za-z0-9][A-Za-z0-9.:-]*$' }
+        'VPS_USER' { '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' }
+        'DOCKER_USERNAME' { '^[a-z0-9][a-z0-9_-]*$' }
+    }
+    if ($settings[$key] -cnotmatch $pattern) {
+        throw "Invalid $key in $EnvFile."
+    }
 }
+
+# Accept a standalone fingerprint or the full output of ssh-keygen -lf.
+$fingerprints = [regex]::Matches($settings.VPS_HOSTKEY, '(?<!\S)SHA256:[A-Za-z0-9+/]{43}=?(?=\s|$)')
+if ($fingerprints.Count -ne 1) {
+    throw 'Invalid VPS_HOSTKEY. Provide exactly one SHA256 SSH host key fingerprint.'
+}
+$settings.VPS_HOSTKEY = $fingerprints[0].Value.TrimEnd('=')
 
 $platform = 'linux/amd64'
 if ($settings.ContainsKey('DEPLOY_PLATFORM') -and $settings.DEPLOY_PLATFORM) {
@@ -111,8 +122,12 @@ try {
     $source = Join-Path $releaseDir 'source'
     Expand-Archive -LiteralPath $archive -DestinationPath $source
 
-    $settings.DOCKERHUB_TOKEN | & docker login --username $settings.DOCKER_USERNAME --password-stdin
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
+    if ($settings.ContainsKey('DOCKERHUB_TOKEN') -and ![string]::IsNullOrWhiteSpace($settings.DOCKERHUB_TOKEN)) {
+        $settings.DOCKERHUB_TOKEN | & docker login --username $settings.DOCKER_USERNAME --password-stdin
+        if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed.' }
+    } else {
+        Write-Host 'Using existing Docker Hub credentials from Docker Desktop.'
+    }
 
     foreach ($service in $services) {
         $directory = if ($service -eq 'backend') { 'BackEnd' } else { 'FrontEnd' }
