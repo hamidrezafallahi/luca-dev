@@ -1,6 +1,10 @@
 import type { Metadata } from 'next';
-import { getTranslations, setRequestLocale } from 'next-intl/server';
+import {
+  getTranslations,
+  setRequestLocale,
+} from 'next-intl/server';
 
+import ApiErrorNotice from '@components/molecules/apiErrorNotice';
 import { BlogCard } from '@components/molecules/blog';
 import CustomPagination from '@components/molecules/pagination';
 import EmptyState from '@components/molecules/storefront/EmptyState';
@@ -8,7 +12,6 @@ import PageHeader from '@components/molecules/storefront/PageHeader';
 import { getAll } from '@lib/getAll';
 import { buildPageMetadata } from '@lib/seo';
 import { IBlog } from '@models/Blog';
-import ApiErrorNotice from '@components/molecules/apiErrorNotice';
 
 type Props = {
   params: Promise<{ locale: string }>;
@@ -27,6 +30,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     path: 'blog',
     title: t('title'),
     description: t('subtitle'),
+    
     
     listingSearchParams: resolvedSearch,
   });
