@@ -30,6 +30,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     path: 'blog',
     title: t('title'),
     description: t('subtitle'),
+    
     listingSearchParams: resolvedSearch,
   });
 }
