@@ -1,5 +1,7 @@
 ﻿using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
+using Application.Common.Interfaces;
 using Common;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -8,7 +10,7 @@ using OnlineShop.Domain.Interfaces;
 
 namespace Application.Handler.CommandHandler
 {
-    public class FaqCommandHandler(IFaqRepository _repo, IHttpContextAccessor _accessor) :
+    public class FaqCommandHandler(IFaqRepository _repo, IHttpContextAccessor _accessor, IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<CreateFaqCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateFaqCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveFaqCommand, ServiceResult<IdDto>>,
@@ -35,6 +37,7 @@ namespace Application.Handler.CommandHandler
 
             await _repo.AddAsync(faq);
             await _repo.SaveChangesAsync(cancellationToken);
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Faq);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = faq.Id });
         }
@@ -57,6 +60,7 @@ namespace Application.Handler.CommandHandler
             );
 
             await _repo.SaveChangesAsync(cancellationToken);
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Faq);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = faq.Id });
         }
 
@@ -73,6 +77,7 @@ namespace Application.Handler.CommandHandler
             faq.SetActive(request.IsActive, userId.Value);
 
             await _repo.SaveChangesAsync(cancellationToken);
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Faq);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = faq.Id });
         }
 
@@ -89,6 +94,7 @@ namespace Application.Handler.CommandHandler
             faq.Delete(userId.Value);
 
             await _repo.SaveChangesAsync(cancellationToken);
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Faq);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = faq.Id });
         }
     }

@@ -1118,6 +1118,7 @@ public sealed class CommerceOwnershipTests
     private sealed class CheckoutJobFixture : global::Application.Interfaces.IBackgroundJobService
     {
         public string Schedule<T>(System.Linq.Expressions.Expression<Func<T, Task>> methodCall, TimeSpan delay) => "fixture-job";
+        public string Enqueue<T>(System.Linq.Expressions.Expression<Func<T, Task>> methodCall) => "fixture-job";
     }
 
     [Fact]

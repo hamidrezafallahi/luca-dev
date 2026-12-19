@@ -1,5 +1,7 @@
 ﻿using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
+using Application.Common.Interfaces;
 using Common;
 using MediatR;
 using Microsoft.AspNetCore.Http;
@@ -7,7 +9,7 @@ using OnlineShop.Domain.Entities;
 using OnlineShop.Domain.Interfaces;
 
  
-    public class DiscountCommandHandler(IDiscountRepository _repo, IHttpContextAccessor _accessor, IUserRepository _users) : 
+    public class DiscountCommandHandler(IDiscountRepository _repo, IHttpContextAccessor _accessor, IUserRepository _users, IIndexNowNotifier? _indexNow = null) : 
         IRequestHandler<CreateDiscountCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateDiscountCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveDiscountCommand, ServiceResult<IdDto>>,
@@ -32,6 +34,7 @@ using OnlineShop.Domain.Interfaces;
 
             await _repo.AddAsync(discount);
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyDiscountAsync(discount, cancellationToken);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(UpdateDiscountCommand request, CancellationToken cancellationToken)
@@ -54,6 +57,7 @@ using OnlineShop.Domain.Interfaces;
       currentUserId: userId
   );
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyDiscountAsync(discount, cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });
         }
@@ -69,6 +73,7 @@ using OnlineShop.Domain.Interfaces;
 
         discount.SetActive(request.IsActive, userId);
         await _repo.SaveChangesAsync(cancellationToken);
+        await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Discount(discount.Id));
 
         return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });
     }
@@ -85,10 +90,12 @@ using OnlineShop.Domain.Interfaces;
 
             discount.Delete(userId);
             await _repo.SaveChangesAsync(cancellationToken);
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Discount(discount.Id));
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = discount.Id });
         }
 
-
+        private Task NotifyDiscountAsync(Discount discount, CancellationToken cancellationToken) =>
+            IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Discount(discount.Id));
     }
  

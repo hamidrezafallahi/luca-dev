@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -12,7 +13,8 @@ public class CategoryCommandHandler(
     ICategoryRepository _repo,
     IHttpContextAccessor _accessor,
     IUploaderService _uploaderService,
-    IUnitOfWork _unitOfWork) :
+    IUnitOfWork _unitOfWork,
+    IIndexNowNotifier? _indexNow = null) :
     IRequestHandler<CreateCategoryCommand, ServiceResult<IdDto>>,
     IRequestHandler<UpdateCategoryCommand, ServiceResult<IdDto>>,
     IRequestHandler<ActiveCategoryCommand, ServiceResult<IdDto>>,
@@ -77,6 +79,8 @@ public class CategoryCommandHandler(
 
         await _repo.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (category.IsActive && !category.IsDeleted)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Category(category.Slug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = category.Id });
     }
 
@@ -89,6 +93,9 @@ public class CategoryCommandHandler(
         var category = await _repo.GetByIdAsync(request.Id);
         if (category == null)
             return ServiceResult<IdDto>.Failed("دسته‌بندی موردنظر پیدا نشد.");
+
+        var previousSlug = category.Slug;
+        var wasPublic = category.IsActive && !category.IsDeleted;
 
         string? thumbnailUrl = null;
         if (request.CategoryCover is not null)
@@ -132,6 +139,21 @@ public class CategoryCommandHandler(
         if (thumbnailUrl is not null)
             await _uploaderService.DeleteStoredFile(oldCover, UploadPaths.Categories(category.Id));
 
+        if (category.IsActive && !category.IsDeleted)
+        {
+            await IndexNowPaths.NotifyAsync(
+                _indexNow,
+                cancellationToken,
+                IndexNowPaths.Category(category.Slug),
+                wasPublic && !string.Equals(previousSlug, category.Slug, StringComparison.OrdinalIgnoreCase)
+                    ? IndexNowPaths.Category(previousSlug)
+                    : null);
+        }
+        else if (wasPublic)
+        {
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Category(previousSlug));
+        }
+
         return ServiceResult<IdDto>.Ok(new IdDto { Id = category.Id });
     }
 
@@ -147,6 +169,8 @@ public class CategoryCommandHandler(
 
         category.SetActive(request.IsActive, userId.Value);
         await _repo.SaveChangesAsync(cancellationToken);
+        if (!category.IsDeleted)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Category(category.Slug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = category.Id });
     }
 
@@ -160,6 +184,9 @@ public class CategoryCommandHandler(
         if (category == null)
             return ServiceResult<IdDto>.Failed("دسته‌بندی موردنظر پیدا نشد.");
 
+        var previousSlug = category.Slug;
+        var wasPublic = category.IsActive && !category.IsDeleted;
+
         await _uploaderService.DeleteStoredFile(
             category.ImageUrl,
             UploadPaths.Categories(category.Id));
@@ -170,6 +197,8 @@ public class CategoryCommandHandler(
 
         category.Delete(userId.Value);
         await _repo.SaveChangesAsync(cancellationToken);
+        if (wasPublic)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Category(previousSlug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = category.Id });
     }
 }

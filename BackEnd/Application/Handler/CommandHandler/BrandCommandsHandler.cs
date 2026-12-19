@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -14,7 +15,8 @@ namespace Application.Handler.CommandHandler
         IBrandRepository _repo,
         IHttpContextAccessor _accessor,
         IUploaderService _uploaderService,
-        IUnitOfWork _unitOfWork) :
+        IUnitOfWork _unitOfWork,
+        IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<CreateBrandCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateBrandCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteBrandCommand, ServiceResult<IdDto>>,
@@ -62,6 +64,8 @@ namespace Application.Handler.CommandHandler
 
             await _repo.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            if (brand.IsActive && !brand.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Brand(brand.Slug));
             return ServiceResult<IdDto>.Ok(new IdDto { Id = brand.Id });
         }
 
@@ -74,6 +78,9 @@ namespace Application.Handler.CommandHandler
             var brand = await _repo.GetByIdAsync(request.Id);
             if (brand == null)
                 return ServiceResult<IdDto>.Failed("برند مورد نظر پیدا نشد");
+
+            var previousSlug = brand.Slug;
+            var wasPublic = brand.IsActive && !brand.IsDeleted;
 
             string? logoUrl = null;
             if (request.LogoFile is not null)
@@ -108,6 +115,21 @@ namespace Application.Handler.CommandHandler
             if (logoUrl is not null)
                 await _uploaderService.DeleteStoredFile(oldLogo, UploadPaths.Brands(brand.Id));
 
+            if (brand.IsActive && !brand.IsDeleted)
+            {
+                await IndexNowPaths.NotifyAsync(
+                    _indexNow,
+                    cancellationToken,
+                    IndexNowPaths.Brand(brand.Slug),
+                    wasPublic && !string.Equals(previousSlug, brand.Slug, StringComparison.OrdinalIgnoreCase)
+                        ? IndexNowPaths.Brand(previousSlug)
+                        : null);
+            }
+            else if (wasPublic)
+            {
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Brand(previousSlug));
+            }
+
             return ServiceResult<IdDto>.Ok(new IdDto { Id = brand.Id });
         }
 
@@ -121,12 +143,17 @@ namespace Application.Handler.CommandHandler
             if (brand == null)
                 return ServiceResult<IdDto>.Failed("برند مورد نظر پیدا نشد");
 
+            var previousSlug = brand.Slug;
+            var wasPublic = brand.IsActive && !brand.IsDeleted;
+
             await _uploaderService.DeleteStoredFile(
                 brand.LogoUrl,
                 UploadPaths.Brands(brand.Id));
 
             brand.Delete(userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            if (wasPublic)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Brand(previousSlug));
             return ServiceResult<IdDto>.Ok(new IdDto { Id = brand.Id });
         }
 
@@ -142,6 +169,8 @@ namespace Application.Handler.CommandHandler
 
             brand.SetActive(request.IsActive, userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            if (!brand.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Brand(brand.Slug));
             return ServiceResult<IdDto>.Ok(new IdDto { Id = brand.Id });
         }
     }

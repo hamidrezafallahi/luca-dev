@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -12,7 +13,7 @@ using Services.Services.Uploader.DTO;
 namespace Application.Handler.CommandHandler;
 
 public class LandingFeatureCommandHandler(ILandingFeatureRepository repo, IHttpContextAccessor accessor,
-    IUploaderService uploader, IUnitOfWork unitOfWork) :
+    IUploaderService uploader, IUnitOfWork unitOfWork, IIndexNowNotifier? indexNow = null) :
     IRequestHandler<CreateLandingFeatureCommand, ServiceResult<IdDto>>,
     IRequestHandler<UpdateLandingFeatureCommand, ServiceResult<IdDto>>,
     IRequestHandler<ActiveLandingFeatureCommand, ServiceResult<IdDto>>,
@@ -48,6 +49,7 @@ public class LandingFeatureCommandHandler(ILandingFeatureRepository repo, IHttpC
             await repo.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = feature.Id });
     }
 
@@ -69,6 +71,7 @@ public class LandingFeatureCommandHandler(ILandingFeatureRepository repo, IHttpC
         await repo.SaveChangesAsync(ct);
         if (previous != feature.ImageUrl && UploadPaths.IsStoredPath(previous))
             await uploader.DeleteStoredFile(previous, UploadPaths.LandingFeatures(feature.Id));
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = feature.Id });
     }
 
@@ -79,6 +82,7 @@ public class LandingFeatureCommandHandler(ILandingFeatureRepository repo, IHttpC
         if (feature is null) return ServiceResult<IdDto>.Failed("Feature not found");
         feature.SetActive(request.IsActive, userId);
         await repo.SaveChangesAsync(ct);
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = feature.Id });
     }
 
@@ -91,6 +95,7 @@ public class LandingFeatureCommandHandler(ILandingFeatureRepository repo, IHttpC
         await repo.SaveChangesAsync(ct);
         if (UploadPaths.IsStoredPath(feature.ImageUrl))
             await uploader.DeleteStoredFile(feature.ImageUrl, UploadPaths.LandingFeatures(feature.Id));
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = feature.Id });
     }
 }

@@ -1,6 +1,7 @@
 using OnlineShop.Domain.Common;
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using Domain.Interfaces;
@@ -16,7 +17,8 @@ public class SlideCommandHandler(
         IHeroPresetMediaRepository _heroMediaRepository,
         IHttpContextAccessor _accessor,
         IUploaderService _uploaderService,
-        IUnitOfWork _unitOfWork) :
+        IUnitOfWork _unitOfWork,
+        IIndexNowNotifier? _indexNow = null) :
     IRequestHandler<CreateSlideCommand, ServiceResult<IdDto>>,
     IRequestHandler<UpdateSlideCommand, ServiceResult<IdDto>>,
     IRequestHandler<ActiveSlideCommand, ServiceResult<IdDto>>,
@@ -69,7 +71,7 @@ public class SlideCommandHandler(
             await _slideRepository.SaveChangesAsync(cancellationToken);
             committing = true;
             await transaction.CommitAsync(cancellationToken);
-            return Success(slide.Id);
+            return await Success(slide.Id, cancellationToken);
         }
         catch (DomainException ex)
         {
@@ -140,7 +142,7 @@ public class SlideCommandHandler(
 
             await uploads.RemoveReplaced(filesBefore.Concat(media.PreviousPaths),
                 LegacyPaths(slide).Concat(media.ResultingPaths));
-            return Success(slide.Id);
+            return await Success(slide.Id, cancellationToken);
         }
         catch (DomainException ex)
         {
@@ -171,7 +173,7 @@ public class SlideCommandHandler(
 
         slide.SetActive(request.IsActive, userId);
         await _slideRepository.SaveChangesAsync(cancellationToken);
-        return Success(slide.Id);
+        return await Success(slide.Id, cancellationToken);
     }
 
     public async Task<ServiceResult<IdDto>> Handle(DeleteSlideCommand request, CancellationToken cancellationToken)
@@ -202,7 +204,7 @@ public class SlideCommandHandler(
 
         await new SlideMediaUploads(_uploaderService, slide.Id)
             .RemoveReplaced(LegacyPaths(slide).Concat(HeroMediaChanges.Paths(media)), []);
-        return Success(slide.Id);
+        return await Success(slide.Id, cancellationToken);
     }
 
     public async Task<ServiceResult<IdDto>> Handle(SetHeroBannerCommand request, CancellationToken cancellationToken)
@@ -226,7 +228,7 @@ public class SlideCommandHandler(
             slide.SetHero(slide.Id == request.Id, userId);
 
         await _slideRepository.SaveChangesAsync(cancellationToken);
-        return Success(request.Id);
+        return await Success(request.Id, cancellationToken);
     }
 
     private async Task<string?> ValidateStoredPreset(Slide slide, CancellationToken cancellationToken)
@@ -322,6 +324,9 @@ public class SlideCommandHandler(
     private static string[] LegacyPaths(Slide slide) =>
         [slide.BannerUrl, slide.VideoUrl, slide.MobileBannerUrl, slide.MobileVideoUrl];
 
-    private static ServiceResult<IdDto> Success(int id) =>
-        ServiceResult<IdDto>.Ok(new IdDto { Id = id });
+    private async Task<ServiceResult<IdDto>> Success(int id, CancellationToken cancellationToken)
+    {
+        await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Home);
+        return ServiceResult<IdDto>.Ok(new IdDto { Id = id });
+    }
 }

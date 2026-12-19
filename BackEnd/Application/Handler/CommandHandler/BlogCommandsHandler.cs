@@ -1,6 +1,7 @@
 ﻿using Application.Commands;
 using Application.Capabilities.Content;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Application.Dtos;
 using Common;
@@ -17,7 +18,8 @@ public class BlogCommandHandler(
             IHttpContextAccessor _accessor,
             IUploaderService _uploaderService,
             IUnitOfWork _unitOfWork,
-            IArticleIntegrationStore _articleIntegrationStore) :
+            IArticleIntegrationStore _articleIntegrationStore,
+            IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<CreateBlogCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateBlogCommand, ServiceResult<IdDto>>,
         IRequestHandler<DeleteBlogCommand, ServiceResult<IdDto>>,
@@ -116,6 +118,8 @@ public class BlogCommandHandler(
 
         await _blogRepository.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (blog.IsActive && !blog.IsDeleted)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Blog(blog.Slug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = blog.Id });
     }
 
@@ -128,6 +132,9 @@ public class BlogCommandHandler(
         var blog = await _blogRepository.GetByIdAsync(request.Id);
         if (blog == null)
             return ServiceResult<IdDto>.Failed("بلاگ پیدا نشد");
+
+        var previousSlug = blog.Slug;
+        var wasPublic = blog.IsActive && !blog.IsDeleted;
 
         if (await _articleIntegrationStore.IsAssetManagedAsync(blog.Id, cancellationToken))
             return ServiceResult<IdDto>.Failed("نسخه دارای رسانه و برچسب فقط با ایجاد نسخه جدید تغییر می‌کند.", ErrorCodes.Forbidden);
@@ -174,6 +181,21 @@ public class BlogCommandHandler(
         if (thumbnailUrl is not null)
             await _uploaderService.DeleteStoredFile(oldThumbnail, UploadPaths.Blogs(blog.Id));
 
+        if (blog.IsActive && !blog.IsDeleted)
+        {
+            await IndexNowPaths.NotifyAsync(
+                _indexNow,
+                cancellationToken,
+                IndexNowPaths.Blog(blog.Slug),
+                wasPublic && !string.Equals(previousSlug, blog.Slug, StringComparison.OrdinalIgnoreCase)
+                    ? IndexNowPaths.Blog(previousSlug)
+                    : null);
+        }
+        else if (wasPublic)
+        {
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Blog(previousSlug));
+        }
+
         return ServiceResult<IdDto>.Ok(new IdDto { Id = blog.Id });
     }
 
@@ -187,12 +209,17 @@ public class BlogCommandHandler(
         if (blog == null)
             return ServiceResult<IdDto>.Failed("بلاگ پیدا نشد");
 
+        var previousSlug = blog.Slug;
+        var wasPublic = blog.IsActive && !blog.IsDeleted;
+
         // Managed thumbnails are immutable DB evidence, never a filesystem path.
         if (!await _articleIntegrationStore.IsAssetManagedAsync(blog.Id, cancellationToken))
             await _uploaderService.DeleteStoredFile(blog.ThumbnailFile, UploadPaths.Blogs(blog.Id));
 
         blog.Delete(userId.Value);
         await _blogRepository.SaveChangesAsync(cancellationToken);
+        if (wasPublic)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Blog(previousSlug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = blog.Id });
     }
 
@@ -214,6 +241,8 @@ public class BlogCommandHandler(
 
         blog.SetActive(request.IsActive, userId.Value);
         await _blogRepository.SaveChangesAsync(cancellationToken);
+        if (!blog.IsDeleted)
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Blog(blog.Slug));
         return ServiceResult<IdDto>.Ok(new IdDto { Id = blog.Id });
     }
 }

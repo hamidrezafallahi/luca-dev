@@ -1,3 +1,4 @@
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +9,7 @@ using static Application.Capabilities.Content.ArticleValidation;
 namespace Application.Capabilities.Content;
 
 public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBlogContentQualityService quality, IConfiguration config,
-    IArticleMediaCodec? mediaCodec = null) :
+    IArticleMediaCodec? mediaCodec = null, IIndexNowNotifier? indexNow = null) :
     IRequestHandler<CreateArticleDraft, ArticleOutcome>, IRequestHandler<PublishArticleDraft, ArticleOutcome>,
     IRequestHandler<ApproveArticleDraft, ArticleOutcome>, IRequestHandler<GetArticleOperation, ArticleOutcome>,
     IRequestHandler<GetArticleIntegrationHealth, ArticleOutcome>, IRequestHandler<PreviewArticleDraft, ArticleOutcome>,
@@ -325,10 +326,10 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         });
     }
 
-    public Task<ArticleOutcome> Handle(PublishOwnedArticleRevision request, CancellationToken ct)
+    public async Task<ArticleOutcome> Handle(PublishOwnedArticleRevision request, CancellationToken ct)
     {
         if (!Publishing || !ArticleApprovalAuthority.LifecycleEnabled(config, request.ClientId))
-            return Task.FromResult(ArticleOutcome.Error(403, "revision_lifecycle_disabled"));
+            return ArticleOutcome.Error(403, "revision_lifecycle_disabled");
         if (!Identifier(request.ClientId) || !Key(request.Key, LifecycleKeyPrefix) || request.BlogId <= 0 ||
             request.Input is null || request.Input.ClientId != request.ClientId ||
             (request.ReplacedArticleId.HasValue
@@ -337,11 +338,11 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
                     !long.TryParse(request.LiveVersion, System.Globalization.NumberStyles.None,
                         System.Globalization.CultureInfo.InvariantCulture, out _)
                 : request.LiveSnapshotHash is not null || request.LiveVersion is not null))
-            return Task.FromResult(Invalid("invalid_lifecycle_input"));
+            return Invalid("invalid_lifecycle_input");
         if (request.Input.Approval is null)
-            return Task.FromResult(ArticleOutcome.Error(403, "signed_approval_required"));
+            return ArticleOutcome.Error(403, "signed_approval_required");
         var requestHash = Digest(request);
-        return store.WriteAsync(async () =>
+        var outcome = await store.WriteAsync(async () =>
         {
             var prior = await ByKey(request.ClientId, request.Key, ct);
             if (prior is not null)
@@ -399,6 +400,8 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             await store.SaveAsync(ct);
             return await Receipt(target, ct);
         }, ct);
+        await NotifyPublishedArticleAsync(request.BlogId, outcome, ct);
+        return outcome;
     }
 
     public Task<ArticleOutcome> Handle(ApproveArticleDraft request, CancellationToken ct)
@@ -420,12 +423,12 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
         }, ct);
     }
 
-    public Task<ArticleOutcome> Handle(PublishArticleDraft request, CancellationToken ct)
+    public async Task<ArticleOutcome> Handle(PublishArticleDraft request, CancellationToken ct)
     {
-        if (!Publishing) return Task.FromResult(ArticleOutcome.Error(403, "publication_disabled"));
+        if (!Publishing) return ArticleOutcome.Error(403, "publication_disabled");
         if (!Identifier(request.ClientId) || !Key(request.Key, "publish-"))
-            return Task.FromResult(Invalid("invalid_client_or_key"));
-        return store.WriteAsync(async () =>
+            return Invalid("invalid_client_or_key");
+        var outcome = await store.WriteAsync(async () =>
         {
             var link = await Owned(request.ClientId, request.BlogId, ct);
             if (link is null) return NotFound();
@@ -477,6 +480,20 @@ public sealed class ArticleCapabilityHandler(IArticleIntegrationStore store, IBl
             await store.SaveAsync(ct);
             return await Receipt(link, ct);
         }, ct);
+        await NotifyPublishedArticleAsync(request.BlogId, outcome, ct);
+        return outcome;
+    }
+
+    private async Task NotifyPublishedArticleAsync(int blogId, ArticleOutcome outcome, CancellationToken ct)
+    {
+        if (indexNow is null || outcome.StatusCode is < 200 or >= 300)
+            return;
+
+        var blog = await store.Blogs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == blogId, ct);
+        if (blog is null || !blog.IsActive || blog.IsDeleted)
+            return;
+
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Blog(blog.Slug));
     }
 
     public async Task<ArticleOutcome> Handle(GetArticleIntegrationHealth request, CancellationToken ct)

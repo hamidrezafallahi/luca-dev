@@ -13,8 +13,6 @@ import { toMediaUrl } from '@utils/toMediaUrl';
 // so a prerendered sitemap would be frozen with only the static paths.
 export const dynamic = 'force-dynamic';
 
-const revalidate = 3600;
-
 type ChangeFreq =
   | 'always'
   | 'hourly'
@@ -34,6 +32,11 @@ type SitemapEntry = {
   path: string;
   priority: number;
   changeFrequency: ChangeFreq;
+};
+
+type FetchResult = {
+  ok: boolean;
+  records: SitemapRecord[];
 };
 
 const FETCH_TIMEOUT_MS = 2500;
@@ -88,49 +91,58 @@ function extractRecords(payload: unknown): SitemapRecord[] {
         id?: string | number | null;
         name?: string | null;
         updatedAt?: string | null;
+        UpdatedAt?: string | null;
         imageUrls?: string[] | null;
         ImageUrls?: string[] | null;
+        isActive?: boolean | null;
+        IsActive?: boolean | null;
+        isDeleted?: boolean | null;
+        IsDeleted?: boolean | null;
       };
+      if (record.isActive === false || record.IsActive === false) return { key: '' };
+      if (record.isDeleted === true || record.IsDeleted === true) return { key: '' };
       const key = String(record.slug ?? record.id ?? record.name ?? '').trim();
       const images = (record.imageUrls || record.ImageUrls || [])
         .map((img) => toAbsoluteImage(img))
         .filter(Boolean);
       return {
         key,
-        lastmod: toW3cDate(record.updatedAt),
+        lastmod: toW3cDate(record.updatedAt ?? record.UpdatedAt),
         images,
       };
     })
     .filter((item) => Boolean(item.key));
 }
 
-async function fetchRecords(endpoint: string): Promise<SitemapRecord[]> {
+async function fetchRecords(endpoint: string): Promise<FetchResult> {
   try {
     const res = await fetch(`${serverApiBaseUrl}/${endpoint}`, {
-      next: { revalidate },
+      cache: 'no-store',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
-    if (!res.ok) return [];
+    if (!res.ok) return { ok: false, records: [] };
 
     const json = await res.json();
-    return extractRecords(json?.data ?? json);
+    return { ok: true, records: extractRecords(json?.data ?? json) };
   } catch {
-    return [];
+    return { ok: false, records: [] };
   }
 }
 
-async function fetchRecordsWithFallback(primary: string, fallback: string) {
-  const primaryKeys = await fetchRecords(primary);
-  if (primaryKeys.length > 0) return primaryKeys;
-  return fetchRecords(fallback);
+async function fetchRecordsWithFallback(primary: string, fallback: string): Promise<FetchResult> {
+  const primaryResult = await fetchRecords(primary);
+  if (primaryResult.ok && primaryResult.records.length > 0) return primaryResult;
+  const fallbackResult = await fetchRecords(fallback);
+  if (fallbackResult.ok) return fallbackResult;
+  return primaryResult.ok ? primaryResult : fallbackResult;
 }
 
 function buildUrlXml(
   path: string,
   priority: number,
   changeFrequency: ChangeFreq,
-  lastmod: string,
+  lastmod?: string,
   images: string[] = [],
 ) {
   const links = LOCALES.map(
@@ -147,14 +159,15 @@ function buildUrlXml(
     )
     .join('\n');
 
+  const lastmodXml = lastmod ? `  <lastmod>${xmlEscape(lastmod)}</lastmod>\n` : '';
+
   return LOCALES.map((locale) => {
     const loc = absoluteUrl(locale, path);
     return `<url>
   <loc>${xmlEscape(loc)}</loc>
 ${links}
     <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(absoluteUrl(DEFAULT_LOCALE, path))}" />
-  <lastmod>${xmlEscape(lastmod)}</lastmod>
-  <changefreq>${changeFrequency}</changefreq>
+${lastmodXml}  <changefreq>${changeFrequency}</changefreq>
   <priority>${priority.toFixed(1)}</priority>
 ${imageXml}
 </url>`;
@@ -162,18 +175,19 @@ ${imageXml}
 }
 
 export async function GET() {
-  const fallbackLastmod = toW3cDate(new Date().toISOString())!;
-
   const [products, blogs, brands, categories, tags, discounts] =
     await Promise.all([
       fetchRecords('products/getslugs'),
       fetchRecords('blogs/getslugs'),
       fetchRecordsWithFallback('brands/getslugs', 'brands/getids'),
       fetchRecordsWithFallback('categories/getslugs', 'categories/getids'),
-      // fetchRecordsWithFallback('users/getslugs', 'productOffers/suppliersIds'),
       fetchRecordsWithFallback('tags/getslugs', 'tags/getids'),
       fetchRecordsWithFallback('discounts/getslugs', 'discounts/active'),
     ]);
+
+  const sources = [products, blogs, brands, categories, tags, discounts];
+  const anyFailed = sources.some((source) => !source.ok);
+  const allFailed = sources.every((source) => !source.ok);
 
   const staticPaths: SitemapEntry[] = [
     { path: '', priority: 1.0, changeFrequency: 'weekly' },
@@ -183,7 +197,6 @@ export async function GET() {
     { path: 'blog', priority: 0.9, changeFrequency: 'weekly' },
     { path: 'brands', priority: 0.8, changeFrequency: 'weekly' },
     { path: 'categories', priority: 0.8, changeFrequency: 'weekly' },
-    // { path: 'suppliers', priority: 0.8, changeFrequency: 'weekly' },
     { path: 'tags', priority: 0.7, changeFrequency: 'weekly' },
     { path: 'discounts', priority: 0.8, changeFrequency: 'daily' },
     { path: 'faq', priority: 0.6, changeFrequency: 'weekly' },
@@ -193,67 +206,58 @@ export async function GET() {
 
   const chunks = [
     ...staticPaths.map((item) =>
-      buildUrlXml(item.path, item.priority, item.changeFrequency, fallbackLastmod),
+      buildUrlXml(item.path, item.priority, item.changeFrequency),
     ),
-    ...products.map((item) =>
+    ...products.records.map((item) =>
       buildUrlXml(
         `products/${item.key}`,
         0.7,
         'weekly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
         item.images,
       ),
     ),
-    ...blogs.map((item) =>
+    ...blogs.records.map((item) =>
       buildUrlXml(
         `blog/${item.key}`,
         0.6,
         'monthly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
         item.images,
       ),
     ),
-    ...brands.map((item) =>
+    ...brands.records.map((item) =>
       buildUrlXml(
         `brands/${item.key}`,
         0.6,
         'monthly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
         item.images,
       ),
     ),
-    ...categories.map((item) =>
+    ...categories.records.map((item) =>
       buildUrlXml(
         `categories/${item.key}`,
         0.6,
         'monthly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
         item.images,
       ),
     ),
-    // ...suppliers.map((item) =>
-    //   buildUrlXml(
-    //     `suppliers/${item.key}`,
-    //     0.6,
-    //     'monthly',
-    //     item.lastmod || fallbackLastmod,
-    //     item.images,
-    //   ),
-    // ),
-    ...tags.map((item) =>
+    ...tags.records.map((item) =>
       buildUrlXml(
         `tags/${item.key}`,
         0.5,
         'monthly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
       ),
     ),
-    ...discounts.map((item) =>
+    ...discounts.records.map((item) =>
       buildUrlXml(
         `discounts/${item.key}`,
         0.6,
         'weekly',
-        item.lastmod || fallbackLastmod,
+        item.lastmod,
       ),
     ),
   ];
@@ -263,16 +267,24 @@ export async function GET() {
 ${chunks.join('\n')}
 </urlset>`;
 
-  // Don't let a CDN/proxy cache a sitemap built while the backend was down.
-  const backendOk = products.length > 0 || blogs.length > 0;
+  if (allFailed) {
+    return new Response('Sitemap temporarily unavailable.', {
+      status: 503,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': '60',
+      },
+    });
+  }
 
   return new Response(xml, {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': backendOk
-        ? 'public, s-maxage=3600, stale-while-revalidate=86400'
-        : 'no-store',
+      'Cache-Control': anyFailed
+        ? 'no-store'
+        : 'public, s-maxage=60, stale-while-revalidate=300',
     },
   });
 }

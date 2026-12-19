@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -10,7 +11,7 @@ using OnlineShop.Domain.Interfaces;
 
 namespace Application.Handler.CommandHandler
 {
-    public class ProductCommandHandler(IProductRepository _repository, IHttpContextAccessor _accessor, IUploaderService _uploaderService) : 
+    public class ProductCommandHandler(IProductRepository _repository, IHttpContextAccessor _accessor, IUploaderService _uploaderService, IIndexNowNotifier? _indexNow = null) : 
         IRequestHandler<CreateProductCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateProductCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveProductCommand, ServiceResult<IdDto>>,
@@ -81,6 +82,9 @@ namespace Application.Handler.CommandHandler
             //    await _repository.SaveChangesAsync(cancellationToken);
             //}
 
+            if (product.IsActive && !product.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(product.Slug));
+
             return ServiceResult<IdDto>.Ok(new IdDto { Id = product.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(UpdateProductCommand request, CancellationToken cancellationToken)
@@ -93,7 +97,8 @@ namespace Application.Handler.CommandHandler
             if (product == null)
                 return ServiceResult<IdDto>.Failed("محصول موردنظر پیدا نشد.");
 
-
+            var previousSlug = product.Slug;
+            var wasPublic = product.IsActive && !product.IsDeleted;
 
             //List<ProductImage>? images = null;
 
@@ -144,6 +149,21 @@ namespace Application.Handler.CommandHandler
 
             await _repository.SaveChangesAsync(cancellationToken);
 
+            if (product.IsActive && !product.IsDeleted)
+            {
+                await IndexNowPaths.NotifyAsync(
+                    _indexNow,
+                    cancellationToken,
+                    IndexNowPaths.Product(product.Slug),
+                    wasPublic && !string.Equals(previousSlug, product.Slug, StringComparison.OrdinalIgnoreCase)
+                        ? IndexNowPaths.Product(previousSlug)
+                        : null);
+            }
+            else if (wasPublic)
+            {
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(previousSlug));
+            }
+
             return ServiceResult<IdDto>.Ok(new IdDto { Id = product.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(ActiveProductCommand request, CancellationToken cancellationToken)
@@ -160,6 +180,9 @@ namespace Application.Handler.CommandHandler
 
             await _repository.SaveChangesAsync(cancellationToken);
 
+            if (!product.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(product.Slug));
+
             return ServiceResult<IdDto>.Ok(new IdDto { Id = product.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(DeleteProductCommand request, CancellationToken cancellationToken)
@@ -172,9 +195,15 @@ namespace Application.Handler.CommandHandler
             if (product == null)
                 return ServiceResult<IdDto>.Failed("محصول موردنظر پیدا نشد.");
 
+            var previousSlug = product.Slug;
+            var wasPublic = product.IsActive && !product.IsDeleted;
+
             product.Delete(userId.Value);
 
             await _repository.SaveChangesAsync(cancellationToken);
+
+            if (wasPublic)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(previousSlug));
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = product.Id });
         }

@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -16,7 +17,8 @@ namespace Application.Handler.CommandHandler
         IHomeSlideRepository _repo,
         IHttpContextAccessor _accessor,
         IUploaderService _uploader,
-        IUnitOfWork _unitOfWork) :
+        IUnitOfWork _unitOfWork,
+        IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<CreateHomeSlideCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateHomeSlideCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveHomeSlideCommand, ServiceResult<IdDto>>,
@@ -62,6 +64,7 @@ namespace Application.Handler.CommandHandler
 
             await _repo.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
         }
 
@@ -111,6 +114,7 @@ namespace Application.Handler.CommandHandler
             foreach (var file in before.Except(kept).Where(f => !string.IsNullOrWhiteSpace(f)))
                 await _uploader.DeleteStoredFile(file, UploadPaths.HomeSlides(slide.Id));
 
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
         }
 
@@ -126,6 +130,7 @@ namespace Application.Handler.CommandHandler
 
             slide.SetActive(request.IsActive, userId.Value);
             await _repo.SaveChangesAsync(ct);
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
         }
 
@@ -144,6 +149,7 @@ namespace Application.Handler.CommandHandler
 
             slide.Delete(userId.Value);
             await _repo.SaveChangesAsync(ct);
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = slide.Id });
         }
 
@@ -155,7 +161,7 @@ namespace Application.Handler.CommandHandler
     }
 
     /// <summary>بخش‌های ثابت صفحه‌ی درباره ما: فقط ویرایش متن و روشن/خاموش (کلیدها با migration ساخته می‌شوند).</summary>
-    public class AboutSectionCommandHandler(IAboutSectionRepository _repo, IHttpContextAccessor _accessor, IUploaderService _uploader) :
+    public class AboutSectionCommandHandler(IAboutSectionRepository _repo, IHttpContextAccessor _accessor, IUploaderService _uploader, IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<UpdateAboutSectionCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveAboutSectionCommand, ServiceResult<IdDto>>
     {
@@ -195,6 +201,7 @@ namespace Application.Handler.CommandHandler
             await _repo.SaveChangesAsync(ct);
             if (previousImage != section.ImageUrl && UploadPaths.IsStoredPath(previousImage))
                 await _uploader.DeleteStoredFile(previousImage, UploadPaths.AboutSections(section.Id));
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Story);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
         }
 
@@ -210,6 +217,7 @@ namespace Application.Handler.CommandHandler
 
             section.SetActive(request.IsActive, userId.Value);
             await _repo.SaveChangesAsync(ct);
+            await IndexNowPaths.NotifyAsync(_indexNow, ct, IndexNowPaths.Story);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
         }
     }

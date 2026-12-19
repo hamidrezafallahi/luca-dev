@@ -5,6 +5,7 @@ using Domain.Entities;
 using Domain.Interfaces;
 using Hangfire;
 using Hangfire.PostgreSql;
+using Infrastructure.Jobs;
 using Infrastructure.Repository;
 using Infrastructure.Services;
 using Infrastructure.Services.payment;
@@ -129,6 +130,15 @@ namespace OnlineShop.Infrastructure
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("OnlineShop-SeoOps/1.0");
             });
             services.AddScoped<ISeoOpsService, SeoOpsService>();
+            services.AddMemoryCache();
+            services.AddHttpClient(IndexNowService.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(15);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Luca-IndexNow/1.0");
+            });
+            services.AddScoped<IndexNowService>();
+            services.AddScoped<IIndexNowNotifier, IndexNowNotifier>();
+            services.AddScoped<IndexNowNotificationJob>();
             services.AddHttpContextAccessor();
             services.AddScoped<IDataInitializer, EntityConfigApiUrlNormalizer>();
             services.AddScoped<IDataInitializer, AdminUserInitializer>();

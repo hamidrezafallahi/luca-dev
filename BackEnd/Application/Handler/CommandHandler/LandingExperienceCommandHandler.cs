@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -13,7 +14,7 @@ using Services.Services.Uploader.DTO;
 namespace Application.Handler.CommandHandler;
 
 public sealed class LandingExperienceCommandHandler(ILandingExperienceRepository repo,
-    IHttpContextAccessor accessor, IUploaderService uploader) :
+    IHttpContextAccessor accessor, IUploaderService uploader, IIndexNowNotifier? indexNow = null) :
     IRequestHandler<CreateLandingExperienceCommand, ServiceResult<IdDto>>,
     IRequestHandler<UpdateLandingExperienceCommand, ServiceResult<IdDto>>,
     IRequestHandler<DeleteLandingExperienceCommand, ServiceResult<IdDto>>,
@@ -114,6 +115,7 @@ public sealed class LandingExperienceCommandHandler(ILandingExperienceRepository
             ApplyCards(section, r.Cards ?? LandingExperienceCard.Keys.Select(k => new ExperienceCardInput { CardKey = k }).ToList(), userId);
             await repo.AddAsync(section);
             await repo.SaveChangesAsync(ct);
+            await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
         }
         catch (DomainException ex) { return ServiceResult<IdDto>.Failed(ex.Message); }
@@ -129,6 +131,7 @@ public sealed class LandingExperienceCommandHandler(ILandingExperienceRepository
             section.Update(r.TitleFa, r.TitleEn, userId);
             ApplyCards(section, r.Cards, userId);
             await repo.SaveChangesAsync(ct);
+            await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
         }
         catch (DomainException ex) { return ServiceResult<IdDto>.Failed(ex.Message); }
@@ -147,6 +150,7 @@ public sealed class LandingExperienceCommandHandler(ILandingExperienceRepository
         await repo.SaveChangesAsync(ct);
         foreach (var path in storedImages)
             await uploader.DeleteStoredFile(path, UploadPaths.LandingExperience(section.Id));
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
     }
 
@@ -195,6 +199,7 @@ public sealed class LandingExperienceCommandHandler(ILandingExperienceRepository
         if (previousMobile != card.MobileImageUrl && previousMobile != card.ImageUrl &&
             UploadPaths.IsStoredPath(previousMobile) && previousMobile != previousMain)
             await uploader.DeleteStoredFile(previousMobile, directory);
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = section.Id });
     }
 }

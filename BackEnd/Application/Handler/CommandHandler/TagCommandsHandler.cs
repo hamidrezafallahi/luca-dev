@@ -1,5 +1,7 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
+using Application.Common.Interfaces;
 using Common;
 using Domain.Interfaces;
 using MediatR;
@@ -11,7 +13,7 @@ using OnlineShop.Domain.Entities;
 
 namespace Application.Handler.CommandHandler
 {
-    public class TagCommandHandler(ITagRepository _repo, IHttpContextAccessor _accessor) : 
+    public class TagCommandHandler(ITagRepository _repo, IHttpContextAccessor _accessor, IIndexNowNotifier? _indexNow = null) : 
         IRequestHandler<CreateTagCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateTagCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveTagCommand, ServiceResult<IdDto>>,
@@ -42,6 +44,9 @@ namespace Application.Handler.CommandHandler
                 await _repo.SaveChangesAsync(cancellationToken);
             }
 
+            if (tag.IsActive && !tag.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Tag(tag.Slug));
+
             return ServiceResult<IdDto>.Ok(new IdDto { Id = tag.Id });
         }
         public async Task<ServiceResult<IdDto>> Handle(UpdateTagCommand request, CancellationToken cancellationToken)
@@ -55,6 +60,9 @@ namespace Application.Handler.CommandHandler
             if (tag == null)
                 return ServiceResult<IdDto>.Failed("برچسب موردنظر پیدا نشد.");
 
+            var previousSlug = tag.Slug;
+            var wasPublic = tag.IsActive && !tag.IsDeleted;
+
             tag.Update(request.Name, userId.Value, request.Slug);
             if (string.IsNullOrWhiteSpace(tag.Slug)
                 || await _repo.ExistsBySlugAsync(tag.Slug, tag.Id))
@@ -62,6 +70,20 @@ namespace Application.Handler.CommandHandler
                 tag.EnsureSlug(tag.Id);
             }
             await _repo.SaveChangesAsync(cancellationToken);
+            if (tag.IsActive && !tag.IsDeleted)
+            {
+                await IndexNowPaths.NotifyAsync(
+                    _indexNow,
+                    cancellationToken,
+                    IndexNowPaths.Tag(tag.Slug),
+                    wasPublic && !string.Equals(previousSlug, tag.Slug, StringComparison.OrdinalIgnoreCase)
+                        ? IndexNowPaths.Tag(previousSlug)
+                        : null);
+            }
+            else if (wasPublic)
+            {
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Tag(previousSlug));
+            }
             return ServiceResult<IdDto>.Ok(new IdDto { Id = tag.Id });
 
 
@@ -76,6 +98,8 @@ namespace Application.Handler.CommandHandler
                 return ServiceResult<IdDto>.Failed("دسته‌بندی موردنظر پیدا نشد.");
             tag.SetActive(request.IsActive, userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            if (!tag.IsDeleted)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Tag(tag.Slug));
             return ServiceResult<IdDto>.Ok(new IdDto { Id = tag.Id });
 
         }
@@ -87,8 +111,12 @@ namespace Application.Handler.CommandHandler
             var tag = await _repo.GetByIdAsync(request.Id);
             if (tag == null)
                 return ServiceResult<IdDto>.Failed("دسته‌بندی موردنظر پیدا نشد.");
+            var previousSlug = tag.Slug;
+            var wasPublic = tag.IsActive && !tag.IsDeleted;
             tag.Delete(userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            if (wasPublic)
+                await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Tag(previousSlug));
             return ServiceResult<IdDto>.Ok(new IdDto { Id = tag.Id });
 
         }

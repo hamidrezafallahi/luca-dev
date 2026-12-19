@@ -13,5 +13,13 @@ namespace OnlineShop.Infrastructure.Services
 
             return client.Schedule(methodCall, delay);
         }
+
+        public string Enqueue<T>(Expression<Func<T, Task>> methodCall)
+        {
+            if (client is null)
+                throw new InvalidOperationException("Background jobs require a configured PostgreSQL connection.");
+
+            return client.Enqueue(methodCall);
+        }
     }
 }

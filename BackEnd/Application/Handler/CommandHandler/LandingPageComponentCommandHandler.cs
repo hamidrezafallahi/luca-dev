@@ -1,5 +1,6 @@
 using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -12,7 +13,7 @@ using OnlineShop.Domain.Interfaces;
 namespace Application.Handler.CommandHandler;
 
 public sealed class LandingPageComponentCommandHandler(ILandingPageComponentRepository repo,
-    IHttpContextAccessor accessor, IUnitOfWork unitOfWork) :
+    IHttpContextAccessor accessor, IUnitOfWork unitOfWork, IIndexNowNotifier? indexNow = null) :
     IRequestHandler<ReorderLandingPageComponentsCommand, ServiceResult<IdDto>>,
     IRequestHandler<UpdateLandingPageComponentVisibilityCommand, ServiceResult<IdDto>>
 {
@@ -39,6 +40,7 @@ public sealed class LandingPageComponentCommandHandler(ILandingPageComponentRepo
         }
         await repo.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto());
     }
 
@@ -52,6 +54,7 @@ public sealed class LandingPageComponentCommandHandler(ILandingPageComponentRepo
         try { row.SetEnabled(r.IsEnabled, userId); }
         catch (DomainException ex) { return ServiceResult<IdDto>.Failed(ex.Message); }
         await repo.SaveChangesAsync(ct);
+        await IndexNowPaths.NotifyAsync(indexNow, ct, IndexNowPaths.Home);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = row.Id });
     }
 }

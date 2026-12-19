@@ -1,4 +1,5 @@
 ﻿using Application.Common;
+using Application.Common.IndexNow;
 using Application.Common.Interfaces;
 using Common;
 using MediatR;
@@ -15,7 +16,8 @@ public class AddProductImageCommandHandler(
         IProductImageRepository _repository,
         IProductRepository _productRepo,
         IHttpContextAccessor _accessor,
-        IUploaderService _uploaderService) :
+        IUploaderService _uploaderService,
+        IIndexNowNotifier? _indexNow = null) :
     IRequestHandler<AddProductImageCommand, ServiceResult<IdDto>>,
     IRequestHandler<ReplaceProductImageFileCommand, ServiceResult<IdDto>>,
     IRequestHandler<SetMainProductImageCommand, ServiceResult<IdDto>>,
@@ -86,6 +88,7 @@ public class AddProductImageCommandHandler(
         }
 
         await _repository.SaveChangesAsync(cancellationToken);
+        await NotifyProductAsync(product, cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = product.Id });
     }
 
@@ -128,6 +131,7 @@ public class AddProductImageCommandHandler(
         if (!string.IsNullOrWhiteSpace(previousOriginal))
             await _uploaderService.DeleteStoredFile(previousOriginal, UploadPaths.Products(image.ProductId));
 
+        await NotifyProductIdAsync(image.ProductId, cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = image.Id });
     }
 
@@ -153,6 +157,7 @@ public class AddProductImageCommandHandler(
             image.SetActive(true, userId.Value);
 
         await _repository.SaveChangesAsync(cancellationToken);
+        await NotifyProductIdAsync(image.ProductId, cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = image.Id });
     }
 
@@ -168,6 +173,7 @@ public class AddProductImageCommandHandler(
 
         image.SetActive(request.IsActive, userId.Value);
         await _repository.SaveChangesAsync(cancellationToken);
+        await NotifyProductIdAsync(image.ProductId, cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = image.Id });
     }
 
@@ -205,6 +211,21 @@ public class AddProductImageCommandHandler(
         if (!string.IsNullOrWhiteSpace(image.OriginalUrl))
             await _uploaderService.DeleteStoredFile(image.OriginalUrl, UploadPaths.Products(image.ProductId));
 
+        await NotifyProductIdAsync(image.ProductId, cancellationToken);
         return ServiceResult<IdDto>.Ok(new IdDto { Id = image.Id });
+    }
+
+    private async Task NotifyProductIdAsync(int productId, CancellationToken cancellationToken)
+    {
+        var product = await _productRepo.GetByIdAsync(productId);
+        if (product is not null)
+            await NotifyProductAsync(product, cancellationToken);
+    }
+
+    private Task NotifyProductAsync(Product product, CancellationToken cancellationToken)
+    {
+        if (!product.IsActive || product.IsDeleted)
+            return Task.CompletedTask;
+        return IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(product.Slug));
     }
 }

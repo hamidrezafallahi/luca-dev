@@ -1,5 +1,7 @@
 ﻿using Application.Commands;
 using Application.Common;
+using Application.Common.IndexNow;
+using Application.Common.Interfaces;
 using Common;
 using Domain.Entities;
 using MediatR;
@@ -12,7 +14,9 @@ namespace Application.Handler.CommandHandler
 {
     public class ProductSpecificationCommandHandler(
             IProductSpecificationRepository _repo,
-            IHttpContextAccessor _accessor) :
+            IProductRepository _products,
+            IHttpContextAccessor _accessor,
+            IIndexNowNotifier? _indexNow = null) :
         IRequestHandler<CreateProductSpecificationCommand, ServiceResult<IdDto>>,
         IRequestHandler<UpdateProductSpecificationCommand, ServiceResult<IdDto>>,
         IRequestHandler<ActiveProductSpecificationCommand, ServiceResult<IdDto>>,
@@ -35,6 +39,7 @@ namespace Application.Handler.CommandHandler
 
             await _repo.AddAsync(Specification);
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyProductAsync(Specification.ProductId, cancellationToken);
             return ServiceResult<IdDto>.Ok(new IdDto { Id = Specification.Id });
         }
 
@@ -53,6 +58,7 @@ namespace Application.Handler.CommandHandler
              userId.Value);
 
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyProductAsync(Specification.ProductId, cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = Specification.Id });
         }
@@ -68,6 +74,7 @@ namespace Application.Handler.CommandHandler
 
             Specification.SetActive(request.IsActive, userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyProductAsync(Specification.ProductId, cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = Specification.Id });
         }
@@ -83,11 +90,18 @@ namespace Application.Handler.CommandHandler
 
             Specification.Delete(userId.Value);
             await _repo.SaveChangesAsync(cancellationToken);
+            await NotifyProductAsync(Specification.ProductId, cancellationToken);
 
             return ServiceResult<IdDto>.Ok(new IdDto { Id = Specification.Id });
         }
 
-
+        private async Task NotifyProductAsync(int productId, CancellationToken cancellationToken)
+        {
+            var product = await _products.GetByIdAsync(productId);
+            if (product is null || !product.IsActive || product.IsDeleted)
+                return;
+            await IndexNowPaths.NotifyAsync(_indexNow, cancellationToken, IndexNowPaths.Product(product.Slug));
+        }
     }
 
 
