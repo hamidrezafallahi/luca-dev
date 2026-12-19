@@ -13,7 +13,6 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Api.AgentInterface;
 
-
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record McpSeoInventoryRequest([property: JsonPropertyName("stale_days")] int StaleDays = 90, int Take = 20);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
