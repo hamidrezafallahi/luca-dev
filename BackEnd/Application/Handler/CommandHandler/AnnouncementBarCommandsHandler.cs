@@ -49,6 +49,7 @@ namespace Application.Handler.CommandHandler
             if (request.BackgroundImageUrl is { Length: > 0 })
             {
                 var path = await UploadBackground(request.BackgroundImageUrl, bar.Id);
+                
                 if (path is null)
                     return ServiceResult<IdDto>.Failed("آپلود تصویر پس‌زمینه ناموفق بود");
 
