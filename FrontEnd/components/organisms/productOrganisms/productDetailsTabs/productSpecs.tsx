@@ -10,7 +10,7 @@ export default async function ProductSpecs({ id }: { id: number }) {
   const t = await getTranslations();
   const result = await safeFetchJson<SimpleResponse<ISpecificationResponse>>(
     `${serverApiBaseUrl}/Products/getSpecifications/${id}`,
-    { next: { revalidate: 36 } },
+    { next: { revalidate: 36, tags: ['products'] } },
   );
   const failure = loadFailure(result);
   if (failure) return <ApiErrorNotice message={failure} />;
@@ -22,16 +22,18 @@ export default async function ProductSpecs({ id }: { id: number }) {
   }
 
   return (
-    <ul className="gap-x-12 grid grid-cols-2 md:grid-cols-3 m-0 p-0 list-none">
-      {specs.specifications.map((s, i) => (
-        <li
-          key={i}
-          className="flex flex-col gap-1 py-4 border-[#c9c9c4] border-t"
-        >
-          <span className="text-[13px] luca-muted">{s.key}</span>
-          <span className="text-[17px]">{s.value}</span>
-        </li>
-      ))}
-    </ul>
+    <table className="w-full border-collapse text-start">
+      <caption className="sr-only">{t('product.specs')}</caption>
+      <tbody>
+        {specs.specifications.map((s, i) => (
+          <tr key={i} className="border-t border-[#c9c9c4]">
+            <th scope="row" className="py-4 pe-6 font-normal text-[13px] luca-muted">
+              {s.key}
+            </th>
+            <td className="py-4 text-[17px]">{s.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

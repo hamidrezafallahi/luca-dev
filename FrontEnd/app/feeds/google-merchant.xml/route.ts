@@ -1,5 +1,6 @@
 import { serverApiBaseUrl, siteBaseUrl } from '@lib/api';
 import { absoluteUrl } from '@lib/seo';
+import { schemaPriceCurrency, shopAmountToIrr } from '@lib/shopCurrency';
 import { toMediaUrl } from '@utils/toMediaUrl';
 
 export const revalidate = 3600;
@@ -36,13 +37,13 @@ type MerchantProduct = {
 
 async function fetchProducts(): Promise<MerchantProduct[]> {
   try {
-    const res = await fetch(`${serverApiBaseUrl}/Products?page=1&pageSize=500&OnlyActives=true`, {
-      next: { revalidate },
+    const res = await fetch(`${serverApiBaseUrl}/Products/getbydetail`, {
+      next: { revalidate, tags: ['products'] },
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return [];
     const json = await res.json();
-    const records = json?.data?.records ?? json?.data ?? [];
+    const records = json?.data ?? json;
     return Array.isArray(records) ? records : [];
   } catch {
     return [];
@@ -61,7 +62,9 @@ export async function GET() {
       const image =
         toAbsoluteImage(product.imageUrls?.[0] || product.mainImage) ||
         `${siteBaseUrl}/logo.png`;
-      const price = Number(product.finalPrice ?? product.price ?? 0);
+      const shopPrice = Number(product.finalPrice ?? product.price);
+      if (!Number.isFinite(shopPrice) || shopPrice < 0) return '';
+      const price = shopAmountToIrr(shopPrice, product.currency);
       const availability = product.inStock === false ? 'out_of_stock' : 'in_stock';
       const description = (product.description || product.name).slice(0, 5000);
 
@@ -72,7 +75,7 @@ export async function GET() {
   <g:link>${xmlEscape(link)}</g:link>
   <g:image_link>${xmlEscape(image)}</g:image_link>
   <g:availability>${availability}</g:availability>
-  <g:price>${price.toFixed(0)} IRR</g:price>
+  <g:price>${price.toFixed(0)} ${schemaPriceCurrency(product.currency)}</g:price>
   <g:brand>${xmlEscape(product.brandName || 'Luca')}</g:brand>
   <g:condition>new</g:condition>
 </item>`;

@@ -26,6 +26,7 @@ import LangSwitcher from '@components/molecules/lang';
 const LINKS = [
   {href: "", labelKey: "home" as const},
   {href: "products", labelKey: "products" as const},
+  {href: "price-list", labelKey: "priceList" as const},
   {href: "categories", labelKey: "categories" as const},
   {href: "brands", labelKey: "brands" as const},
   // {href: "suppliers", labelKey: "suppliers" as const},

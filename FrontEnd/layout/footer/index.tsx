@@ -32,6 +32,7 @@ const COLUMNS = [
     titleKey: 'shop' as const,
     links: [
       { href: 'products', labelKey: 'products' as const },
+      { href: 'price-list', labelKey: 'priceList' as const },
       { href: 'categories', labelKey: 'categories' as const },
       { href: 'brands', labelKey: 'brands' as const },
       { href: 'discounts', labelKey: 'discounts' as const },

@@ -139,32 +139,15 @@ public class ProductQueryHandler(IProductRepository _repo,
     {
         var now = DateTime.UtcNow;
 
-        var products = await _repo.Query(p => p.IsActive)
+        var products = await _repo.Query(p => p.IsActive && !p.IsDeleted)
+            .Include(p => p.ProductOffers).ThenInclude(po => po.Discounts).ThenInclude(pd => pd.Discount)
             .Include(p => p.Images)
+            .Include(p => p.Brand)
+            .Include(p => p.Category)
+            .OrderBy(p => p.Name)
             .ToListAsync(cancellationToken);
 
-        var dtos = products.Select(x =>
-        {
-
-
-            return new ProductByDetailDto
-            {
-                Id = x.Id,
-                Name = x.Name,
-                Description = x.Description,
-                BrandId = x.BrandId,
-                CategoryId = x.CategoryId,
-                ImageUrls = x.Images
-                    .Where(i => !i.IsDeleted)
-                    .Select(i => i.ImageUrl.TrimStart('/'))
-                    .ToList(),
-
-
-            };
-        })
-        .Where(dto => dto != null)
-        .ToList();
-
+        var dtos = products.Select(p => MapToDetailDto(p, now, averageRate: 0, rateCount: 0)).ToList();
         return ServiceResult<IEnumerable<ProductByDetailDto>>.Ok(dtos);
     }
     public async Task<ServiceResult<List<IdDto>>> Handle(GetAllProductsIdQuery request, CancellationToken cancellationToken)
@@ -198,8 +181,12 @@ public class ProductQueryHandler(IProductRepository _repo,
         if (product == null) return ServiceResult<ProductByDetailDto?>.Failed("محصول موردنظر پیدا نشد.");
 
         var rate = await _rateRepository.GetAverageRateAsync(EnumTargetType.Product, product.Id);
+        return ServiceResult<ProductByDetailDto?>.Ok(MapToDetailDto(product, now, rate.Average, rate.Count));
+    }
 
-        var activeOffers = product.ProductOffers
+    private static ProductByDetailDto MapToDetailDto(Product product, DateTime now, double averageRate, int rateCount)
+    {
+        var activeOffers = (product.ProductOffers ?? [])
             .Where(po => po.IsActive && !po.IsDeleted)
             .ToList();
 
@@ -218,7 +205,7 @@ public class ProductQueryHandler(IProductRepository _repo,
 
         var totalInventory = activeOffers.Sum(po => po.Inventory);
 
-        var dto = new ProductByDetailDto
+        return new ProductByDetailDto
         {
             Id = product.Id,
             Name = product.Name,
@@ -235,12 +222,10 @@ public class ProductQueryHandler(IProductRepository _repo,
                 .Where(i => !i.IsDeleted)
                 .Select(i => i.ImageUrl.TrimStart('/'))
                 .ToList(),
-
             MainImage = product.Images
                 .Where(i => !i.IsDeleted && i.IsMain)
                 .Select(i => i.ImageUrl.TrimStart('/'))
                 .FirstOrDefault(),
-
             Price = bestOffer?.BasePrice,
             FinalPrice = bestOffer?.GetFinalPrice(now),
             DiscountIsPercent = activeDiscount?.IsPercent,
@@ -250,16 +235,14 @@ public class ProductQueryHandler(IProductRepository _repo,
             InStock = totalInventory > 0,
             Variants = ProductVariantMapper.Build(product.ProductOffers, now),
             Currency = "IRR",
-            AverageRate = rate.Average,
-            RateCount = rate.Count,
+            AverageRate = averageRate,
+            RateCount = rateCount,
             UpdatedAt = product.UpdatedAt ?? product.CreatedAt,
             SeoTitleFa = product.SeoTitleFa,
             SeoTitleEn = product.SeoTitleEn,
             MetaDescriptionFa = product.MetaDescriptionFa,
             MetaDescriptionEn = product.MetaDescriptionEn,
         };
-
-        return ServiceResult<ProductByDetailDto?>.Ok(dto);
     }
 
     public async Task<ServiceResult<IEnumerable<SlugDto>>> Handle(GetAllProductsSlugsQuery request, CancellationToken cancellationToken)

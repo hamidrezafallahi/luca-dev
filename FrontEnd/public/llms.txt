@@ -1,27 +1,36 @@
 # LUCA
 
-LUCA is an online store for optical products. Canonical website: https://lucaloupe.ir
+LUCA is an online store for dental loupes and LED headlights. Canonical website: https://lucaloupe.ir
+
+This file is optional documentation for compatible clients. It does not register LUCA with ChatGPT or any other assistant, and it is not a universal MCP discovery standard.
+
+## Storefront
+- [Persian home](https://lucaloupe.ir/fa)
+- [English home](https://lucaloupe.ir/en)
+- [Persian catalog](https://lucaloupe.ir/fa/products)
+- [English catalog](https://lucaloupe.ir/en/products)
+- [Persian price list](https://lucaloupe.ir/fa/price-list)
+- [English price list](https://lucaloupe.ir/en/price-list)
+- [Persian categories](https://lucaloupe.ir/fa/categories)
+- [English categories](https://lucaloupe.ir/en/categories)
+- [Persian articles](https://lucaloupe.ir/fa/blog)
+- [English articles](https://lucaloupe.ir/en/blog)
+- [Persian FAQ](https://lucaloupe.ir/fa/faq)
+- [English FAQ](https://lucaloupe.ir/en/faq)
+- [Contact](https://lucaloupe.ir/fa/cooperation)
+- [XML sitemap](https://lucaloupe.ir/sitemap.xml)
 
 ## MCP connections
-
 - [Connection guide (Persian)](https://lucaloupe.ir/fa/developers/mcp)
 - [Connection guide (English)](https://lucaloupe.ir/en/developers/mcp)
-- Public, read-only MCP: https://lucaloupe.ir/mcp
+- Public, read-only Streamable HTTP: https://lucaloupe.ir/mcp
 - Customer MCP: https://lucaloupe.ir/mcp/customer
 - Service MCP: https://lucaloupe.ir/mcp/service
 
-One MCP server uses Streamable HTTP. Initialize the connection, then use tools/list
-to discover authorized tools and tools/call to invoke them. The protocol is the
-authoritative tool inventory; tools vary by resource, scopes and operator grants.
-Public reads need no credentials. Customer access requires operator registration,
-OAuth authorization code with S256 PKCE and human consent. Service access requires
-an operator-provisioned client and OAuth client credentials for the exact resource.
-Protected-resource metadata is available at
-https://lucaloupe.ir/.well-known/oauth-protected-resource/mcp/customer and
-https://lucaloupe.ir/.well-known/oauth-protected-resource/mcp/service.
-Checkout and payment require human confirmation. Resource activation is controlled
-by the operator. LUCA does not require a proprietary plugin; individual hosts may
-have their own connection requirements. The current transport accepts non-browser
-clients and rejects Origin headers; browser JavaScript connections are unsupported.
+Initialize the connection, then use tools/list to discover authorized tools and tools/call to invoke them. The protocol is the authoritative tool inventory; tools vary by resource, scopes and operator grants. Public reads need no credentials. Customer access requires operator registration, OAuth authorization code with S256 PKCE and human consent. Service access requires an operator-provisioned client and OAuth client credentials for the exact resource.
 
-This file is supplementary documentation, not a universal MCP discovery standard.
+Protected-resource metadata:
+- https://lucaloupe.ir/.well-known/oauth-protected-resource/mcp/customer
+- https://lucaloupe.ir/.well-known/oauth-protected-resource/mcp/service
+
+Checkout and payment require human confirmation. Resource activation is controlled by the operator. The current transport accepts non-browser clients and rejects Origin headers; browser JavaScript connections are unsupported.

@@ -111,6 +111,9 @@
   "header": {
     "home": "Home",
     "products": "Products",
+    "priceList": "Price list",
+    "faq": "FAQ",
+    "mcp": "Connect an agent (MCP)",
     "categories": "Categories",
     "brands": "Brands",
     "suppliers": "Suppliers",
@@ -141,6 +144,7 @@
     },
     "links": {
       "products": "Products",
+      "priceList": "Price list",
       "categories": "Categories",
       "brands": "Brands",
       "discounts": "Discounts",
@@ -204,6 +208,8 @@
     "backHome": "Back to home",
     "productFallbackTitle": "Product",
     "allProducts": "All products",
+    "priceList": "Price list",
+    "priceAndOptions": "Price and options",
     "blogGuides": "Blog guides",
     "retry": "Try again",
     "loadErrorRetryHint": "Please try again. If the problem persists, contact support.",
@@ -1454,6 +1460,19 @@
     "authenticQuestion": "Are products in this category authentic?",
     "authenticAnswer": "Luca sells authentic products only; each product page lists detailed specs."
   },
+  "priceListPage": {
+    "title": "LUCA price list",
+    "description": "Current published LUCA product prices, including magnification options and availability, matching the storefront.",
+    "empty": "The price list is empty.",
+    "emptyHint": "Prices appear here after products are published.",
+    "magnification": "Magnification",
+    "price": "Price",
+    "availability": "Availability",
+    "productLink": "Product page",
+    "viewProduct": "View product",
+    "variantCaption": "Prices and options for {name}",
+    "uncategorized": "Other"
+  },
   "mcpPage": {
     "title": "Connect an AI agent to LUCA",
     "description": "Public information, authorized shopping and content workflows through MCP.",
@@ -1486,6 +1505,8 @@
       "title": "Example connection",
       "description": "In a compatible MCP host, add a Streamable HTTP server with URL https://lucaloupe.ir/mcp. Start with anonymous public reads, initialize, list tools and call search_products. For protected capabilities, register with the operator and use the customer or service URL and its OAuth flow. The current transport accepts non-browser clients and rejects Origin headers; direct browser JavaScript access is unsupported."
     },
+    "publicToolsTitle": "Current public tools",
+    "publicToolsNote": "After initialize, tools/list is authoritative. The names below match the current anonymous /mcp registration and do not include protected customer or service tools.",
     "exampleNote": "Illustrative host configuration: adapt the keys to your MCP client. /llms.txt is supplementary documentation and does not guarantee automatic discovery. Never put tokens or client secrets in public configuration."
   }
 }

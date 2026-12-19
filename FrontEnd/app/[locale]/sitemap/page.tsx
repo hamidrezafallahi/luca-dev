@@ -75,6 +75,9 @@ export default async function HtmlSitemapPage({ params }: Props) {
   const staticLinks = [
     { href: '', label: tHeader('home') },
     { href: 'products', label: tHeader('products') },
+    { href: 'price-list', label: tHeader('priceList') },
+    { href: 'faq', label: tHeader('faq') },
+    { href: 'developers/mcp', label: tHeader('mcp') },
     { href: 'categories', label: tHeader('categories') },
     { href: 'brands', label: tHeader('brands') },
     { href: 'suppliers', label: tHeader('suppliers') },

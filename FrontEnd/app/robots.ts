@@ -19,6 +19,26 @@ const privatePaths = [
   '/en/order',
 ];
 
+const searchCrawlers = [
+  'Googlebot',
+  'Bingbot',
+  'OAI-SearchBot',
+  'ChatGPT-User',
+  'PerplexityBot',
+  'Claude-SearchBot',
+  'Applebot',
+  'DuckDuckBot',
+];
+
+const trainingCrawlers = [
+  'GPTBot',
+  'Google-Extended',
+  'ClaudeBot',
+  'anthropic-ai',
+  'CCBot',
+  'Bytespider',
+];
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
@@ -27,31 +47,15 @@ export default function robots(): MetadataRoute.Robots {
         allow: '/',
         disallow: privatePaths,
       },
-      {
-        userAgent: 'Googlebot',
+      ...searchCrawlers.map((userAgent) => ({
+        userAgent,
         allow: '/',
         disallow: privatePaths,
-      },
-      {
-        userAgent: 'GPTBot',
-        allow: '/',
-        disallow: privatePaths,
-      },
-      {
-        userAgent: 'ClaudeBot',
-        allow: '/',
-        disallow: privatePaths,
-      },
-      {
-        userAgent: 'PerplexityBot',
-        allow: '/',
-        disallow: privatePaths,
-      },
-      {
-        userAgent: 'Google-Extended',
-        allow: '/',
-        disallow: privatePaths,
-      },
+      })),
+      ...trainingCrawlers.map((userAgent) => ({
+        userAgent,
+        disallow: '/',
+      })),
     ],
     sitemap: `${BASE_URL}/sitemap.xml`,
     host: BASE_URL,

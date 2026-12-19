@@ -9,6 +9,7 @@ import {
 } from 'next/navigation';
 
 import JsonLd from '@components/molecules/storefront/JsonLd';
+import ProductOfferTable from '@components/molecules/storefront/ProductOfferTable';
 import RelatedSeoLinks from '@components/molecules/storefront/RelatedSeoLinks';
 import SeoHighlight from '@components/molecules/storefront/SeoHighlight';
 import StoreBreadcrumbs
@@ -29,6 +30,7 @@ import {
   describeStatus,
 } from '@lib/apiError';
 import { safeFetchJson } from '@lib/safeFetch';
+import { buildProductJsonLd } from '@lib/productStructuredData';
 import {
   absoluteUrl,
   buildPageMetadata,
@@ -58,7 +60,7 @@ async function fetchProduct(
   const result = await safeFetchJson<
     SimpleResponse<IDetailedProduct> | IDetailedProduct
   >(`${serverApiBaseUrl}/Products/${slug}`, {
-    next: { revalidate: 36 },
+    next: { revalidate: 36, tags: ['products'] },
   });
 
   if (!result.ok) {
@@ -167,45 +169,12 @@ export default async function ProductPage({
     .map((img: string) => toAbsoluteImage(img))
     .filter(Boolean) as string[];
   const productUrl = absoluteUrl(locale, `products/${canonicalSlug}`);
-  const price = product.finalPrice ?? product.price;
-  const availability = product.inStock
-    ? 'https://schema.org/InStock'
-    : 'https://schema.org/OutOfStock';
-
-  const productLd: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'Product',
-    name: product.name,
-    description: product.description,
-    image: images.length ? images : undefined,
-    url: productUrl,
-    sku: String(product.id),
-    category: categoryName || undefined,
-    brand: product.brandName
-      ? { '@type': 'Brand', name: product.brandName }
-      : undefined,
-  };
-
-  if (price != null && Number(price) >= 0) {
-    productLd.offers = {
-      '@type': 'Offer',
-      url: productUrl,
-      priceCurrency: product.currency || 'IRR',
-      price: Number(price),
-      availability,
-      itemCondition: 'https://schema.org/NewCondition',
-    };
-  }
-
-  if ((product.rateCount ?? 0) > 0 && (product.averageRate ?? 0) > 0) {
-    productLd.aggregateRating = {
-      '@type': 'AggregateRating',
-      ratingValue: product.averageRate,
-      reviewCount: product.rateCount,
-      bestRating: 5,
-      worstRating: 1,
-    };
-  }
+  const productLd = buildProductJsonLd(
+    product,
+    productUrl,
+    images,
+    categoryName,
+  );
 
   const homeLabel = tNav('home');
   const productsLabel = tNav('products');
@@ -231,6 +200,12 @@ export default async function ProductPage({
       />
       <SeoHighlight locale={locale} title={seoTitle} description={seoDescription} />
       <ProductHero product={product} />
+      <section className="mt-8" aria-labelledby="product-offer-table">
+        <h2 id="product-offer-table" className="mb-3 luca-h3">
+          {tStore('priceAndOptions')}
+        </h2>
+        <ProductOfferTable product={product} locale={locale} />
+      </section>
       {/* <ProductSupplierExtended productId={product.id} /> */}
       <ProductDetailsTabs product={product} />
       <ProductTags id={product.id} />
@@ -242,6 +217,10 @@ export default async function ProductPage({
           {
             href: `/${locale}/products`,
             label: tStore('allProducts'),
+          },
+          {
+            href: `/${locale}/price-list`,
+            label: tStore('priceList'),
           },
           ...(categoryName
             ? [

@@ -81,6 +81,14 @@ async function proxyToBackend(req: NextRequest, pathParts: string[]) {
       revalidateTag('aboutSections');
       revalidatePath('/fa/story');
       revalidatePath('/en/story');
+    } else if (
+      entity === 'products' ||
+      entity === 'productoffers' ||
+      entity === 'discounts'
+    ) {
+      revalidateTag('products');
+      revalidatePath('/fa/price-list');
+      revalidatePath('/en/price-list');
     }
   };
 

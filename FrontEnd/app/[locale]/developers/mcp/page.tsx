@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 
 import PageHeader from '@components/molecules/storefront/PageHeader';
+import { PUBLIC_MCP_TOOLS } from '@lib/mcpPublicTools';
 import { buildPageMetadata } from '@lib/seo';
 
 type Props = { params: Promise<{ locale: string }> };
@@ -35,6 +36,17 @@ export default async function Page({ params }: Props) {
             <code dir="ltr" className="block break-all text-start">https://lucaloupe.ir{path}</code>
           </section>
         ))}
+        <section>
+          <h2 className="luca-h3 mb-3">{t('publicToolsTitle')}</h2>
+          <p className="mb-3">{t('publicToolsNote')}</p>
+          <ul className="list-disc ps-6" dir="ltr">
+            {PUBLIC_MCP_TOOLS.map((name) => (
+              <li key={name}>
+                <code>{name}</code>
+              </li>
+            ))}
+          </ul>
+        </section>
         {(['registration', 'discovery', 'confirmation', 'connection'] as const).map((key) => (
           <section key={key}>
             <h2 className="luca-h3 mb-3">{t(`${key}.title`)}</h2>

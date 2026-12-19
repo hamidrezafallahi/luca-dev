@@ -178,6 +178,8 @@ export async function GET() {
   const staticPaths: SitemapEntry[] = [
     { path: '', priority: 1.0, changeFrequency: 'weekly' },
     { path: 'products', priority: 0.9, changeFrequency: 'daily' },
+    { path: 'price-list', priority: 0.8, changeFrequency: 'daily' },
+    { path: 'developers/mcp', priority: 0.4, changeFrequency: 'monthly' },
     { path: 'blog', priority: 0.9, changeFrequency: 'weekly' },
     { path: 'brands', priority: 0.8, changeFrequency: 'weekly' },
     { path: 'categories', priority: 0.8, changeFrequency: 'weekly' },
