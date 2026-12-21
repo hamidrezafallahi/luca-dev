@@ -41,7 +41,8 @@ public sealed class IndexNowService(
             ? "https://api.indexnow.org/indexnow"
             : configuration["IndexNow:Endpoint"]!.Trim();
 
-    public async Task SubmitAsync(IReadOnlyList<string> urls, CancellationToken cancellationToken = default)
+    public async Task SubmitAsync(IReadOnlyList<string> urls, CancellationToken cancellationToken = default,
+        string? jobId = null, int? attemptNumber = null)
     {
         if (!IsConfigured)
         {
@@ -50,6 +51,7 @@ public sealed class IndexNowService(
         }
 
         var accepted = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var url in urls)
         {
             if (!IndexNowUrlPolicy.TryNormalizePublicUrl(SiteUrl, url, out var normalized))
@@ -57,6 +59,9 @@ public sealed class IndexNowService(
                 logger.LogInformation("IndexNow skipped a non-canonical or private URL.");
                 continue;
             }
+
+            if (!seen.Add(normalized))
+                continue;
 
             var cacheKey = "indexnow:" + normalized;
             if (cache.TryGetValue(cacheKey, out _))
@@ -83,7 +88,11 @@ public sealed class IndexNowService(
         Guid batchId;
         try
         {
-            batchId = await history.BeginAsync(accepted, cancellationToken);
+            // Store only the endpoint authority and path, without credentials or query values.
+            var endpoint = Uri.TryCreate(Endpoint, UriKind.Absolute, out var address)
+                ? new UriBuilder(address) { UserName = "", Password = "", Query = "", Fragment = "" }.Uri.GetLeftPart(UriPartial.Path)
+                : null;
+            batchId = await history.BeginAsync(accepted, cancellationToken, jobId, attemptNumber, endpoint);
         }
         catch (Exception ex)
         {

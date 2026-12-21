@@ -10,4 +10,7 @@ public sealed class IndexNowSubmission
     public string Status { get; set; } = "Pending";
     public int? HttpStatusCode { get; set; }
     public string? ErrorMessage { get; set; }
+    public string? JobId { get; set; }
+    public int? AttemptNumber { get; set; }
+    public string? Endpoint { get; set; }
 }

@@ -5,17 +5,23 @@ import { authHeaders, handleServerUnauthorized } from '@lib/server-auth';
 import { readApiResult } from '@lib/apiError';
 
 interface HistoryItem {
-  id: string | number;
   batchId: string;
-  url: string;
+  urls: { id: number; url: string }[];
   createdAtUtc: string;
   completedAtUtc: string | null;
   status: string;
   httpStatusCode: number | null;
   errorMessage: string | null;
+  jobId: string | null;
+  attemptNumber: number | null;
+  endpoint: string | null;
+  durationMilliseconds: number | null;
 }
 interface HistoryPage {
-  items: HistoryItem[];
+  items: (HistoryItem | (Omit<HistoryItem, 'urls' | 'jobId' | 'attemptNumber' | 'endpoint' | 'durationMilliseconds'> & {
+    id: number;
+    url: string;
+  }))[];
   totalCount: number;
   page: number;
   pageSize: number;
@@ -75,8 +81,9 @@ export default async function SeoOperations({ locale, page, checkHealth, linkArt
   ]);
   const snapshot = inventory.data;
   const records = history.data;
+  const legacyHistory = records?.items.some(item => !('urls' in item)) ?? false;
   const date = (value: string | null) => value ? new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran',
+    dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Tehran',
   }).format(new Date(value)) : '—';
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
   const pageLink = (n: number) => `/${locale}/admin/seo?ByConfig=true&indexNowPage=${n}#indexnow-history`;
@@ -148,24 +155,53 @@ export default async function SeoOperations({ locale, page, checkHealth, linkArt
       </section>
       <section id="indexnow-history" className="admin-panel flex flex-col gap-3 scroll-mt-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="font-semibold text-lg">{t('history')}</h2><p className="text-[var(--admin-text-muted)] text-sm">{t('historyHint')}</p></div>
-          <a className="admin-btn" href={pageLink(1)}>{t('latest')}</a>
+          <div><h2 className="font-semibold text-lg">{t('history')}</h2><p className="text-[var(--admin-text-muted)] text-sm">{t(legacyHistory ? 'legacyHistoryHint' : 'historyHint')}</p></div>
+          <div className="flex flex-wrap gap-2">
+            <a className="admin-btn" href={pageLink(records?.page ?? page)}>{t('refreshHistory')}</a>
+            {(records?.page ?? page) > 1 && <Link className="admin-btn" href={pageLink(1)}>{t('latest')}</Link>}
+          </div>
         </div>
         {records ? <>
-          <p className="text-[var(--admin-text-muted)] text-sm">{t('count', { count: number(records.totalCount) })}</p>
-          {records.items.length ? <div className="admin-table-scroll"><table className="admin-table">
-            <thead><tr>{['url', 'status', 'httpStatus', 'created', 'completed', 'details'].map(k => <th scope="col" key={k}>{t(k)}</th>)}</tr></thead>
-            <tbody>{records.items.map(item => <tr key={item.id}>
-              <td className="min-w-60"><span dir="ltr" className="block break-all">{item.url}</span></td>
-              <td>{statusText(item.status)}</td><td>{item.httpStatusCode ?? '—'}</td>
-              <td className="whitespace-nowrap">{date(item.createdAtUtc)}</td><td className="whitespace-nowrap">{date(item.completedAtUtc)}</td>
-              <td><details><summary className="cursor-pointer">{t('details')}</summary><dl className="text-sm mt-2 space-y-2">
-                <div><dt>{t('recordId')}</dt><dd dir="ltr" className="break-all">{item.id}</dd></div>
-                <div><dt>{t('batchId')}</dt><dd dir="ltr" className="break-all">{item.batchId}</dd></div>
-                <div><dt>{t('error')}</dt><dd className="break-all">{item.errorMessage || '—'}</dd></div>
-              </dl></details></td>
-            </tr>)}</tbody>
-          </table></div> : <p>{t('emptyHistory')}</p>}
+          <p className="text-[var(--admin-text-muted)] text-sm">{t(legacyHistory ? 'legacyCount' : 'count', { count: number(records.totalCount) })}</p>
+          {records.items.length ? <div className="grid gap-4">
+            {records.items.map(record => {
+              const item: HistoryItem = 'urls' in record ? record : {
+                ...record,
+                urls: [{ id: record.id, url: record.url }],
+                jobId: null,
+                attemptNumber: null,
+                endpoint: null,
+                durationMilliseconds: record.completedAtUtc
+                  ? Math.max(0, Date.parse(record.completedAtUtc) - Date.parse(record.createdAtUtc)) : null,
+              };
+              return <article key={'urls' in record ? record.batchId : record.id} className="admin-stat-card flex min-w-0 flex-col gap-4 p-4">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--admin-border)] pb-3">
+                <strong className={item.status === 'Accepted' ? 'text-[var(--success-color)]' : item.status === 'Pending' || item.status === 'RetryableFailure' ? 'text-[var(--warning-color)]' : 'text-[var(--error-color)]'}>{statusText(item.status)}</strong>
+                <time dateTime={item.createdAtUtc} className="text-sm text-[var(--admin-text-muted)]">{date(item.createdAtUtc)}</time>
+              </header>
+              <div className="min-w-0">
+                <h3 className="font-medium text-sm mb-2">{t('submittedUrls', { count: number(item.urls.length) })}</h3>
+                <ul className="grid gap-2">
+                  {item.urls.map(({ id, url }) => <li key={id} className="min-w-0 border border-[var(--admin-border)] bg-[var(--admin-surface-muted)] p-3">
+                    <span dir="ltr" className="block break-all text-start text-sm">{url}</span>
+                    <span className="mt-1 block text-xs text-[var(--admin-text-muted)]">{t('recordId')}: <bdi>{number(id)}</bdi></span>
+                  </li>)}
+                </ul>
+              </div>
+              <dl className="grid gap-3 text-sm grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
+                <div><dt className="text-[var(--admin-text-muted)]">{t('attemptNumber')}</dt><dd className="mt-1 font-medium">{item.attemptNumber == null ? t('unknown') : number(item.attemptNumber)}</dd></div>
+                <div><dt className="text-[var(--admin-text-muted)]">{t('httpStatus')}</dt><dd className="mt-1 font-medium"><bdi>{item.httpStatusCode ?? '—'}</bdi></dd></div>
+                <div><dt className="text-[var(--admin-text-muted)]">{t('attemptedAt')}</dt><dd className="mt-1 font-medium">{date(item.createdAtUtc)}</dd></div>
+                <div><dt className="text-[var(--admin-text-muted)]">{t('completed')}</dt><dd className="mt-1 font-medium">{date(item.completedAtUtc)}</dd></div>
+                <div><dt className="text-[var(--admin-text-muted)]">{t('elapsedTime')}</dt><dd className="mt-1 font-medium"><bdi>{item.durationMilliseconds == null ? '—' : t('milliseconds', { count: number(item.durationMilliseconds) })}</bdi></dd></div>
+                <div><dt className="text-[var(--admin-text-muted)]">{t('error')}</dt><dd className="mt-1 break-words font-medium">{item.errorMessage || '—'}</dd></div>
+                <div className="min-w-0 sm:col-span-2 xl:col-span-3"><dt className="text-[var(--admin-text-muted)]">{t('batchId')}</dt><dd dir="ltr" className="mt-1 break-all text-start">{item.batchId}</dd></div>
+                <div className="min-w-0"><dt className="text-[var(--admin-text-muted)]">{t('jobId')}</dt><dd dir="ltr" className="mt-1 break-all text-start">{item.jobId || '—'}</dd></div>
+                <div className="min-w-0 sm:col-span-2"><dt className="text-[var(--admin-text-muted)]">{t('endpoint')}</dt><dd dir="ltr" className="mt-1 break-all text-start">{item.endpoint || '—'}</dd></div>
+              </dl>
+            </article>;
+            })}
+          </div> : <p>{t('emptyHistory')}</p>}
           <nav aria-label={t('history')} className="flex flex-wrap gap-3 items-center justify-between">
             {records.page > 1 ? <Link className="admin-btn" href={pageLink(records.page - 1)}>{t('previous')}</Link> : <span />}
             <span>{t('page', { current: number(records.page), total: number(Math.max(1, Math.ceil(records.totalCount / records.pageSize))) })}</span>

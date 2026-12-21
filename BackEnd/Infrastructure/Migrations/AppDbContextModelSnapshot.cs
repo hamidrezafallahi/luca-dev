@@ -93,6 +93,9 @@ namespace Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<int?>("AttemptNumber")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("BatchId")
                         .HasColumnType("uuid");
 
@@ -102,12 +105,19 @@ namespace Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("Endpoint")
+                        .HasColumnType("text");
+
                     b.Property<string>("ErrorMessage")
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
 
                     b.Property<int?>("HttpStatusCode")
                         .HasColumnType("integer");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<string>("Status")
                         .IsRequired()

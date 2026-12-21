@@ -25,7 +25,7 @@ public sealed class IndexNowNotifier(
             var payload = urls.ToArray();
             try
             {
-                jobs.Enqueue<IndexNowNotificationJob>(job => job.SubmitAsync(payload));
+                jobs.Enqueue<IndexNowNotificationJob>(job => job.SubmitTrackedAsync(payload, null!));
             }
             catch (Exception ex)
             {
@@ -44,7 +44,7 @@ public sealed class IndexNowNotifier(
     {
         try
         {
-            await indexNow.SubmitAsync(urls);
+            await indexNow.SubmitAsync(urls, attemptNumber: 1);
         }
         catch (Exception ex)
         {

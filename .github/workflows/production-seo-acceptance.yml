@@ -33,7 +33,7 @@ jobs:
             assert re.fullmatch(r'[0-9a-f]{40}', expected), 'Invalid application tag'
             prefix = 'shop'
             site = 'https://lucaloupe.ir'
-            migration = '20261221061039_AddIndexNowSubmissionHistory'
+            migration = '20261221065040_AddIndexNowBatchMetadata'
             table = 'IndexNowSubmissions'
 
             def inspect(container, template):

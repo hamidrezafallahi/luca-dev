@@ -12,6 +12,7 @@ public sealed class IndexNowSubmissionConfiguration : IEntityTypeConfiguration<I
         builder.Property(x => x.Url).IsRequired();
         builder.Property(x => x.Status).IsRequired().HasMaxLength(32);
         builder.Property(x => x.ErrorMessage).HasMaxLength(300);
+        builder.Property(x => x.JobId).HasMaxLength(128);
         builder.HasIndex(x => new { x.CreatedAtUtc, x.Id });
         builder.HasIndex(x => x.BatchId);
     }

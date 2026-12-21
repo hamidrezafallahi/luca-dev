@@ -4,6 +4,10 @@ using Application.Common.Interfaces;
 using Application.Interfaces;
 using Infrastructure.Services;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using OnlineShop.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -138,6 +142,66 @@ public sealed class IndexNowTests
         Assert.Equal(("SubmissionFailed", (int?)null), Assert.Single(history.Results));
     }
 
+    [Fact]
+    public async Task Repeated_normalized_urls_are_sent_once_with_both_locales_and_job_metadata()
+    {
+        var history = new RecordingHistory();
+        var handler = new StubHandler(HttpStatusCode.OK);
+        var service = CreateService(true, handler, history);
+        var fa = $"{SiteUrl}/fa/products/lens";
+        var en = $"{SiteUrl}/en/products/lens";
+
+        await service.SubmitAsync([fa, fa + "/", en, en], jobId: "123", attemptNumber: 2);
+
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(new[] { fa, en }, history.Urls);
+        Assert.Equal(("123", (int?)2, "https://api.indexnow.org/indexnow"), history.Metadata);
+    }
+
+    [ArticleIntegrationPostgresFact]
+    public async Task History_pages_http_batches_without_splitting_localized_urls()
+    {
+        var connection = Environment.GetEnvironmentVariable("T05_CONTENT_TEST_CONNECTION")!;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        Assert.Contains(parsed.Host, new[] { "127.0.0.1", "localhost" });
+        Assert.Equal("studio_content_ci", parsed.Database);
+        AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+        var services = new ServiceCollection();
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection));
+        using var provider = services.BuildServiceProvider();
+        var history = new IndexNowHistory(provider.GetRequiredService<IServiceScopeFactory>());
+        var ct = CancellationToken.None;
+        var initial = await history.GetPageAsync(1, 1, ct);
+        var old = await history.BeginAsync([$"{SiteUrl}/fa/products/old-fixture"], ct);
+        var newest = await history.BeginAsync([$"{SiteUrl}/fa/products/new-fixture", $"{SiteUrl}/en/products/new-fixture"], ct,
+            "job-fixture", 2, "https://api.indexnow.org/indexnow");
+        try
+        {
+            await history.CompleteAsync(newest, "Accepted", 200, null);
+            var pageOne = await history.GetPageAsync(1, 1, ct);
+            var pageTwo = await history.GetPageAsync(2, 1, ct);
+            Assert.Equal(initial.TotalCount + 2, pageOne.TotalCount);
+            var item = Assert.Single(pageOne.Items);
+            Assert.Equal(newest, item.BatchId);
+            Assert.Equal(2, item.Urls.Count);
+            Assert.Equal(2, item.Urls.Select(x => x.Id).Distinct().Count());
+            Assert.Equal(DateTimeKind.Utc, item.CreatedAtUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, item.CompletedAtUtc!.Value.Kind);
+            Assert.Equal("Accepted", item.Status);
+            Assert.Equal(200, item.HttpStatusCode);
+            Assert.Equal("job-fixture", item.JobId);
+            Assert.Equal(2, item.AttemptNumber);
+            Assert.Equal(old, Assert.Single(pageTwo.Items).BatchId);
+            Assert.Null(pageTwo.Items[0].AttemptNumber);
+        }
+        finally
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.IndexNowSubmissions.Where(x => x.BatchId == old || x.BatchId == newest).ExecuteDeleteAsync(ct);
+        }
+    }
+
     private static IndexNowNotifier CreateNotifier(bool enabled, RecordingJobs jobs, StubHandler handler) =>
         new(CreateService(enabled, handler), jobs, NullLogger<IndexNowNotifier>.Instance);
 
@@ -161,10 +225,13 @@ public sealed class IndexNowTests
     private sealed class RecordingHistory : IIndexNowHistory
     {
         public List<string> Urls { get; } = [];
+        public (string? JobId, int? AttemptNumber, string? Endpoint) Metadata { get; private set; }
         public List<(string Status, int? HttpStatusCode)> Results { get; } = [];
-        public Task<Guid> BeginAsync(IReadOnlyList<string> urls, CancellationToken cancellationToken)
+        public Task<Guid> BeginAsync(IReadOnlyList<string> urls, CancellationToken cancellationToken,
+            string? jobId = null, int? attemptNumber = null, string? endpoint = null)
         {
             Urls.AddRange(urls);
+            Metadata = (jobId, attemptNumber, endpoint);
             return Task.FromResult(Guid.NewGuid());
         }
         public Task CompleteAsync(Guid batchId, string status, int? httpStatusCode, string? errorMessage)
