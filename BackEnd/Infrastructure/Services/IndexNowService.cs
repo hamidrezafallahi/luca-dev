@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Application.Common.IndexNow;
+using Application.Common.Interfaces;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -11,7 +12,8 @@ public sealed class IndexNowService(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
     IMemoryCache cache,
-    ILogger<IndexNowService> logger)
+    ILogger<IndexNowService> logger,
+    IIndexNowHistory history)
 {
     public const string HttpClientName = "IndexNow";
     private static readonly TimeSpan DuplicateWindow = TimeSpan.FromMinutes(2);
@@ -78,16 +80,32 @@ public sealed class IndexNowService(
             UrlList = accepted
         };
 
-        var client = httpClientFactory.CreateClient(HttpClientName);
+        Guid batchId;
+        try
+        {
+            batchId = await history.BeginAsync(accepted, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            throw new IndexNowRetryableException("Unable to persist the IndexNow request before submission.", ex);
+        }
+
         HttpResponseMessage response;
         try
         {
+            var client = httpClientFactory.CreateClient(HttpClientName);
             response = await client.PostAsJsonAsync(Endpoint, payload, cancellationToken);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutException)
         {
+            await CompleteHistoryAsync(batchId, "RetryableFailure", null, "IndexNow endpoint was unreachable.");
             logger.LogWarning(ex, "IndexNow request failed for {Count} URL(s); the notification will be retried.", accepted.Count);
             throw new IndexNowRetryableException("IndexNow endpoint was unreachable.", ex);
+        }
+        catch (Exception)
+        {
+            await CompleteHistoryAsync(batchId, "SubmissionFailed", null, "The IndexNow request could not be sent.");
+            throw;
         }
 
         using (response)
@@ -95,6 +113,7 @@ public sealed class IndexNowService(
             var status = (int)response.StatusCode;
             if (IndexNowUrlPolicy.IsAcceptedStatus(status))
             {
+                await CompleteHistoryAsync(batchId, "Accepted", status, null);
                 foreach (var url in accepted)
                     cache.Set("indexnow:" + url, true, DuplicateWindow);
 
@@ -107,6 +126,7 @@ public sealed class IndexNowService(
 
             if (IndexNowUrlPolicy.IsRetryableStatus(status))
             {
+                await CompleteHistoryAsync(batchId, "RetryableFailure", status, $"IndexNow returned HTTP {status}.");
                 logger.LogWarning(
                     "IndexNow returned retryable HTTP {StatusCode} for {Count} URL(s).",
                     status,
@@ -114,10 +134,25 @@ public sealed class IndexNowService(
                 throw new IndexNowRetryableException($"IndexNow returned HTTP {status}.");
             }
 
+            await CompleteHistoryAsync(batchId, "Rejected", status, $"IndexNow returned HTTP {status}.");
             logger.LogError(
                 "IndexNow rejected {Count} URL(s) with HTTP {StatusCode}. The notification will not be retried.",
                 accepted.Count,
                 status);
+        }
+    }
+
+    private async Task CompleteHistoryAsync(Guid batchId, string status, int? httpStatusCode, string? errorMessage)
+    {
+        try
+        {
+            await history.CompleteAsync(batchId, status, httpStatusCode, errorMessage);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "IndexNow batch {BatchId} result could not be persisted (status {Status}, HTTP {HttpStatusCode}).",
+                batchId, status, httpStatusCode);
+            throw new IndexNowRetryableException("Unable to persist the IndexNow request result.", ex);
         }
     }
 

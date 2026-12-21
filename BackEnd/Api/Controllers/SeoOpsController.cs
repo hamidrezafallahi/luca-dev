@@ -8,8 +8,19 @@ namespace Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Authorize(Roles = "SuperAdmin,Admin,ContentEditor")]
-public class SeoOpsController(ISeoOpsService seoOpsService) : BaseController
+public class SeoOpsController(ISeoOpsService seoOpsService, IIndexNowHistory indexNowHistory) : BaseController
 {
+    [HttpGet("indexnow-history")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
+    public async Task<ActionResult<IndexNowHistoryPageDto>> IndexNowHistory(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var history = await indexNowHistory.GetPageAsync(page, pageSize, cancellationToken);
+        return Ok(new { isSuccess = true, data = history });
+    }
+
     /// <summary>
     /// Probe public SEO endpoints (sitemap, robots, homepage, blog, API health).
     /// </summary>

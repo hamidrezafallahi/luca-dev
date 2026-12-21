@@ -137,6 +137,7 @@ namespace OnlineShop.Infrastructure
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Luca-IndexNow/1.0");
             });
             services.AddScoped<IndexNowService>();
+            services.AddScoped<IIndexNowHistory, IndexNowHistory>();
             services.AddScoped<IIndexNowNotifier, IndexNowNotifier>();
             services.AddScoped<IndexNowNotificationJob>();
             services.AddHttpContextAccessor();

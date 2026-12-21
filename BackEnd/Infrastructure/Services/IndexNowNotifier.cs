@@ -11,16 +11,16 @@ public sealed class IndexNowNotifier(
     IBackgroundJobService jobs,
     ILogger<IndexNowNotifier> logger) : IIndexNowNotifier
 {
-    public Task NotifyAsync(IEnumerable<string> relativePaths, CancellationToken cancellationToken = default)
+    public async Task NotifyAsync(IEnumerable<string> relativePaths, CancellationToken cancellationToken = default)
     {
         try
         {
             if (!indexNow.IsConfigured)
-                return Task.CompletedTask;
+                return;
 
             var urls = IndexNowUrlPolicy.ExpandPublicUrls(indexNow.SiteUrl, relativePaths);
             if (urls.Count == 0)
-                return Task.CompletedTask;
+                return;
 
             var payload = urls.ToArray();
             try
@@ -29,8 +29,8 @@ public sealed class IndexNowNotifier(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "IndexNow Hangfire enqueue failed; submitting {Count} URL(s) without blocking publish.", payload.Length);
-                _ = SubmitFallbackAsync(payload);
+                logger.LogWarning(ex, "IndexNow Hangfire enqueue failed; submitting {Count} URL(s) directly after publish.", payload.Length);
+                await SubmitFallbackAsync(payload);
             }
         }
         catch (Exception ex)
@@ -38,7 +38,6 @@ public sealed class IndexNowNotifier(
             logger.LogWarning(ex, "IndexNow notification dispatch failed after a successful content change.");
         }
 
-        return Task.CompletedTask;
     }
 
     private async Task SubmitFallbackAsync(string[] urls)

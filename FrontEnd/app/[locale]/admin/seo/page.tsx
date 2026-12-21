@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 
 import { getAll } from '@lib/getAll';
+import SeoOperations from './SeoOperations';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,13 +16,21 @@ const seoActionLinks = [
   { key: 'brands', href: '/admin/brands?ByConfig=true' },
 ];
 
-export default async function SeoDashboardPage() {
+export default async function SeoDashboardPage({ searchParams }: {
+  searchParams: Promise<{ indexNowPage?: string; checkHealth?: string; linkArticle?: string }>;
+}) {
+  const query = await searchParams;
+  const requestedPage = Number(query.indexNowPage);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 1000000) : 1;
+  const linkArticle = Number(query.linkArticle);
+  const selectedArticle = Number.isSafeInteger(linkArticle) && linkArticle > 0 && linkArticle <= 2147483647 ? linkArticle : undefined;
   const t = await getTranslations();
   const locale = await getLocale();
   const seoRules = await getAll('seoSettings', {
     page: 1,
     pageSize: 1,
     byConfig: false,
+    onlyActives: true,
     revalidate: false,
   });
 
@@ -59,6 +68,8 @@ export default async function SeoDashboardPage() {
           </p>
         </div>
       </section>
+
+      <SeoOperations locale={locale} page={page} checkHealth={query.checkHealth === 'true'} linkArticle={selectedArticle} />
 
       <section className="flex flex-col gap-4">
         <div className="admin-page-header">

@@ -1,4 +1,4 @@
-﻿using Application.Common;
+using Application.Common;
 using Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -43,6 +43,7 @@ namespace OnlineShop.Infrastructure.Persistence
         public DbSet<ProductSpecification> ProductSpecification => Set<ProductSpecification>();
         public DbSet<ProductOffers> ProductOffers => Set<ProductOffers>();
         public DbSet<SeoSetting> SeoSettings => Set<SeoSetting>();
+        public DbSet<IndexNowSubmission> IndexNowSubmissions => Set<IndexNowSubmission>();
         public DbSet<Faq> Faqs => Set<Faq>();
         public DbSet<ContactRequest> ContactRequests => Set<ContactRequest>();
         public DbSet<ThemeSetting> ThemeSettings => Set<ThemeSetting>();
