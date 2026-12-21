@@ -151,8 +151,8 @@ jobs:
             cd /opt/luca-prod
 
             # Keep infra (luca-prod) current before pulling new app images
-            git fetch --all --prune
-            git pull --ff-only origin master || true
+            git fetch https://github.com/hamidrezafallahi/luca-prod.git master
+            git merge --ff-only FETCH_HEAD
 
             # Guard against Windows CRLF if deploy.sh was edited/copied from Windows
             sed -i 's/\r$//' deploy.sh
